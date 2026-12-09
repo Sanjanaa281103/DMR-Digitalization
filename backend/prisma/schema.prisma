@@ -1,0 +1,182 @@
+// Prisma Schema for GPS Part Specification Change Management
+// Local dev default: PostgreSQL (see docker-compose.yml).
+// Future IT Decision: If production uses Azure SQL, switch provider to "sqlserver"
+// and re-generate migrations against Azure SQL (see docs/ARCHITECTURE.md).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Department {
+  id              String           @id @default(cuid())
+  code            String           @unique
+  name            String
+  isGpsDepartment Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  users           User[]
+  approvalMapping ApprovalMapping?
+  changeRequests  ChangeRequest[]
+}
+
+model User {
+  id                String                @id @default(cuid())
+  employeeCode      String                @unique
+  displayName       String
+  email             String                @unique
+  roleTitle         String
+  systemRole        String                // REQUESTER | MANAGER | HOD | GPS_TL_GL | ADMIN
+  departmentId      String
+  department        Department            @relation(fields: [departmentId], references: [id])
+  isActive          Boolean               @default(true)
+  isMockUser        Boolean               @default(true)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  requestsCreated   ChangeRequest[]       @relation("RequesterRequests")
+  assignedStages    ApprovalStageRecord[] @relation("AssignedApprover")
+  actedStages       ApprovalStageRecord[] @relation("ActedApprover")
+  managerMappings   ApprovalMapping[]     @relation("DeptManagerMapping")
+  hodMappings       ApprovalMapping[]     @relation("DeptHodMapping")
+  gpsTlGlMappings   ApprovalMapping[]     @relation("GpsTlGlMapping")
+  gpsDmMappings     ApprovalMapping[]     @relation("GpsDmMapping")
+  gpsHodMappings    ApprovalMapping[]     @relation("GpsHodMapping")
+  auditEvents       AuditEvent[]
+}
+
+model ApprovalMapping {
+  id            String     @id @default(cuid())
+  departmentId  String     @unique
+  department    Department @relation(fields: [departmentId], references: [id])
+  deptManagerId String
+  deptManager   User       @relation("DeptManagerMapping", fields: [deptManagerId], references: [id])
+  deptHodId     String
+  deptHod       User       @relation("DeptHodMapping", fields: [deptHodId], references: [id])
+  gpsTlGlId     String
+  gpsTlGl       User       @relation("GpsTlGlMapping", fields: [gpsTlGlId], references: [id])
+  gpsDmId       String
+  gpsDm         User       @relation("GpsDmMapping", fields: [gpsDmId], references: [id])
+  gpsHodId      String
+  gpsHod        User       @relation("GpsHodMapping", fields: [gpsHodId], references: [id])
+  updatedAt     DateTime   @updatedAt
+}
+
+model MockPart {
+  id              String   @id @default(cuid())
+  gpsPartNumber   String   @unique
+  descriptionSpec String
+  category        String
+  defaultUnit     String   @default("Nos")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model ChangeNoCounter {
+  id         String   @id @default(cuid())
+  periodMmYy String   @unique
+  lastSerial Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+model ChangeRequest {
+  id                      String                @id @default(cuid())
+  changeNo                String?               @unique
+  status                  String                // DRAFT | IN_APPROVAL | FINAL_APPROVED | REJECTED | RETURNED_FOR_CORRECTION | CANCELLED
+  currentStage            Int                   @default(0) // 0=Draft, 1..5=Approval stages
+  requestType             String?               // Change | Disuse
+  locationDivision        String?               // GD | TNGA | Common
+  line                    String?               // Crank | Block | Head | Common
+  operation               String?
+  purpose                 String?
+  purposeOtherDetail      String?
+  changingPoint           String?               // Mandatory (*) in DMR1213.pdf
+  requesterId             String
+  requester               User                  @relation("RequesterRequests", fields: [requesterId], references: [id])
+  requesterDeptId         String
+  requesterDept           Department            @relation(fields: [requesterDeptId], references: [id])
+  requesterDepartmentName String
+  requesterPicEmail       String
+  rejectionBehavior       String                @default("stop")
+  submittedAt             DateTime?
+  finalApprovedAt         DateTime?
+  rejectedAt              DateTime?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  items                   ChangePointItem[]
+  approvalStages          ApprovalStageRecord[]
+  notifications           NotificationLog[]
+  auditEvents             AuditEvent[]
+}
+
+model ChangePointItem {
+  id                  String        @id @default(cuid())
+  requestId           String
+  request             ChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  slNo                Int
+  gpsPartNumber       String
+  itemDescriptionSpec String
+  presentValue        String
+  proposedValue       String
+  remarks             String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@unique([requestId, slNo])
+}
+
+model ApprovalStageRecord {
+  id                 String        @id @default(cuid())
+  requestId          String
+  request            ChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  stageNumber        Int           // 1..7
+  stageName          String
+  expectedRoleLabel  String
+  assignedApproverId String?
+  assignedApprover   User?         @relation("AssignedApprover", fields: [assignedApproverId], references: [id])
+  status             String        // COMPLETED | PENDING | WAITING | APPROVED | REJECTED | SKIPPED
+  actedById          String?
+  actedBy            User?         @relation("ActedApprover", fields: [actedById], references: [id])
+  decision           String?       // SUBMIT | APPROVE | REJECT | FINAL_APPROVED
+  comments           String?
+  actedAt            DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@unique([requestId, stageNumber])
+}
+
+model NotificationLog {
+  id              String         @id @default(cuid())
+  requestId       String?
+  request         ChangeRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  changeNo        String
+  stageNumber     Int
+  eventType       String         // SUBMISSION_CONFIRMATION | APPROVAL_REQUEST | STAGE_COMPLETED | REJECTED | FINAL_APPROVED
+  recipientEmail  String
+  recipientName   String
+  subject         String
+  messageBody     String
+  deliveryChannel String         @default("DEV_PREVIEW_LOG")
+  status          String         @default("LOGGED")
+  createdAt       DateTime       @default(now())
+}
+
+model AuditEvent {
+  id           String         @id @default(cuid())
+  requestId    String?
+  request      ChangeRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  changeNo     String?
+  actorId      String?
+  actor        User?          @relation(fields: [actorId], references: [id])
+  actorName    String
+  actorRole    String
+  action       String
+  summary      String
+  metadataJson String?
+  createdAt    DateTime       @default(now())
+}

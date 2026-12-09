@@ -1,0 +1,145 @@
+import {
+  ApprovalMappingRecord,
+  ApprovalStageRecordDto,
+  AuditEventRecord,
+  AuthCredentialRecord,
+  AuthSessionRecord,
+  ChangePointItemRecord,
+  ChangeRequestRecord,
+  DepartmentRecord,
+  MockPartRecord,
+  NotificationLogRecord,
+  PasswordResetTokenRecord,
+  UserRecord,
+  UserWithDepartment
+} from '../types/domain';
+
+export interface CreateRequestInput {
+  changeNo: string | null;
+  status: ChangeRequestRecord['status'];
+  currentStage: number;
+  requestType: string | null;
+  locationDivision: string | null;
+  line: string | null;
+  operation: string | null;
+  purpose: string | null;
+  purposeOtherDetail: string | null;
+  changingPoint: string | null;
+  requesterId: string;
+  requesterDeptId: string;
+  requesterDepartmentName: string;
+  requesterPicEmail: string;
+  rejectionBehavior: ChangeRequestRecord['rejectionBehavior'];
+  submittedAt: string | null;
+  items: Omit<ChangePointItemRecord, 'id' | 'requestId'>[];
+  approvalStages: Omit<ApprovalStageRecordDto, 'id' | 'requestId' | 'assignedApproverName' | 'assignedApproverEmail' | 'actedByName'>[];
+}
+
+export interface UpdateRequestInput {
+  changeNo?: string | null;
+  status?: ChangeRequestRecord['status'];
+  currentStage?: number;
+  requestType?: string | null;
+  locationDivision?: string | null;
+  line?: string | null;
+  operation?: string | null;
+  purpose?: string | null;
+  purposeOtherDetail?: string | null;
+  changingPoint?: string | null;
+  requesterDeptId?: string;
+  requesterDepartmentName?: string;
+  requesterPicEmail?: string;
+  rejectionBehavior?: ChangeRequestRecord['rejectionBehavior'];
+  submittedAt?: string | null;
+  finalApprovedAt?: string | null;
+  rejectedAt?: string | null;
+  items?: Omit<ChangePointItemRecord, 'id' | 'requestId'>[];
+  approvalStages?: Omit<ApprovalStageRecordDto, 'id' | 'requestId' | 'assignedApproverName' | 'assignedApproverEmail' | 'actedByName'>[];
+}
+
+export interface RequestListFilter {
+  requesterId?: string;
+  requesterDeptId?: string;
+  assignedApproverId?: string;
+  status?: string;
+  search?: string;
+}
+
+export interface IDataRepository {
+  readonly kind: 'prisma' | 'local-json';
+
+  // Users & Departments (Directory — no password fields)
+  listDepartments(): Promise<DepartmentRecord[]>;
+  getDepartmentById(id: string): Promise<DepartmentRecord | null>;
+  listUsers(): Promise<UserWithDepartment[]>;
+  getUserById(id: string): Promise<UserWithDepartment | null>;
+  getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
+  createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment>;
+
+  // Auth Credentials, Sessions & Password Reset Tokens (separated from Directory)
+  getAuthCredentialByUserId(userId: string): Promise<AuthCredentialRecord | null>;
+  getAuthCredentialByEmployeeCode(employeeCode: string): Promise<AuthCredentialRecord | null>;
+  upsertAuthCredential(input: AuthCredentialRecord): Promise<AuthCredentialRecord>;
+  createAuthSession(session: AuthSessionRecord): Promise<AuthSessionRecord>;
+  getAuthSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
+  deleteAuthSessionByTokenHash(tokenHash: string): Promise<void>;
+  deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION' | 'ACTIVATION'): Promise<void>;
+  createPasswordResetToken(token: PasswordResetTokenRecord): Promise<PasswordResetTokenRecord>;
+  findValidPasswordResetToken(
+    userId: string,
+    tokenHash: string
+  ): Promise<PasswordResetTokenRecord | null>;
+  markPasswordResetTokenUsed(id: string): Promise<void>;
+
+  // Approval Mappings
+  listApprovalMappings(): Promise<ApprovalMappingRecord[]>;
+  getApprovalMappingByDepartmentId(departmentId: string): Promise<ApprovalMappingRecord | null>;
+  upsertApprovalMapping(
+    departmentId: string,
+    mapping: {
+      deptManagerId: string;
+      deptHodId: string;
+      gpsTlGlId: string;
+      gpsDmId: string;
+      gpsHodId: string;
+    }
+  ): Promise<ApprovalMappingRecord>;
+
+  // Mock Parts Catalog
+  listMockParts(search?: string): Promise<MockPartRecord[]>;
+  getMockPartByNumber(gpsPartNumber: string): Promise<MockPartRecord | null>;
+  upsertMockPart(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord>;
+
+  // Change No Counter (atomic per MMYY regardless of department)
+  nextChangeNoSerial(periodMmYy: string): Promise<number>;
+  peekChangeNoSerial(periodMmYy: string): Promise<number>;
+
+  // Change Requests
+  listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]>;
+  getRequestById(id: string): Promise<ChangeRequestRecord | null>;
+  getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;
+  createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord>;
+  updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord>;
+
+  // Approval Stage update (optimistic / sequential guard)
+  updateApprovalStage(
+    requestId: string,
+    stageNumber: number,
+    patch: Partial<Pick<ApprovalStageRecordDto, 'status' | 'actedById' | 'decision' | 'comments' | 'actedAt' | 'assignedApproverId'>>
+  ): Promise<ApprovalStageRecordDto>;
+
+  // Notifications
+  listNotifications(filter?: {
+    requestId?: string;
+    recipientEmail?: string;
+    eventType?: string;
+  }): Promise<NotificationLogRecord[]>;
+  createNotification(input: Omit<NotificationLogRecord, 'id' | 'createdAt'>): Promise<NotificationLogRecord>;
+
+  // Audit Events
+  listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]>;
+  createAuditEvent(input: Omit<AuditEventRecord, 'id' | 'createdAt'>): Promise<AuditEventRecord>;
+
+  // Reset helper for tests / dev reset
+  resetToSeed?(): Promise<void>;
+}

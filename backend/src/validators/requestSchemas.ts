@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import { LINE_OPTIONS, LOCATION_DIVISIONS, REQUEST_TYPES } from '../types/domain';
+
+const emptyToNull = (val: unknown) => {
+  if (typeof val === 'string' && val.trim() === '') return null;
+  return val;
+};
+
+const emptyToUndefined = (val: unknown) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'string' && val.trim() === '') return undefined;
+  return val;
+};
+
+export const draftChangePointItemSchema = z.object({
+  gpsPartNumber: z.string().trim().max(80).default(''),
+  itemDescriptionSpec: z.string().trim().max(300).default(''),
+  presentValue: z.string().trim().max(250).default(''),
+  proposedValue: z.string().trim().max(250).default(''),
+  remarks: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+});
+
+export const submitChangePointItemSchema = z.object({
+  gpsPartNumber: z.string().trim().min(1, 'GPS Part Number is required.'),
+  itemDescriptionSpec: z.string().trim().min(1, 'Item Description & Specification is required.'),
+  presentValue: z.string().trim().min(1, 'Present value is required.'),
+  proposedValue: z.string().trim().max(250).optional().default(''),
+  remarks: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+});
+
+export const draftRequestSchema = z.object({
+  requestType: z.preprocess(emptyToNull, z.enum(REQUEST_TYPES).nullable().optional()),
+  locationDivision: z.preprocess(emptyToNull, z.enum(LOCATION_DIVISIONS).nullable().optional()),
+  line: z.preprocess(emptyToNull, z.enum(LINE_OPTIONS).nullable().optional()),
+  operation: z
+    .string()
+    .trim()
+    .max(200)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  purpose: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  purposeOtherDetail: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  changingPoint: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  requesterDeptId: z.string().trim().default(''),
+  requesterPicEmail: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === '' || z.string().email().safeParse(v).success,
+      "Requester's PIC email ID must be a valid email address"
+    )
+    .default(''),
+  items: z.array(draftChangePointItemSchema).default([])
+});
+
+/**
+ * Submission Validation Schema:
+ * - Enforces all confirmed mandatory fields: Type, Location/Division, Line, Operation, Purpose,
+ *   Changing Point, Requester's Department, Requester's PIC Email ID, and at least one Change Point row
+ *   with GPS Part Number, Item Description & Specification (from Part Master), and Present value.
+ * - Proposed and Remarks remain optional because DMR1213.pdf does not verify (*) on those columns.
+ */
+export const submitRequestSchema = z.object({
+  requestType: z.preprocess(
+    emptyToUndefined,
+    z.enum(REQUEST_TYPES, {
+      required_error: 'Type is required.',
+      invalid_type_error: 'Select a valid Type.'
+    })
+  ),
+  locationDivision: z.preprocess(
+    emptyToUndefined,
+    z.enum(LOCATION_DIVISIONS, {
+      required_error: 'Location/Division is required.',
+      invalid_type_error: 'Select a valid Location/Division.'
+    })
+  ),
+  line: z.preprocess(
+    emptyToUndefined,
+    z.enum(LINE_OPTIONS, {
+      required_error: 'Line is required.',
+      invalid_type_error: 'Select a valid Line.'
+    })
+  ),
+  operation: z
+    .string({ required_error: 'Operation is required.' })
+    .trim()
+    .min(1, 'Operation is required.')
+    .max(200),
+  purpose: z
+    .string({ required_error: 'Purpose is required.' })
+    .trim()
+    .min(1, 'Purpose is required.')
+    .max(300),
+  purposeOtherDetail: z
+    .string()
+    .trim()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  changingPoint: z
+    .string({ required_error: 'Changing Point is required.' })
+    .trim()
+    .min(1, 'Changing Point is required.')
+    .max(300),
+  requesterDeptId: z.string().trim().min(1, "Requester's Department is required."),
+  requesterPicEmail: z
+    .string()
+    .trim()
+    .min(1, "Requester's PIC Email ID is required.")
+    .email("Requester's PIC Email ID must be a valid email address."),
+  items: z
+    .array(submitChangePointItemSchema)
+    .min(1, 'At least one Change Point Information row is required before submission.')
+});
+
+export const approveActionSchema = z.object({
+  expectedStage: z.number().int().min(1).max(5).optional(),
+  comments: z
+    .string()
+    .trim()
+    .max(1000)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+});
+
+export const rejectActionSchema = z.object({
+  expectedStage: z.number().int().min(1).max(5).optional(),
+  comments: z
+    .string({ required_error: 'Rejection comments are mandatory.' })
+    .trim()
+    .min(1, 'Rejection comments are mandatory.')
+    .max(1000)
+});
+
+export function zodErrorsToFieldMap(error: z.ZodError): Record<string, string> {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.length > 0 ? issue.path.join('.') : '_form';
+    if (!fieldErrors[key]) {
+      fieldErrors[key] = issue.message;
+    }
+  }
+  return fieldErrors;
+}

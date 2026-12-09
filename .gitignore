@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+build/
+**/dist/
+**/build/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+
+# Local dev fallback data & logs
+backend/.dev-data/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

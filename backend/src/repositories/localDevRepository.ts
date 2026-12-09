@@ -1,0 +1,982 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { env } from '../config/env';
+import {
+  ApprovalMappingRecord,
+  ApprovalStageRecordDto,
+  AuditEventRecord,
+  AuthCredentialRecord,
+  AuthSessionRecord,
+  ChangePointItemRecord,
+  ChangeRequestRecord,
+  DepartmentRecord,
+  MockPartRecord,
+  NotificationLogRecord,
+  PasswordResetTokenRecord,
+  UserRecord,
+  UserWithDepartment,
+  WORKFLOW_STAGES
+} from '../types/domain';
+import { hashPasswordSync } from '../utils/passwordHash';
+import {
+  SEED_APPROVAL_MAPPINGS,
+  SEED_DEPARTMENTS,
+  SEED_MOCK_PARTS,
+  SEED_USERS
+} from './seedData';
+import {
+  CreateRequestInput,
+  IDataRepository,
+  RequestListFilter,
+  UpdateRequestInput
+} from './types';
+
+interface LocalDbState {
+  departments: DepartmentRecord[];
+  users: UserRecord[];
+  authCredentials: AuthCredentialRecord[];
+  authSessions: AuthSessionRecord[];
+  passwordResetTokens: PasswordResetTokenRecord[];
+  approvalMappings: ApprovalMappingRecord[];
+  mockParts: MockPartRecord[];
+  counters: Record<string, number>;
+  requests: ChangeRequestRecord[];
+  notifications: NotificationLogRecord[];
+  auditEvents: AuditEventRecord[];
+}
+
+function buildInitialState(): LocalDbState {
+  const now = new Date();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yy = String(now.getFullYear()).slice(-2);
+  const period = `${mm}${yy}`;
+
+  const sampleReq1Id = 'req-sample-001';
+  const sampleReq2Id = 'req-sample-002';
+  const req1ChangeNo = `GPS${period}0001`;
+  const isoNow = now.toISOString();
+
+  // Seed unactivated credentials using hashed dev-only temporary password (never stored in plain text)
+  const tempPasswordHash = hashPasswordSync(env.DEV_TEMP_PASSWORD);
+  const authCredentials: AuthCredentialRecord[] = SEED_USERS.map((u) => ({
+    userId: u.id,
+    employeeCode: u.employeeCode,
+    passwordHash: tempPasswordHash,
+    isActivated: false,
+    activatedAt: null,
+    updatedAt: isoNow
+  }));
+
+  const sampleRequest1: ChangeRequestRecord = {
+    id: sampleReq1Id,
+    changeNo: req1ChangeNo,
+    status: 'IN_APPROVAL',
+    currentStage: 1,
+    requestType: 'Change',
+    locationDivision: 'Common',
+    line: 'Common',
+    operation: 'Sub-Assembly Station 01 (Mock)',
+    purpose: 'New project requirement',
+    purposeOtherDetail: null,
+    changingPoint: 'Standard stock need to revise',
+    requesterId: 'user-req-assy',
+    requesterName: 'Alex Carter',
+    requesterDeptId: 'dept-assy',
+    requesterDepartmentName: 'Engine Assembly',
+    requesterPicEmail: 'alex.carter@gps-demo.invalid',
+    rejectionBehavior: 'stop',
+    submittedAt: isoNow,
+    finalApprovedAt: null,
+    rejectedAt: null,
+    createdAt: isoNow,
+    updatedAt: isoNow,
+    items: [
+      {
+        id: 'item-sample-1',
+        requestId: sampleReq1Id,
+        slNo: 1,
+        gpsPartNumber: 'MOCK-GPS-001',
+        itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+        presentValue: '10 Nos',
+        proposedValue: '40 Nos',
+        remarks: 'Sample minimum stock revision'
+      },
+      {
+        id: 'item-sample-2',
+        requestId: sampleReq1Id,
+        slNo: 2,
+        gpsPartNumber: 'MOCK-GPS-004',
+        itemDescriptionSpec: 'SAMPLE LINEAR ROLLER GUIDE (SERIES-B) [MOCK]',
+        presentValue: '20 Nos',
+        proposedValue: '100 Nos',
+        remarks: null
+      }
+    ],
+    approvalStages: [
+      {
+        id: 'stage-s1-1',
+        requestId: sampleReq1Id,
+        stageNumber: 1,
+        stageName: WORKFLOW_STAGES[0].stageName,
+        expectedRoleLabel: WORKFLOW_STAGES[0].expectedRoleLabel,
+        assignedApproverId: 'user-mgr-assy',
+        assignedApproverName: 'Priya Nair',
+        assignedApproverEmail: 'priya.nair@gps-demo.invalid',
+        status: 'PENDING',
+        actedById: null,
+        actedByName: null,
+        decision: null,
+        comments: null,
+        actedAt: null
+      },
+      {
+        id: 'stage-s1-2',
+        requestId: sampleReq1Id,
+        stageNumber: 2,
+        stageName: WORKFLOW_STAGES[1].stageName,
+        expectedRoleLabel: WORKFLOW_STAGES[1].expectedRoleLabel,
+        assignedApproverId: 'user-hod-assy',
+        assignedApproverName: 'Kenji Takahashi',
+        assignedApproverEmail: 'kenji.takahashi@gps-demo.invalid',
+        status: 'WAITING',
+        actedById: null,
+        actedByName: null,
+        decision: null,
+        comments: null,
+        actedAt: null
+      },
+      {
+        id: 'stage-s1-3',
+        requestId: sampleReq1Id,
+        stageNumber: 3,
+        stageName: WORKFLOW_STAGES[2].stageName,
+        expectedRoleLabel: WORKFLOW_STAGES[2].expectedRoleLabel,
+        assignedApproverId: 'user-gps-tlgl',
+        assignedApproverName: 'Hana Sato',
+        assignedApproverEmail: 'hana.sato@gps-demo.invalid',
+        status: 'WAITING',
+        actedById: null,
+        actedByName: null,
+        decision: null,
+        comments: null,
+        actedAt: null
+      },
+      {
+        id: 'stage-s1-4',
+        requestId: sampleReq1Id,
+        stageNumber: 4,
+        stageName: WORKFLOW_STAGES[3].stageName,
+        expectedRoleLabel: WORKFLOW_STAGES[3].expectedRoleLabel,
+        assignedApproverId: 'user-gps-dm',
+        assignedApproverName: 'Ravi Verma',
+        assignedApproverEmail: 'ravi.verma@gps-demo.invalid',
+        status: 'WAITING',
+        actedById: null,
+        actedByName: null,
+        decision: null,
+        comments: null,
+        actedAt: null
+      },
+      {
+        id: 'stage-s1-5',
+        requestId: sampleReq1Id,
+        stageNumber: 5,
+        stageName: WORKFLOW_STAGES[4].stageName,
+        expectedRoleLabel: WORKFLOW_STAGES[4].expectedRoleLabel,
+        assignedApproverId: 'user-gps-hod',
+        assignedApproverName: 'Meera Kapoor',
+        assignedApproverEmail: 'meera.kapoor@gps-demo.invalid',
+        status: 'WAITING',
+        actedById: null,
+        actedByName: null,
+        decision: null,
+        comments: null,
+        actedAt: null
+      }
+    ]
+  };
+
+  const sampleRequest2: ChangeRequestRecord = {
+    id: sampleReq2Id,
+    changeNo: null,
+    status: 'DRAFT',
+    currentStage: 0,
+    requestType: 'Disuse',
+    locationDivision: 'TNGA',
+    line: 'Block',
+    operation: 'OP-40 Honing (Mock)',
+    purpose: 'Abolish the part',
+    purposeOtherDetail: null,
+    changingPoint: 'Abolish the part',
+    requesterId: 'user-req-mach',
+    requesterName: 'Elena Novak',
+    requesterDeptId: 'dept-mach',
+    requesterDepartmentName: 'Precision Machining',
+    requesterPicEmail: 'elena.novak@gps-demo.invalid',
+    rejectionBehavior: 'stop',
+    submittedAt: null,
+    finalApprovedAt: null,
+    rejectedAt: null,
+    createdAt: isoNow,
+    updatedAt: isoNow,
+    items: [
+      {
+        id: 'item-sample-3',
+        requestId: sampleReq2Id,
+        slNo: 1,
+        gpsPartNumber: 'MOCK-GPS-006',
+        itemDescriptionSpec: 'SAMPLE INNER CAP SEAL TYPE-S [MOCK]',
+        presentValue: '15 Nos (Active)',
+        proposedValue: '0 Nos (Obsolete)',
+        remarks: 'Draft awaiting confirmation'
+      }
+    ],
+    approvalStages: []
+  };
+
+  return {
+    departments: structuredClone(SEED_DEPARTMENTS),
+    users: structuredClone(SEED_USERS),
+    authCredentials,
+    authSessions: [],
+    passwordResetTokens: [],
+    approvalMappings: SEED_APPROVAL_MAPPINGS.map((m) => ({ ...m, updatedAt: isoNow })),
+    mockParts: structuredClone(SEED_MOCK_PARTS),
+    counters: { [period]: 1 },
+    requests: [sampleRequest1, sampleRequest2],
+    notifications: [
+      {
+        id: 'notif-sample-1',
+        requestId: sampleReq1Id,
+        changeNo: req1ChangeNo,
+        stageNumber: 0,
+        eventType: 'SUBMISSION_CONFIRMATION',
+        recipientEmail: 'alex.carter@gps-demo.invalid',
+        recipientName: 'Alex Carter',
+        subject: `[DEV PREVIEW] Request ${req1ChangeNo} Submitted`,
+        messageBody: `Your GPS Part Specification Change Request (${req1ChangeNo}) has been submitted and routed to Stage 1: Requester's Department Manager.`,
+        deliveryChannel: 'DEV_PREVIEW_LOG',
+        status: 'LOGGED',
+        createdAt: isoNow
+      },
+      {
+        id: 'notif-sample-2',
+        requestId: sampleReq1Id,
+        changeNo: req1ChangeNo,
+        stageNumber: 1,
+        eventType: 'APPROVAL_REQUEST',
+        recipientEmail: 'priya.nair@gps-demo.invalid',
+        recipientName: 'Priya Nair',
+        subject: `[DEV PREVIEW] Approval Required (Stage 1): ${req1ChangeNo}`,
+        messageBody: [
+          `Request Number: ${req1ChangeNo}`,
+          `Requester: Alex Carter (alex.carter@gps-demo.invalid)`,
+          `Department: Engine Assembly`,
+          `Details: Type=Change | Location=Common | Line=Common | Changing Point=Standard stock need to revise | Items=2`,
+          `Current Stage: Stage 1 — Requester's Department Manager`,
+          `Intended Approver: Priya Nair (priya.nair@gps-demo.invalid)`,
+          `Previous Approval Status: Request submitted by Alex Carter`,
+          `Open Request (Development-only localhost link): http://localhost:5173/requests/${sampleReq1Id}`
+        ].join('\n'),
+        deliveryChannel: 'DEV_PREVIEW_LOG',
+        status: 'LOGGED',
+        createdAt: isoNow
+      }
+    ],
+    auditEvents: [
+      {
+        id: 'audit-sample-1',
+        requestId: sampleReq1Id,
+        changeNo: req1ChangeNo,
+        actorId: 'user-req-assy',
+        actorName: 'Alex Carter',
+        actorRole: 'Production Engineer',
+        action: 'REQUEST_SUBMITTED',
+        summary: `Submitted request ${req1ChangeNo} into 5-stage sequential approval workflow (Stage 1 pending).`,
+        metadataJson: JSON.stringify({ currentStage: 1, sampleSeed: true }),
+        createdAt: isoNow
+      },
+      {
+        id: 'audit-sample-2',
+        requestId: sampleReq2Id,
+        changeNo: null,
+        actorId: 'user-req-mach',
+        actorName: 'Elena Novak',
+        actorRole: 'Line Engineer (Machining)',
+        action: 'DRAFT_CREATED',
+        summary: `Saved draft request (internal ID: ${sampleReq2Id}).`,
+        metadataJson: JSON.stringify({ sampleSeed: true }),
+        createdAt: isoNow
+      }
+    ]
+  };
+}
+
+export class LocalDevRepository implements IDataRepository {
+  readonly kind = 'local-json' as const;
+  private state: LocalDbState;
+  private readonly persistPath: string | null;
+
+  constructor(options?: { persistPath?: string | null }) {
+    this.persistPath = options?.persistPath ?? null;
+    if (this.persistPath && fs.existsSync(this.persistPath)) {
+      const raw = fs.readFileSync(this.persistPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<LocalDbState>;
+      const fallback = buildInitialState();
+      this.state = {
+        ...fallback,
+        ...parsed,
+        authCredentials: parsed.authCredentials ?? fallback.authCredentials,
+        authSessions: parsed.authSessions ?? [],
+        passwordResetTokens: parsed.passwordResetTokens ?? []
+      };
+      if (this.reconcileLoadedState()) {
+        this.flush();
+      }
+    } else {
+      this.state = buildInitialState();
+      this.flush();
+    }
+  }
+
+  /**
+   * Non-destructively reconciles existing local dev-store.json data when new
+   * mock GPS accounts, mapping fields, or the corrected 5-stage workflow are introduced.
+   * Preserves all existing requests, activated passwords, sessions, and audit logs.
+   */
+  private reconcileLoadedState(): boolean {
+    let changed = false;
+    const nowIso = new Date().toISOString();
+
+    for (const seedUser of SEED_USERS) {
+      if (!this.state.users.some((u) => u.id === seedUser.id)) {
+        this.state.users.push(structuredClone(seedUser));
+        changed = true;
+      }
+      if (!this.state.authCredentials.some((c) => c.userId === seedUser.id)) {
+        this.state.authCredentials.push({
+          userId: seedUser.id,
+          employeeCode: seedUser.employeeCode,
+          passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+          isActivated: false,
+          activatedAt: null,
+          updatedAt: nowIso
+        });
+        changed = true;
+      }
+    }
+
+    for (const mapping of this.state.approvalMappings) {
+      if (!mapping.gpsDmId) {
+        mapping.gpsDmId = 'user-gps-dm';
+        changed = true;
+      }
+      if (!mapping.gpsHodId) {
+        mapping.gpsHodId = 'user-gps-hod';
+        changed = true;
+      }
+      if (
+        mapping.departmentId === 'dept-gps' &&
+        mapping.deptManagerId === 'user-mgr-assy' &&
+        mapping.deptHodId === 'user-hod-assy'
+      ) {
+        mapping.deptManagerId = 'user-gps-dm';
+        mapping.deptHodId = 'user-gps-hod';
+        changed = true;
+      }
+    }
+
+    const gpsDept = this.state.departments.find((d) => d.isGpsDepartment);
+    const gpsMap = gpsDept
+      ? this.state.approvalMappings.find((m) => m.departmentId === gpsDept.id)
+      : undefined;
+
+    for (const req of this.state.requests) {
+      // Unsubmitted drafts must not carry an official Change Number
+      if (req.status === 'DRAFT' && !req.submittedAt && req.changeNo !== null) {
+        req.changeNo = null;
+        changed = true;
+      }
+
+      // Advance counter if behind the highest valid stored Change No. (never lower an existing counter)
+      if (req.changeNo) {
+        const match = /^GPS(\d{4})(\d+)$/.exec(req.changeNo);
+        if (match) {
+          const period = match[1];
+          const serial = Number.parseInt(match[2], 10);
+          if (Number.isInteger(serial) && serial > (this.state.counters[period] ?? 0)) {
+            this.state.counters[period] = serial;
+            changed = true;
+          }
+        }
+      }
+
+      if (req.approvalStages.length === 0) continue;
+
+      const stage6 = req.approvalStages.find((s) => s.stageNumber === 6);
+      if (stage6 && stage6.stageName === 'Final Approved') {
+        req.approvalStages = req.approvalStages.filter((s) => s.stageNumber !== 6);
+        if (req.status === 'FINAL_APPROVED' && req.currentStage === 6) {
+          req.currentStage = 5;
+        }
+        changed = true;
+      }
+
+      const stage2 = req.approvalStages.find((s) => s.stageNumber === 2);
+      if (stage2 && stage2.stageName === 'Department HOD') {
+        stage2.stageName = WORKFLOW_STAGES[1].stageName;
+        stage2.expectedRoleLabel = WORKFLOW_STAGES[1].expectedRoleLabel;
+        changed = true;
+      }
+
+      const stage4 = req.approvalStages.find((s) => s.stageNumber === 4);
+      if (
+        stage4 &&
+        stage4.stageName.includes('Final Review') &&
+        (stage4.status === 'WAITING' || stage4.status === 'PENDING')
+      ) {
+        stage4.stageName = WORKFLOW_STAGES[3].stageName;
+        stage4.expectedRoleLabel = WORKFLOW_STAGES[3].expectedRoleLabel;
+        stage4.assignedApproverId = gpsMap?.gpsDmId ?? 'user-gps-dm';
+        changed = true;
+      }
+
+      const stage5 = req.approvalStages.find((s) => s.stageNumber === 5);
+      if (
+        stage5 &&
+        stage5.stageName === 'Department HOD — Final Approval' &&
+        (stage5.status === 'WAITING' || stage5.status === 'PENDING')
+      ) {
+        stage5.stageName = WORKFLOW_STAGES[4].stageName;
+        stage5.expectedRoleLabel = WORKFLOW_STAGES[4].expectedRoleLabel;
+        stage5.assignedApproverId = gpsMap?.gpsHodId ?? 'user-gps-hod';
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  private flush(): void {
+    if (!this.persistPath) return;
+    const dir = path.dirname(this.persistPath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(this.persistPath, JSON.stringify(this.state, null, 2), 'utf-8');
+  }
+
+  private hydrateRequest(req: ChangeRequestRecord): ChangeRequestRecord {
+    const requester = this.state.users.find((u) => u.id === req.requesterId);
+    const enrichedStages = req.approvalStages
+      .slice()
+      .sort((a, b) => a.stageNumber - b.stageNumber)
+      .map((stage) => {
+        const assigned = stage.assignedApproverId
+          ? this.state.users.find((u) => u.id === stage.assignedApproverId)
+          : undefined;
+        const acted = stage.actedById
+          ? this.state.users.find((u) => u.id === stage.actedById)
+          : undefined;
+        return {
+          ...stage,
+          assignedApproverName: assigned?.displayName ?? stage.assignedApproverName ?? null,
+          assignedApproverEmail: assigned?.email ?? stage.assignedApproverEmail ?? null,
+          actedByName: acted?.displayName ?? stage.actedByName ?? null
+        };
+      });
+
+    return {
+      ...structuredClone(req),
+      requesterName: requester?.displayName ?? req.requesterName,
+      items: req.items.slice().sort((a, b) => a.slNo - b.slNo),
+      approvalStages: enrichedStages
+    };
+  }
+
+  async resetToSeed(): Promise<void> {
+    this.state = buildInitialState();
+    this.flush();
+  }
+
+  async listDepartments(): Promise<DepartmentRecord[]> {
+    return structuredClone(this.state.departments);
+  }
+
+  async getDepartmentById(id: string): Promise<DepartmentRecord | null> {
+    return structuredClone(this.state.departments.find((d) => d.id === id) ?? null);
+  }
+
+  async listUsers(): Promise<UserWithDepartment[]> {
+    return this.state.users.map((u) => {
+      const department = this.state.departments.find((d) => d.id === u.departmentId)!;
+      return { ...structuredClone(u), department: structuredClone(department) };
+    });
+  }
+
+  async getUserById(id: string): Promise<UserWithDepartment | null> {
+    const user = this.state.users.find((u) => u.id === id);
+    if (!user) return null;
+    const department = this.state.departments.find((d) => d.id === user.departmentId)!;
+    return { ...structuredClone(user), department: structuredClone(department) };
+  }
+
+  async getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null> {
+    const normalized = employeeCode.trim().toUpperCase();
+    const user = this.state.users.find(
+      (u) => u.employeeCode.trim().toUpperCase() === normalized
+    );
+    if (!user) return null;
+    const department = this.state.departments.find((d) => d.id === user.departmentId)!;
+    return { ...structuredClone(user), department: structuredClone(department) };
+  }
+
+  async createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment> {
+    const user: UserRecord = { ...input, id: `user-${crypto.randomUUID().slice(0, 8)}` };
+    this.state.users.push(user);
+    // Create unactivated credential for newly created mock employee
+    this.state.authCredentials.push({
+      userId: user.id,
+      employeeCode: user.employeeCode,
+      passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+      isActivated: false,
+      activatedAt: null,
+      updatedAt: new Date().toISOString()
+    });
+    this.flush();
+    const department = this.state.departments.find((d) => d.id === user.departmentId)!;
+    return { ...structuredClone(user), department: structuredClone(department) };
+  }
+
+  async getAuthCredentialByUserId(userId: string): Promise<AuthCredentialRecord | null> {
+    return structuredClone(
+      this.state.authCredentials.find((c) => c.userId === userId) ?? null
+    );
+  }
+
+  async getAuthCredentialByEmployeeCode(employeeCode: string): Promise<AuthCredentialRecord | null> {
+    const normalized = employeeCode.trim().toUpperCase();
+    return structuredClone(
+      this.state.authCredentials.find(
+        (c) => c.employeeCode.trim().toUpperCase() === normalized
+      ) ?? null
+    );
+  }
+
+  async upsertAuthCredential(input: AuthCredentialRecord): Promise<AuthCredentialRecord> {
+    const idx = this.state.authCredentials.findIndex((c) => c.userId === input.userId);
+    if (idx >= 0) {
+      this.state.authCredentials[idx] = structuredClone(input);
+    } else {
+      this.state.authCredentials.push(structuredClone(input));
+    }
+    this.flush();
+    return structuredClone(input);
+  }
+
+  async createAuthSession(session: AuthSessionRecord): Promise<AuthSessionRecord> {
+    this.state.authSessions.push(structuredClone(session));
+    this.flush();
+    return structuredClone(session);
+  }
+
+  async getAuthSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null> {
+    const nowIso = new Date().toISOString();
+    const found = this.state.authSessions.find(
+      (s) => s.tokenHash === tokenHash && s.expiresAt > nowIso
+    );
+    return structuredClone(found ?? null);
+  }
+
+  async deleteAuthSessionByTokenHash(tokenHash: string): Promise<void> {
+    this.state.authSessions = this.state.authSessions.filter((s) => s.tokenHash !== tokenHash);
+    this.flush();
+  }
+
+  async deleteAuthSessionsForUser(
+    userId: string,
+    purpose?: 'SESSION' | 'ACTIVATION'
+  ): Promise<void> {
+    this.state.authSessions = this.state.authSessions.filter((s) => {
+      if (s.userId !== userId) return true;
+      if (purpose && s.purpose !== purpose) return true;
+      return false;
+    });
+    this.flush();
+  }
+
+  async createPasswordResetToken(
+    token: PasswordResetTokenRecord
+  ): Promise<PasswordResetTokenRecord> {
+    this.state.passwordResetTokens.push(structuredClone(token));
+    this.flush();
+    return structuredClone(token);
+  }
+
+  async findValidPasswordResetToken(
+    userId: string,
+    tokenHash: string
+  ): Promise<PasswordResetTokenRecord | null> {
+    const nowIso = new Date().toISOString();
+    const found = this.state.passwordResetTokens.find(
+      (t) =>
+        t.userId === userId &&
+        t.tokenHash === tokenHash &&
+        t.usedAt === null &&
+        t.expiresAt > nowIso
+    );
+    return structuredClone(found ?? null);
+  }
+
+  async markPasswordResetTokenUsed(id: string): Promise<void> {
+    const found = this.state.passwordResetTokens.find((t) => t.id === id);
+    if (found) {
+      found.usedAt = new Date().toISOString();
+      this.flush();
+    }
+  }
+
+  async listApprovalMappings(): Promise<ApprovalMappingRecord[]> {
+    return structuredClone(this.state.approvalMappings);
+  }
+
+  async getApprovalMappingByDepartmentId(
+    departmentId: string
+  ): Promise<ApprovalMappingRecord | null> {
+    return structuredClone(
+      this.state.approvalMappings.find((m) => m.departmentId === departmentId) ?? null
+    );
+  }
+
+  async upsertApprovalMapping(
+    departmentId: string,
+    mapping: {
+      deptManagerId: string;
+      deptHodId: string;
+      gpsTlGlId: string;
+      gpsDmId: string;
+      gpsHodId: string;
+    }
+  ): Promise<ApprovalMappingRecord> {
+    const now = new Date().toISOString();
+    const existing = this.state.approvalMappings.find((m) => m.departmentId === departmentId);
+    if (existing) {
+      existing.deptManagerId = mapping.deptManagerId;
+      existing.deptHodId = mapping.deptHodId;
+      existing.gpsTlGlId = mapping.gpsTlGlId;
+      existing.gpsDmId = mapping.gpsDmId;
+      existing.gpsHodId = mapping.gpsHodId;
+      existing.updatedAt = now;
+      this.flush();
+      return structuredClone(existing);
+    }
+    const created: ApprovalMappingRecord = {
+      id: `map-${crypto.randomUUID().slice(0, 8)}`,
+      departmentId,
+      ...mapping,
+      updatedAt: now
+    };
+    this.state.approvalMappings.push(created);
+    this.flush();
+    return structuredClone(created);
+  }
+
+  async listMockParts(search?: string): Promise<MockPartRecord[]> {
+    const q = search?.trim().toLowerCase();
+    const parts = this.state.mockParts.filter((p) => p.isActive);
+    if (!q) return structuredClone(parts);
+    return structuredClone(
+      parts.filter(
+        (p) =>
+          p.gpsPartNumber.toLowerCase().includes(q) ||
+          p.descriptionSpec.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q)
+      )
+    );
+  }
+
+  async getMockPartByNumber(gpsPartNumber: string): Promise<MockPartRecord | null> {
+    const found = this.state.mockParts.find(
+      (p) => p.gpsPartNumber.toLowerCase() === gpsPartNumber.trim().toLowerCase()
+    );
+    return structuredClone(found ?? null);
+  }
+
+  async upsertMockPart(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord> {
+    const existing = this.state.mockParts.find(
+      (p) => p.gpsPartNumber.toLowerCase() === part.gpsPartNumber.trim().toLowerCase()
+    );
+    if (existing) {
+      existing.descriptionSpec = part.descriptionSpec;
+      existing.category = part.category;
+      existing.defaultUnit = part.defaultUnit;
+      existing.isActive = part.isActive;
+      this.flush();
+      return structuredClone(existing);
+    }
+    const created: MockPartRecord = {
+      ...part,
+      id: `part-${crypto.randomUUID().slice(0, 8)}`
+    };
+    this.state.mockParts.push(created);
+    this.flush();
+    return structuredClone(created);
+  }
+
+  private maxSerialForPeriod(periodMmYy: string): number {
+    const pattern = new RegExp(`^GPS${periodMmYy}(\\d+)$`);
+    let maxExisting = 0;
+    for (const r of this.state.requests) {
+      if (!r.changeNo) continue;
+      const match = pattern.exec(r.changeNo);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isInteger(parsed) && parsed > maxExisting) {
+          maxExisting = parsed;
+        }
+      }
+    }
+    return maxExisting;
+  }
+
+  async nextChangeNoSerial(periodMmYy: string): Promise<number> {
+    const current = Math.max(
+      this.state.counters[periodMmYy] ?? 0,
+      this.maxSerialForPeriod(periodMmYy)
+    );
+    const next = current + 1;
+    this.state.counters[periodMmYy] = next;
+    this.flush();
+    return next;
+  }
+
+  async peekChangeNoSerial(periodMmYy: string): Promise<number> {
+    const current = Math.max(
+      this.state.counters[periodMmYy] ?? 0,
+      this.maxSerialForPeriod(periodMmYy)
+    );
+    return current + 1;
+  }
+
+  async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
+    let list = this.state.requests.slice();
+    if (filter?.requesterId) {
+      list = list.filter((r) => r.requesterId === filter.requesterId);
+    }
+    if (filter?.requesterDeptId) {
+      list = list.filter((r) => r.requesterDeptId === filter.requesterDeptId);
+    }
+    if (filter?.assignedApproverId) {
+      list = list.filter(
+        (r) =>
+          r.status === 'IN_APPROVAL' &&
+          r.approvalStages.some(
+            (s) =>
+              s.stageNumber === r.currentStage &&
+              s.status === 'PENDING' &&
+              s.assignedApproverId === filter.assignedApproverId
+          )
+      );
+    }
+    if (filter?.status) {
+      list = list.filter((r) => r.status === filter.status);
+    }
+    if (filter?.search?.trim()) {
+      const q = filter.search.trim().toLowerCase();
+      list = list.filter(
+        (r) =>
+          (r.changeNo ?? '').toLowerCase().includes(q) ||
+          r.id.toLowerCase().includes(q) ||
+          (r.purpose ?? '').toLowerCase().includes(q) ||
+          (r.changingPoint ?? '').toLowerCase().includes(q) ||
+          r.requesterDepartmentName.toLowerCase().includes(q) ||
+          r.items.some(
+            (i) =>
+              i.gpsPartNumber.toLowerCase().includes(q) ||
+              i.itemDescriptionSpec.toLowerCase().includes(q)
+          )
+      );
+    }
+    return list
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((r) => this.hydrateRequest(r));
+  }
+
+  async getRequestById(id: string): Promise<ChangeRequestRecord | null> {
+    const found = this.state.requests.find((r) => r.id === id);
+    return found ? this.hydrateRequest(found) : null;
+  }
+
+  async getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null> {
+    const found = this.state.requests.find((r) => r.changeNo === changeNo);
+    return found ? this.hydrateRequest(found) : null;
+  }
+
+  async createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord> {
+    const now = new Date().toISOString();
+    const requestId = `req-${crypto.randomUUID().slice(0, 12)}`;
+    const items: ChangePointItemRecord[] = input.items.map((item) => ({
+      ...item,
+      id: `item-${crypto.randomUUID().slice(0, 10)}`,
+      requestId
+    }));
+    const approvalStages: ApprovalStageRecordDto[] = input.approvalStages.map((s) => ({
+      ...s,
+      id: `stg-${crypto.randomUUID().slice(0, 10)}`,
+      requestId
+    }));
+
+    const created: ChangeRequestRecord = {
+      id: requestId,
+      changeNo: input.changeNo,
+      status: input.status,
+      currentStage: input.currentStage,
+      requestType: input.requestType,
+      locationDivision: input.locationDivision,
+      line: input.line,
+      operation: input.operation,
+      purpose: input.purpose,
+      purposeOtherDetail: input.purposeOtherDetail,
+      changingPoint: input.changingPoint,
+      requesterId: input.requesterId,
+      requesterDeptId: input.requesterDeptId,
+      requesterDepartmentName: input.requesterDepartmentName,
+      requesterPicEmail: input.requesterPicEmail,
+      rejectionBehavior: input.rejectionBehavior,
+      submittedAt: input.submittedAt,
+      finalApprovedAt: null,
+      rejectedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      items,
+      approvalStages
+    };
+
+    this.state.requests.push(created);
+    this.flush();
+    return this.hydrateRequest(created);
+  }
+
+  async updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord> {
+    const existing = this.state.requests.find((r) => r.id === id);
+    if (!existing) {
+      throw new Error(`Request not found: ${id}`);
+    }
+    const now = new Date().toISOString();
+    if (input.changeNo !== undefined) existing.changeNo = input.changeNo;
+    if (input.status !== undefined) existing.status = input.status;
+    if (input.currentStage !== undefined) existing.currentStage = input.currentStage;
+    if (input.requestType !== undefined) existing.requestType = input.requestType;
+    if (input.locationDivision !== undefined) existing.locationDivision = input.locationDivision;
+    if (input.line !== undefined) existing.line = input.line;
+    if (input.operation !== undefined) existing.operation = input.operation;
+    if (input.purpose !== undefined) existing.purpose = input.purpose;
+    if (input.purposeOtherDetail !== undefined) existing.purposeOtherDetail = input.purposeOtherDetail;
+    if (input.changingPoint !== undefined) existing.changingPoint = input.changingPoint;
+    if (input.requesterDeptId !== undefined) existing.requesterDeptId = input.requesterDeptId;
+    if (input.requesterDepartmentName !== undefined) {
+      existing.requesterDepartmentName = input.requesterDepartmentName;
+    }
+    if (input.requesterPicEmail !== undefined) existing.requesterPicEmail = input.requesterPicEmail;
+    if (input.rejectionBehavior !== undefined) existing.rejectionBehavior = input.rejectionBehavior;
+    if (input.submittedAt !== undefined) existing.submittedAt = input.submittedAt;
+    if (input.finalApprovedAt !== undefined) existing.finalApprovedAt = input.finalApprovedAt;
+    if (input.rejectedAt !== undefined) existing.rejectedAt = input.rejectedAt;
+
+    if (input.items !== undefined) {
+      existing.items = input.items.map((item) => ({
+        ...item,
+        id: `item-${crypto.randomUUID().slice(0, 10)}`,
+        requestId: id
+      }));
+    }
+    if (input.approvalStages !== undefined) {
+      existing.approvalStages = input.approvalStages.map((s) => ({
+        ...s,
+        id: `stg-${crypto.randomUUID().slice(0, 10)}`,
+        requestId: id
+      }));
+    }
+    existing.updatedAt = now;
+    this.flush();
+    return this.hydrateRequest(existing);
+  }
+
+  async updateApprovalStage(
+    requestId: string,
+    stageNumber: number,
+    patch: Partial<
+      Pick<
+        ApprovalStageRecordDto,
+        'status' | 'actedById' | 'decision' | 'comments' | 'actedAt' | 'assignedApproverId'
+      >
+    >
+  ): Promise<ApprovalStageRecordDto> {
+    const req = this.state.requests.find((r) => r.id === requestId);
+    if (!req) throw new Error(`Request not found: ${requestId}`);
+    const stage = req.approvalStages.find((s) => s.stageNumber === stageNumber);
+    if (!stage) throw new Error(`Stage ${stageNumber} not found for request ${requestId}`);
+
+    if (patch.status !== undefined) stage.status = patch.status;
+    if (patch.actedById !== undefined) stage.actedById = patch.actedById;
+    if (patch.decision !== undefined) stage.decision = patch.decision;
+    if (patch.comments !== undefined) stage.comments = patch.comments;
+    if (patch.actedAt !== undefined) stage.actedAt = patch.actedAt;
+    if (patch.assignedApproverId !== undefined) stage.assignedApproverId = patch.assignedApproverId;
+
+    req.updatedAt = new Date().toISOString();
+    this.flush();
+    return this.hydrateRequest(req).approvalStages.find((s) => s.stageNumber === stageNumber)!;
+  }
+
+  async listNotifications(filter?: {
+    requestId?: string;
+    recipientEmail?: string;
+    eventType?: string;
+  }): Promise<NotificationLogRecord[]> {
+    let list = this.state.notifications.slice();
+    if (filter?.requestId) {
+      list = list.filter((n) => n.requestId === filter.requestId);
+    }
+    if (filter?.recipientEmail) {
+      list = list.filter((n) => n.recipientEmail === filter.recipientEmail);
+    }
+    if (filter?.eventType) {
+      list = list.filter((n) => n.eventType === filter.eventType);
+    }
+    return structuredClone(list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }
+
+  async createNotification(
+    input: Omit<NotificationLogRecord, 'id' | 'createdAt'>
+  ): Promise<NotificationLogRecord> {
+    const record: NotificationLogRecord = {
+      ...input,
+      id: `notif-${crypto.randomUUID().slice(0, 10)}`,
+      createdAt: new Date().toISOString()
+    };
+    this.state.notifications.push(record);
+    this.flush();
+    return structuredClone(record);
+  }
+
+  async listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]> {
+    let list = this.state.auditEvents.slice();
+    if (filter?.requestId) {
+      list = list.filter((a) => a.requestId === filter.requestId);
+    }
+    return structuredClone(list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }
+
+  async createAuditEvent(
+    input: Omit<AuditEventRecord, 'id' | 'createdAt'>
+  ): Promise<AuditEventRecord> {
+    const record: AuditEventRecord = {
+      ...input,
+      id: `audit-${crypto.randomUUID().slice(0, 10)}`,
+      createdAt: new Date().toISOString()
+    };
+    this.state.auditEvents.push(record);
+    this.flush();
+    return structuredClone(record);
+  }
+}

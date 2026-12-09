@@ -1,0 +1,33 @@
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config({ path: '.env' });
+dotenv.config({ path: '../.env' });
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  FRONTEND_URL: z.string().default('http://localhost:5173'),
+  APP_BASE_URL: z.string().optional(),
+  DATA_STORE: z.enum(['prisma', 'local-json']).default('local-json'),
+  DATABASE_URL: z.string().optional(),
+  AUTH_MODE: z.enum(['mock-dev', 'sso-oidc']).default('mock-dev'),
+  DEV_AUTH_SECRET: z.string().default('dev-only-session-placeholder'),
+  // Development-only initial temporary password for unactivated seeded test employees.
+  // Never allowed in production (AUTH_MODE=mock-dev is blocked when NODE_ENV=production).
+  DEV_TEMP_PASSWORD: z.string().default('TempPass#2026'),
+  SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
+  REJECTION_BEHAVIOR: z.enum(['stop', 'return-for-correction']).default('stop'),
+  PART_MASTER_ADAPTER: z.enum(['mock', 'api']).default('mock'),
+  DIRECTORY_ADAPTER: z.enum(['mock', 'api']).default('mock'),
+  APPROVAL_MAPPING_ADAPTER: z.enum(['mock', 'api']).default('mock'),
+  NOTIFICATION_ADAPTER: z.enum(['mock', 'smtp', 'api']).default('mock')
+});
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+export function loadEnv(): AppEnv {
+  return envSchema.parse(process.env);
+}
+
+export const env = loadEnv();

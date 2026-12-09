@@ -1,0 +1,383 @@
+import { IntegrationRegistry } from '../integrations/registry';
+import { IDataRepository } from '../repositories/types';
+import { ChangeRequestRecord, UserWithDepartment, WORKFLOW_STAGES } from '../types/domain';
+import { AppError } from '../utils/errors';
+import {
+  approveActionSchema,
+  rejectActionSchema,
+  zodErrorsToFieldMap
+} from '../validators/requestSchemas';
+import { AuditService } from './auditService';
+import {
+  buildRequestPreviewUrl,
+  dispatchNotificationOnce,
+  sendApprovalRequestPreview
+} from './notificationHelper';
+
+export class WorkflowService {
+  private readonly auditService: AuditService;
+
+  constructor(
+    private readonly repo: IDataRepository,
+    private readonly integrations: IntegrationRegistry
+  ) {
+    this.auditService = new AuditService(repo);
+  }
+
+  async approveStage(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
+    const parsed = approveActionSchema.safeParse(rawBody ?? {});
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'Invalid approval payload.',
+        'VALIDATION_ERROR',
+        zodErrorsToFieldMap(parsed.error)
+      );
+    }
+
+    const request = await this.repo.getRequestById(requestId);
+    if (!request) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+
+    if (request.status !== 'IN_APPROVAL') {
+      throw new AppError(
+        409,
+        `Cannot approve request ${request.changeNo} in status "${request.status}".`,
+        'INVALID_WORKFLOW_STATE'
+      );
+    }
+
+    if (request.currentStage < 1 || request.currentStage > 5) {
+      throw new AppError(
+        409,
+        `Invalid active approval stage: ${request.currentStage}.`,
+        'INVALID_WORKFLOW_STATE'
+      );
+    }
+
+    if (
+      parsed.data.expectedStage !== undefined &&
+      parsed.data.expectedStage !== request.currentStage
+    ) {
+      throw new AppError(
+        409,
+        `Out-of-order approval prevented: Stage ${parsed.data.expectedStage} was requested, but request is currently at Stage ${request.currentStage}.`,
+        'OUT_OF_ORDER_APPROVAL'
+      );
+    }
+
+    const activeStage = request.approvalStages.find(
+      (s) => s.stageNumber === request.currentStage
+    );
+    if (!activeStage || activeStage.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        `Stage ${request.currentStage} is not pending approval.`,
+        'DUPLICATE_OR_INVALID_STAGE'
+      );
+    }
+
+    if (activeStage.assignedApproverId !== actor.id) {
+      throw new AppError(
+        403,
+        `Forbidden: Only the assigned approver (${activeStage.assignedApproverName ?? 'unknown'}) can act on Stage ${request.currentStage} (${activeStage.stageName}).`,
+        'UNAUTHORIZED_APPROVER'
+      );
+    }
+
+    // Ensure all prior stages 1..(currentStage-1) are already APPROVED
+    const incompletePrior = request.approvalStages.some(
+      (s) => s.stageNumber < request.currentStage && s.status !== 'APPROVED'
+    );
+    if (incompletePrior) {
+      throw new AppError(
+        409,
+        'Cannot approve stage because an earlier stage is incomplete.',
+        'OUT_OF_ORDER_APPROVAL'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const actedStageNumber = request.currentStage;
+    const changeNo = request.changeNo ?? request.id;
+    const linkInfo = buildRequestPreviewUrl(request.id);
+
+    await this.repo.updateApprovalStage(request.id, actedStageNumber, {
+      status: 'APPROVED',
+      actedById: actor.id,
+      decision: 'APPROVE',
+      comments: parsed.data.comments ?? null,
+      actedAt: nowIso
+    });
+
+    if (actedStageNumber < 5) {
+      const nextStageNumber = actedStageNumber + 1;
+      const nextStage = request.approvalStages.find((s) => s.stageNumber === nextStageNumber);
+      if (!nextStage || !nextStage.assignedApproverId) {
+        throw new AppError(
+          500,
+          `Missing approver assignment for Stage ${nextStageNumber}.`,
+          'WORKFLOW_INTEGRITY_ERROR'
+        );
+      }
+
+      await this.repo.updateApprovalStage(request.id, nextStageNumber, {
+        status: 'PENDING'
+      });
+
+      const updated = await this.repo.updateRequest(request.id, {
+        currentStage: nextStageNumber
+      });
+
+      // Notify requester of completed stage AFTER workflow state update succeeds
+      await dispatchNotificationOnce(this.integrations, {
+        requestId: request.id,
+        changeNo,
+        stageNumber: actedStageNumber,
+        eventType: 'STAGE_COMPLETED',
+        recipientEmail: request.requesterPicEmail,
+        recipientName: request.requesterName ?? 'Requester',
+        subject: `[DEV PREVIEW] Stage ${actedStageNumber} Approved (${activeStage.stageName}): ${changeNo}`,
+        messageBody: [
+          `Request Number: ${changeNo}`,
+          `Stage Completed: Stage ${actedStageNumber} — ${activeStage.stageName}`,
+          `Approved By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
+          parsed.data.comments ? `Comments: ${parsed.data.comments}` : 'Comments: None',
+          `Next Stage: Stage ${nextStageNumber} — ${nextStage.stageName}`,
+          linkInfo.label
+        ].join('\n')
+      });
+
+      // Notify ONLY the next stage approver
+      const nextApprover = await this.integrations.directory.getUserById(
+        nextStage.assignedApproverId
+      );
+      if (nextApprover) {
+        await sendApprovalRequestPreview(this.integrations, {
+          request: updated,
+          stageNumber: nextStageNumber,
+          stageName: WORKFLOW_STAGES[nextStageNumber - 1].stageName,
+          approver: nextApprover,
+          previousApprovalStatus: `Stage ${actedStageNumber} (${activeStage.stageName}) approved by ${actor.displayName} at ${nowIso}`
+        });
+      }
+
+      await this.auditService.record({
+        requestId: request.id,
+        changeNo: request.changeNo,
+        actor,
+        action: 'STAGE_APPROVED',
+        summary: `Approved Stage ${actedStageNumber} (${activeStage.stageName}); advanced to Stage ${nextStageNumber} (${WORKFLOW_STAGES[nextStageNumber - 1].stageName}).`,
+        metadata: {
+          stageNumber: actedStageNumber,
+          stageName: activeStage.stageName,
+          approverRole: actor.roleTitle,
+          nextStageNumber,
+          decision: 'APPROVE',
+          comments: parsed.data.comments ?? null,
+          actedAt: nowIso
+        }
+      });
+
+      return updated;
+    }
+
+    // Stage 5 (GPS Manager/HOD) approved -> verify all approval stages 1..5 are APPROVED before Final Approved
+    const refreshed = await this.repo.getRequestById(request.id);
+    if (!refreshed) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    const stages1To5Approved = [1, 2, 3, 4, 5].every(
+      (num) =>
+        refreshed.approvalStages.find((s) => s.stageNumber === num)?.status === 'APPROVED'
+    );
+    if (!stages1To5Approved) {
+      throw new AppError(
+        409,
+        'Cannot mark Final Approved before all 5 sequential approval stages have completed.',
+        'WORKFLOW_INTEGRITY_ERROR'
+      );
+    }
+
+    const finalUpdated = await this.repo.updateRequest(request.id, {
+      status: 'FINAL_APPROVED',
+      currentStage: 5,
+      finalApprovedAt: nowIso
+    });
+
+    // After Stage 5 approval: send Final Approved notification to the requester
+    await dispatchNotificationOnce(this.integrations, {
+      requestId: request.id,
+      changeNo,
+      stageNumber: 5,
+      eventType: 'FINAL_APPROVED',
+      recipientEmail: request.requesterPicEmail,
+      recipientName: request.requesterName ?? 'Requester',
+      subject: `[DEV PREVIEW] FINAL APPROVED: GPS Change Request ${changeNo}`,
+      messageBody: [
+        `Request Number: ${changeNo}`,
+        `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
+        `Department: ${request.requesterDepartmentName}`,
+        `Final Approval By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
+        parsed.data.comments ? `Final Comments: ${parsed.data.comments}` : 'Final Comments: None',
+        `Status: FINAL APPROVED (all 5 approval stages completed).`,
+        linkInfo.label
+      ].join('\n')
+    });
+
+    await this.auditService.record({
+      requestId: request.id,
+      changeNo: request.changeNo,
+      actor,
+      action: 'FINAL_APPROVED',
+      summary: `Approved Stage 5 (${activeStage.stageName}). Request ${request.changeNo} is now Final Approved.`,
+      metadata: {
+        stageNumber: 5,
+        stageName: activeStage.stageName,
+        approverRole: actor.roleTitle,
+        decision: 'FINAL_APPROVED',
+        comments: parsed.data.comments ?? null,
+        actedAt: nowIso
+      }
+    });
+
+    return finalUpdated;
+  }
+
+  async rejectStage(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
+    const parsed = rejectActionSchema.safeParse(rawBody ?? {});
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'Rejection comments are required.',
+        'VALIDATION_ERROR',
+        zodErrorsToFieldMap(parsed.error)
+      );
+    }
+
+    const request = await this.repo.getRequestById(requestId);
+    if (!request) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+
+    if (request.status !== 'IN_APPROVAL') {
+      throw new AppError(
+        409,
+        `Cannot reject request ${request.changeNo} in status "${request.status}".`,
+        'INVALID_WORKFLOW_STATE'
+      );
+    }
+
+    if (
+      parsed.data.expectedStage !== undefined &&
+      parsed.data.expectedStage !== request.currentStage
+    ) {
+      throw new AppError(
+        409,
+        `Out-of-order rejection prevented: Stage ${parsed.data.expectedStage} was requested, but request is currently at Stage ${request.currentStage}.`,
+        'OUT_OF_ORDER_APPROVAL'
+      );
+    }
+
+    const activeStage = request.approvalStages.find(
+      (s) => s.stageNumber === request.currentStage
+    );
+    if (!activeStage || activeStage.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        `Stage ${request.currentStage} is not pending action.`,
+        'DUPLICATE_OR_INVALID_STAGE'
+      );
+    }
+
+    if (activeStage.assignedApproverId !== actor.id) {
+      throw new AppError(
+        403,
+        `Forbidden: Only the assigned approver (${activeStage.assignedApproverName ?? 'unknown'}) can reject Stage ${request.currentStage}.`,
+        'UNAUTHORIZED_APPROVER'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.repo.updateApprovalStage(request.id, request.currentStage, {
+      status: 'REJECTED',
+      actedById: actor.id,
+      decision: 'REJECT',
+      comments: parsed.data.comments,
+      actedAt: nowIso
+    });
+
+    const nextStatus =
+      request.rejectionBehavior === 'return-for-correction'
+        ? 'RETURNED_FOR_CORRECTION'
+        : 'REJECTED';
+
+    // Halt remaining unreached stages
+    for (const s of request.approvalStages) {
+      if (s.stageNumber > request.currentStage && s.status === 'WAITING') {
+        await this.repo.updateApprovalStage(request.id, s.stageNumber, {
+          status: 'SKIPPED'
+        });
+      }
+    }
+
+    const updated = await this.repo.updateRequest(request.id, {
+      status: nextStatus,
+      rejectedAt: nowIso
+    });
+
+    // Notify ONLY the requester — never notify subsequent approvers on rejection
+    const linkInfo = buildRequestPreviewUrl(request.id);
+    const changeNo = request.changeNo ?? request.id;
+    await dispatchNotificationOnce(this.integrations, {
+      requestId: request.id,
+      changeNo,
+      stageNumber: request.currentStage,
+      eventType:
+        nextStatus === 'RETURNED_FOR_CORRECTION' ? 'RETURNED_FOR_CORRECTION' : 'REJECTED',
+      recipientEmail: request.requesterPicEmail,
+      recipientName: request.requesterName ?? 'Requester',
+      subject: `[DEV PREVIEW] Request ${changeNo} ${
+        nextStatus === 'RETURNED_FOR_CORRECTION' ? 'Returned for Correction' : 'Rejected'
+      } at Stage ${request.currentStage} (${activeStage.stageName})`,
+      messageBody: [
+        `Request Number: ${changeNo}`,
+        `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
+        `Department: ${request.requesterDepartmentName}`,
+        `Rejected At: Stage ${request.currentStage} — ${activeStage.stageName}`,
+        `Rejected By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
+        `Rejection Reason: ${parsed.data.comments}`,
+        `Workflow Status: Stopped (${nextStatus}) — no further approval routing.`,
+        linkInfo.label
+      ].join('\n')
+    });
+
+    await this.auditService.record({
+      requestId: request.id,
+      changeNo: request.changeNo,
+      actor,
+      action: 'STAGE_REJECTED',
+      summary: `Rejected request ${request.changeNo} at Stage ${request.currentStage} (${activeStage.stageName}). Workflow stopped (${nextStatus}).`,
+      metadata: {
+        stageNumber: request.currentStage,
+        stageName: activeStage.stageName,
+        approverRole: actor.roleTitle,
+        decision: 'REJECT',
+        comments: parsed.data.comments,
+        actedAt: nowIso,
+        rejectionBehavior: request.rejectionBehavior
+      }
+    });
+
+    return updated;
+  }
+}

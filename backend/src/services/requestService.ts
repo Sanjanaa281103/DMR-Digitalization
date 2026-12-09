@@ -1,0 +1,583 @@
+import { env } from '../config/env';
+import { IntegrationRegistry } from '../integrations/registry';
+import { IDataRepository } from '../repositories/types';
+import {
+  ApprovalStageRecordDto,
+  ChangeRequestRecord,
+  UserWithDepartment,
+  WORKFLOW_STAGES
+} from '../types/domain';
+import { AppError } from '../utils/errors';
+import {
+  draftRequestSchema,
+  submitRequestSchema,
+  zodErrorsToFieldMap
+} from '../validators/requestSchemas';
+import { AuditService } from './auditService';
+import { ChangeNoService } from './changeNoService';
+import {
+  buildRequestPreviewUrl,
+  dispatchNotificationOnce,
+  formatRequestDetailsSummary,
+  sendApprovalRequestPreview
+} from './notificationHelper';
+
+const EXCLUDED_SECTION_KEYS = [
+  'partDetail',
+  'partDetails',
+  'howToChange',
+  'oldPartTreatment'
+] as const;
+
+function assertNoExcludedSections(rawBody: unknown): void {
+  if (!rawBody || typeof rawBody !== 'object') return;
+  const obj = rawBody as Record<string, unknown>;
+  for (const key of EXCLUDED_SECTION_KEYS) {
+    if (key in obj && obj[key] !== undefined) {
+      throw new AppError(
+        400,
+        `Field "${key}" belongs to an excluded section in DMR1213.pdf (Part Details, How to Change, Old Part Treatment) and must not be submitted.`,
+        'EXCLUDED_SECTION_REJECTED'
+      );
+    }
+  }
+}
+
+export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
+  return (
+    Boolean(user.department?.isGpsDepartment) ||
+    user.systemRole === 'GPS_TL_GL' ||
+    user.systemRole === 'GPS_DM' ||
+    user.systemRole === 'GPS_HOD' ||
+    user.systemRole === 'ADMIN'
+  );
+}
+
+export function canUserViewRequest(
+  user: UserWithDepartment,
+  req: ChangeRequestRecord
+): boolean {
+  if (isGpsPrivilegedUser(user)) return true;
+  if (req.requesterId === user.id) return true;
+  if (req.approvalStages.some((s) => s.assignedApproverId === user.id)) return true;
+  if (req.requesterDeptId && req.requesterDeptId === user.departmentId) return true;
+  return false;
+}
+
+export class RequestService {
+  private readonly changeNoService: ChangeNoService;
+  private readonly auditService: AuditService;
+  private readonly inFlightDraftSubmits = new Set<string>();
+  private readonly idempotencyCache = new Map<string, ChangeRequestRecord>();
+
+  constructor(
+    private readonly repo: IDataRepository,
+    private readonly integrations: IntegrationRegistry
+  ) {
+    this.changeNoService = new ChangeNoService(repo);
+    this.auditService = new AuditService(repo);
+  }
+
+  async listRequests(filter?: {
+    requesterId?: string;
+    requesterDeptId?: string;
+    assignedApproverId?: string;
+    status?: string;
+    search?: string;
+  }): Promise<ChangeRequestRecord[]> {
+    return this.repo.listRequests(filter);
+  }
+
+  async getRequestById(id: string): Promise<ChangeRequestRecord> {
+    const req = await this.repo.getRequestById(id);
+    if (!req) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    return req;
+  }
+
+  async getRequestByIdForUser(id: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
+    const req = await this.getRequestById(id);
+    if (!canUserViewRequest(actor, req)) {
+      throw new AppError(
+        403,
+        'Forbidden: You can only view requests belonging to your department.',
+        'FORBIDDEN'
+      );
+    }
+    return req;
+  }
+
+  async previewNextChangeNo(): Promise<string> {
+    return this.changeNoService.previewNextChangeNo(new Date());
+  }
+
+  async createDraft(rawBody: unknown, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
+    assertNoExcludedSections(rawBody);
+
+    const parsed = draftRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'Draft validation failed.',
+        'VALIDATION_ERROR',
+        zodErrorsToFieldMap(parsed.error)
+      );
+    }
+
+    const data = parsed.data;
+    let deptId = '';
+    let deptName = 'Unassigned (Draft)';
+    if (data.requesterDeptId) {
+      const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
+      if (!dept) {
+        throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
+          requesterDeptId: 'Selected department does not exist.'
+        });
+      }
+      deptId = dept.id;
+      deptName = dept.name;
+    }
+
+    const normalizedItems = data.items.map((item, idx) => ({
+      slNo: idx + 1,
+      gpsPartNumber: item.gpsPartNumber,
+      itemDescriptionSpec: item.itemDescriptionSpec,
+      presentValue: item.presentValue,
+      proposedValue: item.proposedValue,
+      remarks: item.remarks ?? null
+    }));
+
+    // Drafts NEVER generate an official Change Number and NEVER trigger approval routing/notifications.
+    const created = await this.repo.createRequest({
+      changeNo: null,
+      status: 'DRAFT',
+      currentStage: 0,
+      requestType: data.requestType ?? null,
+      locationDivision: data.locationDivision ?? null,
+      line: data.line ?? null,
+      operation: data.operation ?? null,
+      purpose: data.purpose ?? null,
+      purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
+      changingPoint: data.changingPoint ?? null,
+      requesterId: actor.id,
+      requesterDeptId: deptId,
+      requesterDepartmentName: deptName,
+      requesterPicEmail: data.requesterPicEmail,
+      rejectionBehavior: env.REJECTION_BEHAVIOR,
+      submittedAt: null,
+      items: normalizedItems,
+      approvalStages: []
+    });
+
+    await this.auditService.record({
+      requestId: created.id,
+      changeNo: null,
+      actor,
+      action: 'DRAFT_CREATED',
+      summary: `Saved draft request (internal ID: ${created.id}) with ${normalizedItems.length} change point row(s).`
+    });
+
+    return created;
+  }
+
+  async updateDraft(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
+    assertNoExcludedSections(rawBody);
+
+    const existing = await this.getRequestById(requestId);
+    if (existing.requesterId !== actor.id) {
+      throw new AppError(
+        403,
+        'Only the original requester can update this draft.',
+        'FORBIDDEN'
+      );
+    }
+    if (existing.status !== 'DRAFT' && existing.status !== 'RETURNED_FOR_CORRECTION') {
+      throw new AppError(
+        409,
+        `Cannot edit request in status "${existing.status}". Only drafts can be modified.`,
+        'INVALID_STATE'
+      );
+    }
+
+    const parsed = draftRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'Draft validation failed.',
+        'VALIDATION_ERROR',
+        zodErrorsToFieldMap(parsed.error)
+      );
+    }
+
+    const data = parsed.data;
+    let deptName = 'Unassigned (Draft)';
+    let deptId = '';
+    if (data.requesterDeptId) {
+      const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
+      if (!dept) {
+        throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
+          requesterDeptId: 'Selected department does not exist.'
+        });
+      }
+      deptId = dept.id;
+      deptName = dept.name;
+    }
+
+    const normalizedItems = data.items.map((item, idx) => ({
+      slNo: idx + 1,
+      gpsPartNumber: item.gpsPartNumber,
+      itemDescriptionSpec: item.itemDescriptionSpec,
+      presentValue: item.presentValue,
+      proposedValue: item.proposedValue,
+      remarks: item.remarks ?? null
+    }));
+
+    const updated = await this.repo.updateRequest(existing.id, {
+      requestType: data.requestType ?? null,
+      locationDivision: data.locationDivision ?? null,
+      line: data.line ?? null,
+      operation: data.operation ?? null,
+      purpose: data.purpose ?? null,
+      purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
+      changingPoint: data.changingPoint ?? null,
+      requesterDeptId: deptId,
+      requesterDepartmentName: deptName,
+      requesterPicEmail: data.requesterPicEmail,
+      items: normalizedItems
+    });
+
+    await this.auditService.record({
+      requestId: updated.id,
+      changeNo: updated.changeNo,
+      actor,
+      action: 'DRAFT_UPDATED',
+      summary: `Updated draft ${updated.changeNo ?? `(internal ID: ${updated.id})`} (${normalizedItems.length} row(s)).`
+    });
+
+    return updated;
+  }
+
+  async cancelDraft(requestId: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
+    const existing = await this.getRequestById(requestId);
+    if (existing.requesterId !== actor.id) {
+      throw new AppError(403, 'Only the requester can cancel this draft.', 'FORBIDDEN');
+    }
+    if (existing.status !== 'DRAFT' && existing.status !== 'RETURNED_FOR_CORRECTION') {
+      throw new AppError(409, 'Only drafts can be cancelled.', 'INVALID_STATE');
+    }
+    const updated = await this.repo.updateRequest(existing.id, { status: 'CANCELLED' });
+    await this.auditService.record({
+      requestId: updated.id,
+      changeNo: updated.changeNo,
+      actor,
+      action: 'DRAFT_CANCELLED',
+      summary: `Cancelled draft request ${updated.changeNo ?? `(internal ID: ${updated.id})`}.`
+    });
+    return updated;
+  }
+
+  async submitNewOrDraft(
+    rawBody: unknown,
+    actor: UserWithDepartment,
+    existingRequestId?: string,
+    idempotencyKey?: string
+  ): Promise<ChangeRequestRecord> {
+    assertNoExcludedSections(rawBody);
+
+    const cacheKey = idempotencyKey?.trim()
+      ? `${actor.id}:${existingRequestId ?? 'new'}:${idempotencyKey.trim()}`
+      : null;
+    if (cacheKey && this.idempotencyCache.has(cacheKey)) {
+      return this.idempotencyCache.get(cacheKey)!;
+    }
+
+    if (existingRequestId) {
+      if (this.inFlightDraftSubmits.has(existingRequestId)) {
+        throw new AppError(
+          409,
+          'Submission is already in progress for this draft. Duplicate submission blocked.',
+          'DUPLICATE_SUBMISSION'
+        );
+      }
+      this.inFlightDraftSubmits.add(existingRequestId);
+    }
+
+    try {
+      const parsed = submitRequestSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        throw new AppError(
+          400,
+          'Please fix the mandatory and validation errors before submitting.',
+          'VALIDATION_ERROR',
+          zodErrorsToFieldMap(parsed.error)
+        );
+      }
+
+      const data = parsed.data;
+      // Stage 1 and Stage 2 depend on the requester's selected department.
+      // Stages 3, 4, and 5 use the configured GPS department approval mappings.
+      const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
+      if (!dept) {
+        throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
+          requesterDeptId: 'Selected department does not exist.'
+        });
+      }
+
+      const requesterMapping = await this.integrations.approvalMapping.getMappingForDepartment(dept.id);
+      if (!requesterMapping) {
+        throw new AppError(
+          400,
+          `No approved department-to-approver mapping found for "${dept.name}". Configure it in Development/Admin Setup.`,
+          'MISSING_APPROVAL_MAPPING'
+        );
+      }
+
+      const allDepts = await this.integrations.directory.listDepartments();
+      const gpsDept = allDepts.find((d) => d.isGpsDepartment) ?? dept;
+      const gpsMapping = await this.integrations.approvalMapping.getMappingForDepartment(gpsDept.id);
+      if (!gpsMapping) {
+        throw new AppError(
+          400,
+          `No GPS department approval mapping found for "${gpsDept.name}". Configure it in Development/Admin Setup.`,
+          'MISSING_GPS_APPROVAL_MAPPING'
+        );
+      }
+
+      const [deptManagerUser, deptHodUser, gpsTlGlUser, gpsDmUser, gpsHodUser] = await Promise.all([
+        this.integrations.directory.getUserById(requesterMapping.deptManagerId),
+        this.integrations.directory.getUserById(requesterMapping.deptHodId),
+        this.integrations.directory.getUserById(gpsMapping.gpsTlGlId),
+        this.integrations.directory.getUserById(gpsMapping.gpsDmId),
+        this.integrations.directory.getUserById(gpsMapping.gpsHodId)
+      ]);
+
+      if (!deptManagerUser || !deptHodUser || !gpsTlGlUser || !gpsDmUser || !gpsHodUser) {
+        throw new AppError(
+          400,
+          'Department or GPS approval mapping references an inactive or missing approver.',
+          'INVALID_APPROVAL_MAPPING'
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const itemFieldErrors: Record<string, string> = {};
+      const resolvedParts = await Promise.all(
+        data.items.map((item) => this.integrations.partMaster.getPartByNumber(item.gpsPartNumber))
+      );
+      resolvedParts.forEach((part, idx) => {
+        if (!part) {
+          itemFieldErrors[`items.${idx}.gpsPartNumber`] =
+            'Select a valid GPS Part Number from the Part Master catalog.';
+        }
+      });
+      if (Object.keys(itemFieldErrors).length > 0) {
+        throw new AppError(
+          400,
+          'Please select valid GPS Part Numbers from the Part Master catalog.',
+          'VALIDATION_ERROR',
+          itemFieldErrors
+        );
+      }
+
+      const normalizedItems = data.items.map((item, idx) => {
+        const part = resolvedParts[idx]!;
+        return {
+          slNo: idx + 1,
+          gpsPartNumber: part.gpsPartNumber,
+          itemDescriptionSpec: part.descriptionSpec,
+          presentValue: item.presentValue,
+          proposedValue: item.proposedValue ?? '',
+          remarks: item.remarks ?? null
+        };
+      });
+
+      // Exact 5 sequential approval stages after requester submission:
+      // 1. Requester's Department Manager (requester's selected department)
+      // 2. Requester's Department HOD (requester's selected department)
+      // 3. GPS Department TL/GL (GPS department mapping)
+      // 4. GPS Department Deputy Manager (DM) (GPS department mapping)
+      // 5. GPS Manager/HOD — Final Approval (GPS department mapping)
+      const approvalStages: Omit<
+        ApprovalStageRecordDto,
+        'id' | 'requestId' | 'assignedApproverName' | 'assignedApproverEmail' | 'actedByName'
+      >[] = [
+        {
+          stageNumber: 1,
+          stageName: WORKFLOW_STAGES[0].stageName,
+          expectedRoleLabel: WORKFLOW_STAGES[0].expectedRoleLabel,
+          assignedApproverId: requesterMapping.deptManagerId,
+          status: 'PENDING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        },
+        {
+          stageNumber: 2,
+          stageName: WORKFLOW_STAGES[1].stageName,
+          expectedRoleLabel: WORKFLOW_STAGES[1].expectedRoleLabel,
+          assignedApproverId: requesterMapping.deptHodId,
+          status: 'WAITING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        },
+        {
+          stageNumber: 3,
+          stageName: WORKFLOW_STAGES[2].stageName,
+          expectedRoleLabel: WORKFLOW_STAGES[2].expectedRoleLabel,
+          assignedApproverId: gpsMapping.gpsTlGlId,
+          status: 'WAITING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        },
+        {
+          stageNumber: 4,
+          stageName: WORKFLOW_STAGES[3].stageName,
+          expectedRoleLabel: WORKFLOW_STAGES[3].expectedRoleLabel,
+          assignedApproverId: gpsMapping.gpsDmId,
+          status: 'WAITING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        },
+        {
+          stageNumber: 5,
+          stageName: WORKFLOW_STAGES[4].stageName,
+          expectedRoleLabel: WORKFLOW_STAGES[4].expectedRoleLabel,
+          assignedApproverId: gpsMapping.gpsHodId,
+          status: 'WAITING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        }
+      ];
+
+      let submitted: ChangeRequestRecord;
+      if (existingRequestId) {
+        const existing = await this.getRequestById(existingRequestId);
+        if (existing.requesterId !== actor.id) {
+          throw new AppError(403, 'Only the requester can submit this request.', 'FORBIDDEN');
+        }
+        if (existing.status !== 'DRAFT' && existing.status !== 'RETURNED_FOR_CORRECTION') {
+          throw new AppError(
+            409,
+            `Duplicate submission prevented: request ${existing.changeNo ?? existing.id} is already in status "${existing.status}".`,
+            'DUPLICATE_SUBMISSION'
+          );
+        }
+
+        // Generate official Change No. ONLY upon valid submission (preserve if already assigned)
+        const assignedChangeNo =
+          existing.changeNo ?? (await this.changeNoService.generateNextChangeNo(new Date()));
+
+        submitted = await this.repo.updateRequest(existing.id, {
+          changeNo: assignedChangeNo,
+          status: 'IN_APPROVAL',
+          currentStage: 1,
+          requestType: data.requestType ?? null,
+          locationDivision: data.locationDivision ?? null,
+          line: data.line ?? null,
+          operation: data.operation ?? null,
+          purpose: data.purpose ?? null,
+          purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
+          changingPoint: data.changingPoint,
+          requesterDeptId: dept.id,
+          requesterDepartmentName: dept.name,
+          requesterPicEmail: data.requesterPicEmail,
+          rejectionBehavior: env.REJECTION_BEHAVIOR,
+          submittedAt: nowIso,
+          items: normalizedItems,
+          approvalStages
+        });
+      } else {
+        // Generate official Change No. ONLY after all validations have passed
+        const changeNo = await this.changeNoService.generateNextChangeNo(new Date());
+        submitted = await this.repo.createRequest({
+          changeNo,
+          status: 'IN_APPROVAL',
+          currentStage: 1,
+          requestType: data.requestType ?? null,
+          locationDivision: data.locationDivision ?? null,
+          line: data.line ?? null,
+          operation: data.operation ?? null,
+          purpose: data.purpose ?? null,
+          purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
+          changingPoint: data.changingPoint,
+          requesterId: actor.id,
+          requesterDeptId: dept.id,
+          requesterDepartmentName: dept.name,
+          requesterPicEmail: data.requesterPicEmail,
+          rejectionBehavior: env.REJECTION_BEHAVIOR,
+          submittedAt: nowIso,
+          items: normalizedItems,
+          approvalStages
+        });
+      }
+
+      if (cacheKey) {
+        this.idempotencyCache.set(cacheKey, submitted);
+      }
+
+      const assignedNo = submitted.changeNo!;
+
+      // 1. Submission confirmation preview to requester
+      const linkInfo = buildRequestPreviewUrl(submitted.id);
+      await dispatchNotificationOnce(this.integrations, {
+        requestId: submitted.id,
+        changeNo: assignedNo,
+        stageNumber: 0,
+        eventType: 'SUBMISSION_CONFIRMATION',
+        recipientEmail: submitted.requesterPicEmail,
+        recipientName: actor.displayName,
+        subject: `[DEV PREVIEW] GPS Change Request ${assignedNo} Submitted`,
+        messageBody: [
+          `Request Number: ${assignedNo}`,
+          `Requester: ${actor.displayName} (${submitted.requesterPicEmail})`,
+          `Department: ${dept.name}`,
+          `Request Details: ${formatRequestDetailsSummary(submitted)}`,
+          `Status: Submitted — routed to Stage 1 (${WORKFLOW_STAGES[0].stageName}: ${deptManagerUser.displayName})`,
+          linkInfo.label
+        ].join('\n')
+      });
+
+      // 2. Approval request preview ONLY to Stage 1 approver (never to stages 2-5 before their stage is reached)
+      await sendApprovalRequestPreview(this.integrations, {
+        request: submitted,
+        stageNumber: 1,
+        stageName: WORKFLOW_STAGES[0].stageName,
+        approver: deptManagerUser,
+        previousApprovalStatus: `Submitted by ${actor.displayName} at ${nowIso}`
+      });
+
+      await this.auditService.record({
+        requestId: submitted.id,
+        changeNo: assignedNo,
+        actor,
+        action: 'REQUEST_SUBMITTED',
+        summary: `Submitted request ${assignedNo} (${normalizedItems.length} item(s)) for ${dept.name}; routed to Stage 1 (${deptManagerUser.displayName}).`,
+        metadata: {
+          stage1ApproverId: deptManagerUser.id,
+          departmentId: dept.id,
+          requesterPicEmail: submitted.requesterPicEmail
+        }
+      });
+
+      return submitted;
+    } finally {
+      if (existingRequestId) {
+        this.inFlightDraftSubmits.delete(existingRequestId);
+      }
+    }
+  }
+}

@@ -1,0 +1,325 @@
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { createApp } from '../src/app';
+import { env } from '../src/config/env';
+import { LocalDevRepository } from '../src/repositories/localDevRepository';
+
+async function activateAndGetToken(
+  app: ReturnType<typeof createApp>,
+  employeeId: string,
+  newPassword: string
+): Promise<string> {
+  const res = await request(app).post('/api/auth/activate').send({
+    employeeId,
+    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    newPassword,
+    confirmPassword: newPassword
+  });
+  expect(res.status).toBe(200);
+  expect(res.body.status).toBe('AUTHENTICATED');
+  return res.body.token as string;
+}
+
+describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () => {
+  it('reports production auth status separately from dev mock mode', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    const statusRes = await request(app).get('/api/auth/status');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.productionAuthConnected).toBe(false);
+    expect(statusRes.body.ssoProvider).toContain('Microsoft Entra ID');
+    expect(statusRes.body.mockEmployeeAuthEnabled).toBe(true);
+  });
+
+  it('enforces backend-session authentication, authorization, and full 5-stage GPS workflow via HTTP', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
+    const reqMachToken = await activateAndGetToken(app, 'EMP2001', 'MachReqPass1');
+    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
+    const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass1');
+    const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
+    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass1');
+    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass1');
+    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass1');
+
+    // 1. Unauthenticated access rejected
+    const unauth = await request(app).get('/api/requests');
+    expect(unauth.status).toBe(401);
+
+    // 2. Dev/Admin Setup & global notification logs are strictly restricted to ADMIN role
+    for (const nonAdminToken of [
+      reqAssyToken,
+      mgrAssyToken,
+      hodAssyToken,
+      gpsTlGlToken,
+      gpsDmToken,
+      gpsHodToken
+    ]) {
+      const setupDeny = await request(app)
+        .get('/api/admin/setup')
+        .set('Authorization', `Bearer ${nonAdminToken}`);
+      expect(setupDeny.status).toBe(403);
+
+      const globalNotifDeny = await request(app)
+        .get('/api/notifications')
+        .set('Authorization', `Bearer ${nonAdminToken}`);
+      expect(globalNotifDeny.status).toBe(403);
+    }
+
+    const adminSetupOk = await request(app)
+      .get('/api/admin/setup')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminSetupOk.status).toBe(200);
+
+    const adminNotifOk = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminNotifOk.status).toBe(200);
+
+    // Non-admin cannot mutate admin mappings
+    const nonAdminPut = await request(app)
+      .put('/api/admin/mappings/dept-assy')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        deptManagerId: 'user-mgr-assy',
+        deptHodId: 'user-hod-assy',
+        gpsTlGlId: 'user-gps-tlgl',
+        gpsDmId: 'user-gps-dm',
+        gpsHodId: 'user-gps-hod'
+      });
+    expect(nonAdminPut.status).toBe(403);
+
+    // 3. Requester creates incomplete draft -> NO official Change No., NO notifications, NO stages
+    const createDraftRes = await request(app)
+      .post('/api/requests/drafts')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Disuse',
+        locationDivision: 'TNGA',
+        line: 'Head',
+        purpose: 'Abolish the part',
+        changingPoint: '',
+        requesterDeptId: '',
+        requesterPicEmail: '',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-007',
+            itemDescriptionSpec: 'SAMPLE PROXIMITY SENSOR M12 PNP [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '0 Nos',
+            remarks: 'Obsolete line'
+          }
+        ]
+      });
+    expect(createDraftRes.status).toBe(201);
+    expect(createDraftRes.body.request.changeNo).toBeNull();
+    expect(createDraftRes.body.request.status).toBe('DRAFT');
+    expect(createDraftRes.body.request.approvalStages).toHaveLength(0);
+    const draftId = createDraftRes.body.request.id;
+
+    // Reopen & edit draft -> still no official Change No.
+    const updateDraftRes = await request(app)
+      .put(`/api/requests/${draftId}/draft`)
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Disuse',
+        locationDivision: 'TNGA',
+        line: 'Head',
+        operation: 'Station 2',
+        purpose: 'Abolish the part',
+        changingPoint: 'Abolish the part',
+        requesterDeptId: 'dept-assy',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-007',
+            itemDescriptionSpec: 'SAMPLE PROXIMITY SENSOR M12 PNP [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '0 Nos',
+            remarks: 'Updated draft before submit'
+          }
+        ]
+      });
+    expect(updateDraftRes.status).toBe(200);
+    expect(updateDraftRes.body.request.changeNo).toBeNull();
+
+    // Submit draft -> assigns official Change No., Stage 1 PENDING (EMP1002)
+    const submitRes = await request(app)
+      .post(`/api/requests/${draftId}/submit`)
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .set('x-idempotency-key', 'http-submit-key-1')
+      .send({
+        requestType: 'Disuse',
+        locationDivision: 'TNGA',
+        line: 'Head',
+        operation: 'Station 2',
+        purpose: 'Abolish the part',
+        changingPoint: 'Abolish the part',
+        requesterDeptId: 'dept-assy',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-007',
+            itemDescriptionSpec: 'SAMPLE PROXIMITY SENSOR M12 PNP [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '0 Nos',
+            remarks: 'Updated draft before submit'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(200);
+    expect(submitRes.body.request.status).toBe('IN_APPROVAL');
+    expect(submitRes.body.request.currentStage).toBe(1);
+    expect(submitRes.body.request.changeNo).toMatch(/^GPS\d{8}$/);
+
+    // Duplicate click / second submit without idempotency fails with 409
+    const duplicateSubmit = await request(app)
+      .post(`/api/requests/${draftId}/submit`)
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Disuse',
+        locationDivision: 'TNGA',
+        line: 'Head',
+        operation: 'Station 2',
+        purpose: 'Abolish the part',
+        changingPoint: 'Abolish the part',
+        requesterDeptId: 'dept-assy',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-007',
+            itemDescriptionSpec: 'SAMPLE PROXIMITY SENSOR M12 PNP [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '0 Nos'
+          }
+        ]
+      });
+    expect(duplicateSubmit.status).toBe(409);
+
+    // Department & GPS visibility checks:
+    // Non-GPS Machining user (EMP2001) cannot view Assembly (dept-assy) requests, notifications, or audit events
+    const crossDeptGet = await request(app)
+      .get(`/api/requests/${draftId}`)
+      .set('Authorization', `Bearer ${reqMachToken}`);
+    expect(crossDeptGet.status).toBe(403);
+
+    const crossDeptList = await request(app)
+      .get('/api/requests')
+      .set('Authorization', `Bearer ${reqMachToken}`);
+    expect(crossDeptList.status).toBe(200);
+    expect(crossDeptList.body.requests.some((r: any) => r.id === draftId)).toBe(false);
+
+    const crossDeptDashboard = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${reqMachToken}`);
+    expect(crossDeptDashboard.status).toBe(200);
+    expect(crossDeptDashboard.body.visibilityScope).toBe('DEPARTMENT_ONLY');
+    expect(crossDeptDashboard.body.recentRequests.some((r: any) => r.id === draftId)).toBe(false);
+
+    const nonParticipantNotif = await request(app)
+      .get(`/api/notifications?requestId=${draftId}`)
+      .set('Authorization', `Bearer ${reqMachToken}`);
+    expect(nonParticipantNotif.status).toBe(403);
+
+    const crossDeptAudit = await request(app)
+      .get(`/api/audit-events?requestId=${draftId}`)
+      .set('Authorization', `Bearer ${reqMachToken}`);
+    expect(crossDeptAudit.status).toBe(403);
+
+    // Authorized GPS user (EMP3001) can view across departments
+    const gpsDashboard = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${gpsTlGlToken}`);
+    expect(gpsDashboard.status).toBe(200);
+    expect(gpsDashboard.body.visibilityScope).toBe('ALL_DEPARTMENTS');
+    expect(gpsDashboard.body.recentRequests.some((r: any) => r.id === draftId)).toBe(true);
+
+    const gpsDetail = await request(app)
+      .get(`/api/requests/${draftId}`)
+      .set('Authorization', `Bearer ${gpsTlGlToken}`);
+    expect(gpsDetail.status).toBe(200);
+
+    // Stage 1 inbox shows ONLY for EMP1002, not EMP1003 or GPS roles
+    const mgrInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrInbox.body.requests.some((r: any) => r.id === draftId)).toBe(true);
+
+    const hodInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${hodAssyToken}`);
+    expect(hodInbox.body.requests.some((r: any) => r.id === draftId)).toBe(false);
+
+    // Unauthorized user blocked
+    const unauthApprove = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${reqMachToken}`)
+      .send({ expectedStage: 1 });
+    expect(unauthApprove.status).toBe(403);
+
+    // Progress through Stages 1 -> 2 -> 3 -> 4 -> 5 via HTTP
+    const s1 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${mgrAssyToken}`)
+      .send({ expectedStage: 1, comments: 'Stage 1 OK' });
+    expect(s1.status).toBe(200);
+    expect(s1.body.request.currentStage).toBe(2);
+
+    const s2 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${hodAssyToken}`)
+      .send({ expectedStage: 2, comments: 'Stage 2 OK' });
+    expect(s2.status).toBe(200);
+    expect(s2.body.request.currentStage).toBe(3);
+
+    const s3 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${gpsTlGlToken}`)
+      .send({ expectedStage: 3, comments: 'Stage 3 GPS TL/GL OK' });
+    expect(s3.status).toBe(200);
+    expect(s3.body.request.currentStage).toBe(4);
+
+    // Verify GPS DM (EMP3002) has it in inbox, while EMP1002 does NOT
+    const dmInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${gpsDmToken}`);
+    expect(dmInbox.body.requests.some((r: any) => r.id === draftId)).toBe(true);
+    const mgrInboxAfter3 = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrInboxAfter3.body.requests.some((r: any) => r.id === draftId)).toBe(false);
+
+    const s4 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${gpsDmToken}`)
+      .send({ expectedStage: 4, comments: 'Stage 4 GPS DM OK' });
+    expect(s4.status).toBe(200);
+    expect(s4.body.request.currentStage).toBe(5);
+
+    const s5 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${gpsHodToken}`)
+      .send({ expectedStage: 5, comments: 'Stage 5 GPS Manager/HOD Final Approval' });
+    expect(s5.status).toBe(200);
+    expect(s5.body.request.status).toBe('FINAL_APPROVED');
+    expect(s5.body.request.finalApprovedAt).toBeTruthy();
+
+    // Final notification & audit trail verified
+    const notifRes = await request(app)
+      .get(`/api/notifications?requestId=${draftId}`)
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(notifRes.status).toBe(200);
+    expect(notifRes.body.notifications.some((n: any) => n.eventType === 'FINAL_APPROVED')).toBe(
+      true
+    );
+
+    const auditRes = await request(app)
+      .get(`/api/audit-events?requestId=${draftId}`)
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.events.some((e: any) => e.action === 'FINAL_APPROVED')).toBe(true);
+  });
+});
