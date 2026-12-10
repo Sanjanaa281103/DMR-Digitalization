@@ -9,13 +9,15 @@ import {
   Mail,
   FileText,
   Edit3,
-  AlertCircle
+  AlertCircle,
+  MinusCircle,
+  Download
 } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../services/apiClient';
+import { apiFetch, downloadRequestPdf } from '../services/apiClient';
 import { AuditEvent, ChangeRequest, NotificationLog } from '../types';
 
 type DetailTab = 'details' | 'timeline' | 'audit' | 'notifications';
@@ -39,6 +41,8 @@ export const RequestDetailPage: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<'approve' | 'reject' | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!id) return;
@@ -110,10 +114,24 @@ export const RequestDetailPage: React.FC = () => {
     }
   };
 
+  const handleDownloadPdf = async () => {
+    if (!request || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setPdfError(null);
+    try {
+      await downloadRequestPdf(request.id, request.changeNo);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Failed to download request PDF');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
-        Loading request details...
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-card">
+        <div className="w-7 h-7 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-3" />
+        <p className="text-sm font-medium text-slate-600">Loading request details...</p>
       </div>
     );
   }
@@ -124,11 +142,14 @@ export const RequestDetailPage: React.FC = () => {
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-slate-300 text-sm"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           <ArrowLeft className="w-4 h-4" /> Back
         </button>
-        <div className="p-4 rounded bg-red-50 border border-red-200 text-sm text-red-800">
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-card"
+        >
           {error || 'Request not found'}
         </div>
       </div>
@@ -137,27 +158,28 @@ export const RequestDetailPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      {/* Executive Header Card */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-card px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
           <button
             type="button"
             onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             Back
           </button>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-xl font-bold font-mono text-navy-900">
+              <h2 className="text-xl font-bold font-mono text-navy-900 tracking-tight">
                 {request.changeNo || 'Pending Submission'}
               </h2>
               <RequestStatusBadge status={request.status} currentStage={request.currentStage} />
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Requester: {request.requesterName} ({request.requesterDepartmentName}) &bull; PIC Email:{' '}
-              {request.requesterPicEmail}
+            <p className="text-xs text-slate-500 mt-1">
+              Requester: <span className="font-semibold text-slate-700">{request.requesterName}</span>{' '}
+              ({request.requesterDepartmentName}) &bull; PIC Email:{' '}
+              <span className="font-mono">{request.requesterPicEmail}</span>
               {!request.changeNo && (
                 <>
                   {' '}
@@ -168,20 +190,51 @@ export const RequestDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {request.status === 'DRAFT' && request.requesterId === currentUser?.id && (
-          <Link
-            to={`/requests/${request.id}/edit`}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={downloadingPdf}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-navy-700 bg-white hover:bg-navy-50 text-navy-800 text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
           >
-            <Edit3 className="w-4 h-4" />
-            Edit Draft
-          </Link>
-        )}
+            <Download className="w-4 h-4" />
+            {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
+          </button>
+          {(request.status === 'DRAFT' || request.status === 'RETURNED_FOR_CORRECTION') &&
+            request.requesterId === currentUser?.id && (
+              <Link
+                to={`/requests/${request.id}/edit`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm transition-colors"
+              >
+                <Edit3 className="w-4 h-4" />
+                Edit Draft
+              </Link>
+            )}
+        </div>
       </div>
 
+      {pdfError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-card"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {pdfError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPdfError(null)}
+            className="text-xs font-semibold underline hover:text-red-900"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {justSubmitted && (
-        <div className="p-3.5 rounded-md bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
-          <strong>Request Submitted:</strong> A development notification preview was logged for{' '}
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-card">
+          <strong>Request Submitted:</strong> A local notification log was recorded for{' '}
           <span className="font-mono">{request.requesterPicEmail}</span> (no real email sent) and
           Stage 1 approval was routed to{' '}
           <strong>{activeStage?.assignedApproverName ?? "Requester's Department Manager"}</strong>.
@@ -190,28 +243,37 @@ export const RequestDetailPage: React.FC = () => {
 
       {/* Approver Action Panel (strictly visible when current user owns active stage) */}
       {canCurrentUserAct && activeStage && (
-        <section className="bg-blue-50 border-2 border-navy-700 rounded-lg p-5 shadow-sm space-y-3">
+        <section className="bg-blue-50/70 border-2 border-navy-700 rounded-xl p-5 shadow-card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-navy-800 text-white mb-1">
+                Approval Decision Required
+              </span>
               <h3 className="text-base font-bold text-navy-900">
-                Action Required: Stage {activeStage.stageNumber} — {activeStage.stageName}
+                Stage {activeStage.stageNumber} — {activeStage.stageName}
               </h3>
-              <p className="text-xs text-slate-700">
+              <p className="text-xs text-slate-700 mt-0.5">
                 Assigned Role: <strong>{activeStage.expectedRoleLabel}</strong> ({currentUser?.displayName})
               </p>
             </div>
           </div>
 
           {actionError && (
-            <div role="alert" className="flex items-center gap-2 p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-800">
+            <div
+              role="alert"
+              className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+            >
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{actionError}</span>
             </div>
           )}
 
           <div>
-            <label htmlFor="approver-comments" className="block text-xs font-semibold text-navy-900 mb-1">
-              Review Comments <span className="text-slate-500 font-normal">(Optional for approval, mandatory for rejection)</span>
+            <label htmlFor="approver-comments" className="block text-xs font-semibold text-navy-900 mb-1.5">
+              Review Comments{' '}
+              <span className="text-slate-500 font-normal">
+                (Optional for approval, mandatory for rejection)
+              </span>
             </label>
             <textarea
               id="approver-comments"
@@ -219,7 +281,7 @@ export const RequestDetailPage: React.FC = () => {
               value={comments}
               onChange={(e) => setComments(e.target.value)}
               placeholder="Enter approval remarks or rejection reason..."
-              className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
             />
           </div>
 
@@ -228,7 +290,7 @@ export const RequestDetailPage: React.FC = () => {
               type="button"
               onClick={() => handleOpenDecision('reject')}
               disabled={actionLoading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-red-700 hover:bg-red-800 text-white text-sm font-semibold disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
             >
               <XCircle className="w-4 h-4" />
               Reject Request
@@ -237,7 +299,7 @@ export const RequestDetailPage: React.FC = () => {
               type="button"
               onClick={() => handleOpenDecision('approve')}
               disabled={actionLoading}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4" />
               Approve Stage {activeStage.stageNumber}
@@ -246,13 +308,13 @@ export const RequestDetailPage: React.FC = () => {
         </section>
       )}
 
-      {/* Screen Navigation Tabs (Details / Approval Timeline / Audit History / Notifications) */}
-      <div className="border-b border-slate-300 flex gap-1 overflow-x-auto">
+      {/* Screen Navigation Tabs */}
+      <div className="border-b border-slate-200 flex gap-1 overflow-x-auto bg-white rounded-t-xl px-2 pt-2 shadow-card">
         {[
           { key: 'details', label: 'Request Details', icon: FileText },
           { key: 'timeline', label: 'Approval Timeline (5 Stages)', icon: Clock },
           { key: 'audit', label: `Audit History (${auditEvents.length})`, icon: History },
-          { key: 'notifications', label: `Dev Email Previews (${notifications.length})`, icon: Mail }
+          { key: 'notifications', label: `Notification Logs (${notifications.length})`, icon: Mail }
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -261,10 +323,10 @@ export const RequestDetailPage: React.FC = () => {
               key={tab.key}
               type="button"
               onClick={() => setActiveTab(tab.key as DetailTab)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
                 active
-                  ? 'border-navy-800 text-navy-900 bg-white rounded-t'
-                  : 'border-transparent text-slate-600 hover:text-navy-900'
+                  ? 'border-navy-800 text-navy-900 bg-navy-50/50 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-navy-900 hover:bg-slate-50 rounded-t-lg'
               }`}
             >
               <Icon className="w-4 h-4" />
@@ -277,66 +339,80 @@ export const RequestDetailPage: React.FC = () => {
       {/* Tab 1: Request Details */}
       {activeTab === 'details' && (
         <div className="space-y-6">
-          <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-3 bg-navy-900 text-white">
+          <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+            <div className="px-6 py-3.5 bg-navy-900 text-white">
               <h3 className="text-sm font-semibold">Specification Change Information</h3>
             </div>
-            <dl className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Change No.</dt>
-                <dd className="mt-0.5 font-mono font-semibold text-navy-900">
+            <dl className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-sm">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Change No.
+                </dt>
+                <dd className="mt-1 font-mono font-semibold text-navy-900">
                   {request.changeNo || 'Auto-generated upon submission'}
                 </dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Type</dt>
-                <dd className="mt-0.5 text-slate-800">{request.requestType || '—'}</dd>
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Type
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">{request.requestType || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Location / Division</dt>
-                <dd className="mt-0.5 text-slate-800">{request.locationDivision || '—'}</dd>
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Location / Division
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">{request.locationDivision || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Line</dt>
-                <dd className="mt-0.5 text-slate-800">{request.line || '—'}</dd>
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Line
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">{request.line || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Operation</dt>
-                <dd className="mt-0.5 text-slate-800">{request.operation || '—'}</dd>
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Operation
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">{request.operation || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">Purpose</dt>
-                <dd className="mt-0.5 text-slate-800">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Purpose
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">
                   {request.purpose || '—'}
                   {request.purpose === 'Other' && request.purposeOtherDetail
                     ? ` — ${request.purposeOtherDetail}`
                     : ''}
                 </dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Changing Point <span className="text-red-600">*</span>
                 </dt>
-                <dd className="mt-0.5 font-medium text-navy-900">{request.changingPoint || '—'}</dd>
+                <dd className="mt-1 font-semibold text-navy-900">{request.changingPoint || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Requester&apos;s Department
                 </dt>
-                <dd className="mt-0.5 text-slate-800">{request.requesterDepartmentName}</dd>
+                <dd className="mt-1 font-medium text-slate-800">
+                  {request.requesterDepartmentName}
+                </dd>
               </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase text-slate-500">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Requester&apos;s PIC Email ID
                 </dt>
-                <dd className="mt-0.5 font-mono text-xs text-slate-800">
+                <dd className="mt-1 font-mono text-xs text-slate-800">
                   {request.requesterPicEmail}
                 </dd>
               </div>
             </dl>
           </section>
 
-          <section className="bg-white rounded-lg border border-slate-200 shadow-sm p-5">
+          <section className="bg-white rounded-xl border border-slate-200 shadow-card p-6">
             <ChangePointTable
               readOnly
               rows={request.items.map((item) => ({
@@ -356,8 +432,8 @@ export const RequestDetailPage: React.FC = () => {
 
       {/* Tab 2: 5-Stage Sequential Approval Timeline */}
       {activeTab === 'timeline' && (
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center justify-between">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="px-6 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Sequential Approval Timeline (Stages 1–5)</h3>
             <span className="text-xs text-blue-200">
               {request.submittedAt
@@ -367,9 +443,12 @@ export const RequestDetailPage: React.FC = () => {
           </div>
 
           {request.status === 'FINAL_APPROVED' && (
-            <div className="mx-5 mt-5 p-3.5 rounded-md bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex items-center justify-between">
-              <span>
-                <strong>Final Approved:</strong> All 5 sequential approval stages completed and requester notification logged.
+            <div className="mx-6 mt-5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                <span>
+                  <strong>Final Approved:</strong> All 5 sequential approval stages completed and requester notification logged.
+                </span>
               </span>
               {request.finalApprovedAt && (
                 <span className="text-xs font-mono">
@@ -380,39 +459,63 @@ export const RequestDetailPage: React.FC = () => {
           )}
 
           {request.approvalStages.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
+            <div className="p-10 text-center text-sm text-slate-500">
               This request is still in <strong>Draft</strong> status. Submit the request to initiate
               the sequential approval timeline.
             </div>
           ) : (
-            <div className="p-5 space-y-4">
+            <div className="p-6 space-y-4">
               {request.approvalStages.map((stage) => {
                 const isCurrent =
                   request.status === 'IN_APPROVAL' &&
                   stage.stageNumber === request.currentStage &&
                   stage.status === 'PENDING';
 
+                const StageIcon =
+                  stage.status === 'APPROVED' || stage.status === 'COMPLETED'
+                    ? CheckCircle2
+                    : stage.status === 'REJECTED'
+                    ? XCircle
+                    : stage.status === 'SKIPPED'
+                    ? MinusCircle
+                    : Clock;
+
                 return (
                   <div
                     key={stage.id}
-                    className={`rounded-lg border p-4 transition-colors ${
+                    className={`rounded-xl border p-4 transition-colors ${
                       isCurrent
                         ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-300'
                         : stage.status === 'REJECTED'
                         ? 'border-red-300 bg-red-50/40'
+                        : stage.status === 'APPROVED'
+                        ? 'border-emerald-200 bg-emerald-50/20'
                         : 'border-slate-200 bg-white'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-navy-900 text-white text-xs font-bold">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span
+                            className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${
+                              stage.status === 'APPROVED'
+                                ? 'bg-emerald-700 text-white'
+                                : stage.status === 'REJECTED'
+                                ? 'bg-red-700 text-white'
+                                : isCurrent
+                                ? 'bg-blue-700 text-white'
+                                : 'bg-navy-900 text-white'
+                            }`}
+                          >
                             {stage.stageNumber}
                           </span>
-                          <h4 className="text-sm font-bold text-navy-900">{stage.stageName}</h4>
+                          <h4 className="text-sm font-bold text-navy-900 flex items-center gap-1.5">
+                            <StageIcon className="w-4 h-4 opacity-75" />
+                            {stage.stageName}
+                          </h4>
                           <StageStatusBadge status={stage.status} />
                         </div>
-                        <p className="text-xs text-slate-600 mt-1 ml-8">
+                        <p className="text-xs text-slate-600 mt-1.5 ml-9">
                           Expected Role: <strong>{stage.expectedRoleLabel}</strong> &bull; Assigned:{' '}
                           {stage.assignedApproverName ?? '—'} (
                           <span className="font-mono">{stage.assignedApproverEmail ?? '—'}</span>)
@@ -428,13 +531,13 @@ export const RequestDetailPage: React.FC = () => {
                             <div>{new Date(stage.actedAt).toLocaleString()}</div>
                           </>
                         ) : (
-                          <span>Awaiting turn</span>
+                          <span>{stage.status === 'SKIPPED' ? 'Halted' : 'Awaiting turn'}</span>
                         )}
                       </div>
                     </div>
 
                     {stage.comments && (
-                      <div className="mt-2.5 ml-8 p-2.5 rounded bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                      <div className="mt-3 ml-9 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
                         <strong>Comments:</strong> {stage.comments}
                       </div>
                     )}
@@ -448,35 +551,35 @@ export const RequestDetailPage: React.FC = () => {
 
       {/* Tab 3: Audit History */}
       {activeTab === 'audit' && (
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-navy-900 text-white">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="px-6 py-3.5 bg-navy-900 text-white">
             <h3 className="text-sm font-semibold">Chronological Audit History</h3>
           </div>
           {auditEvents.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-500">No audit events recorded.</div>
+            <div className="p-8 text-center text-sm text-slate-500">No audit events recorded.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
                   <tr>
-                    <th className="px-4 py-2.5 text-left font-semibold">Timestamp</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Actor</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Action</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Summary</th>
+                    <th className="px-5 py-3 text-left font-semibold">Timestamp</th>
+                    <th className="px-5 py-3 text-left font-semibold">Actor</th>
+                    <th className="px-5 py-3 text-left font-semibold">Action</th>
+                    <th className="px-5 py-3 text-left font-semibold">Summary</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-slate-200 bg-white">
                   {auditEvents.map((ev) => (
-                    <tr key={ev.id}>
-                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                    <tr key={ev.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                         {new Date(ev.createdAt).toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="px-5 py-3.5 text-xs">
                         <div className="font-semibold text-navy-900">{ev.actorName}</div>
                         <div className="text-slate-500">{ev.actorRole}</div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{ev.action}</td>
-                      <td className="px-4 py-3 text-slate-700">{ev.summary}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700">{ev.action}</td>
+                      <td className="px-5 py-3.5 text-slate-700">{ev.summary}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -486,26 +589,26 @@ export const RequestDetailPage: React.FC = () => {
         </section>
       )}
 
-      {/* Tab 4: Development Notification Logs / Email Preview */}
+      {/* Tab 4: Notification Logs (Local Development Log) */}
       {activeTab === 'notifications' && (
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Development Notification Logs &amp; Email Previews</h3>
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="px-6 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Workflow Notification Logs</h3>
             <span className="text-xs text-blue-200">
-              Development Preview Only — No real emails are sent (localhost links are for local testing only)
+              Local Development Mode — Mock notification log only (no real emails sent)
             </span>
           </div>
           {notifications.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-500">
+            <div className="p-8 text-center text-sm text-slate-500">
               No notifications logged for this request yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-200">
               {notifications.map((n) => (
-                <div key={n.id} className="p-4 space-y-1.5">
+                <div key={n.id} className="p-5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-navy-900">{n.subject}</span>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                    <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                       Stage {n.stageNumber} &bull; {n.eventType}
                     </span>
                   </div>
@@ -513,7 +616,7 @@ export const RequestDetailPage: React.FC = () => {
                     To: <strong>{n.recipientName}</strong> (&lt;{n.recipientEmail}&gt;) &bull;{' '}
                     {new Date(n.createdAt).toLocaleString()}
                   </div>
-                  <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded p-2.5 whitespace-pre-wrap">
+                  <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
                     {n.messageBody}
                   </p>
                 </div>

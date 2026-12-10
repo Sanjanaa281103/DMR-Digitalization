@@ -21,6 +21,7 @@ import {
   formatRequestDetailsSummary,
   sendApprovalRequestPreview
 } from './notificationHelper';
+import { buildPdfFilename, generateRequestPdfBuffer } from './pdfService';
 
 const EXCLUDED_SECTION_KEYS = [
   'partDetail',
@@ -43,6 +44,14 @@ function assertNoExcludedSections(rawBody: unknown): void {
   }
 }
 
+export const APPROVER_SYSTEM_ROLES = new Set([
+  'MANAGER',
+  'HOD',
+  'GPS_TL_GL',
+  'GPS_DM',
+  'GPS_HOD'
+]);
+
 export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
   return (
     Boolean(user.department?.isGpsDepartment) ||
@@ -51,6 +60,33 @@ export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
     user.systemRole === 'GPS_HOD' ||
     user.systemRole === 'ADMIN'
   );
+}
+
+export async function isUserAuthorizedApprover(
+  user: UserWithDepartment,
+  integrations: Pick<IntegrationRegistry, 'approvalMapping'>,
+  repo?: IDataRepository
+): Promise<boolean> {
+  if (APPROVER_SYSTEM_ROLES.has(user.systemRole)) {
+    return true;
+  }
+  const mappings = await integrations.approvalMapping.listMappings();
+  const mappedAsApprover = mappings.some(
+    (m) =>
+      m.deptManagerId === user.id ||
+      m.deptHodId === user.id ||
+      m.gpsTlGlId === user.id ||
+      m.gpsDmId === user.id ||
+      m.gpsHodId === user.id
+  );
+  if (mappedAsApprover) {
+    return true;
+  }
+  if (repo) {
+    const assigned = await repo.listRequests({ assignedApproverId: user.id });
+    if (assigned.length > 0) return true;
+  }
+  return false;
 }
 
 export function canUserViewRequest(
@@ -88,6 +124,10 @@ export class RequestService {
     return this.repo.listRequests(filter);
   }
 
+  async isAuthorizedApprover(actor: UserWithDepartment): Promise<boolean> {
+    return isUserAuthorizedApprover(actor, this.integrations, this.repo);
+  }
+
   async getRequestById(id: string): Promise<ChangeRequestRecord> {
     const req = await this.repo.getRequestById(id);
     if (!req) {
@@ -106,6 +146,22 @@ export class RequestService {
       );
     }
     return req;
+  }
+
+  async generateRequestPdfForUser(
+    id: string,
+    actor: UserWithDepartment
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const req = await this.getRequestByIdForUser(id, actor);
+    const requesterUser = await this.integrations.directory.getUserById(req.requesterId);
+    const buffer = await generateRequestPdfBuffer({
+      request: req,
+      requesterEmployeeCode: requesterUser?.employeeCode ?? null
+    });
+    return {
+      buffer,
+      filename: buildPdfFilename(req)
+    };
   }
 
   async previewNextChangeNo(): Promise<string> {

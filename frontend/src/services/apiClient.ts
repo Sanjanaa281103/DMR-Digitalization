@@ -1,4 +1,11 @@
-const SESSION_STORAGE_KEY = 'gps_part_change_session_token';
+export const SESSION_STORAGE_KEY = 'gps_part_change_session_token';
+
+type UnauthorizedListener = () => void;
+let unauthorizedListener: UnauthorizedListener | null = null;
+
+export function setUnauthorizedHandler(listener: UnauthorizedListener | null): void {
+  unauthorizedListener = listener;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -33,17 +40,29 @@ export async function apiFetch<T>(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) {
+  if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   const response = await fetch(`/api${path}`, {
     ...options,
+    cache: 'no-store',
     headers
   });
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      token &&
+      !path.startsWith('/auth/login') &&
+      !path.startsWith('/auth/activate') &&
+      !path.startsWith('/auth/forgot-password') &&
+      !path.startsWith('/auth/reset-password')
+    ) {
+      setStoredSessionToken(null);
+      unauthorizedListener?.();
+    }
     throw new ApiError(
       response.status,
       payload.error || `Request failed (${response.status})`,
@@ -52,4 +71,61 @@ export async function apiFetch<T>(
     );
   }
   return payload as T;
+}
+
+function parseDownloadFilename(headerValue: string | null, fallbackToken: string): string {
+  if (headerValue) {
+    const match = /filename="?([^";]+)"?/i.exec(headerValue);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
+  }
+  const safe = fallbackToken.replace(/[^A-Za-z0-9_-]/g, '_');
+  return `DMR1213_${safe}.pdf`;
+}
+
+export async function downloadRequestPdf(
+  requestId: string,
+  changeNoOrFallback?: string | null
+): Promise<void> {
+  const token = getStoredSessionToken();
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(`/api/requests/${encodeURIComponent(requestId)}/pdf`, {
+    method: 'GET',
+    cache: 'no-store',
+    headers
+  });
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401 && token) {
+      setStoredSessionToken(null);
+      unauthorizedListener?.();
+    }
+    throw new ApiError(
+      response.status,
+      payload.error || `PDF download failed (${response.status})`,
+      payload.code,
+      payload.fieldErrors
+    );
+  }
+
+  const blob = await response.blob();
+  const filename = parseDownloadFilename(
+    response.headers.get('Content-Disposition'),
+    changeNoOrFallback || `Draft_${requestId}`
+  );
+
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }

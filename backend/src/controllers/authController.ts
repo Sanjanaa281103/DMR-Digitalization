@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { env } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { IDataRepository } from '../repositories/types';
+import { isUserAuthorizedApprover } from '../services/requestService';
 import { AppError } from '../utils/errors';
 import { zodErrorsToFieldMap } from '../validators/requestSchemas';
 
@@ -31,7 +33,10 @@ const resetPasswordSchema = z.object({
 });
 
 export class AuthController {
-  constructor(private readonly integrations: IntegrationRegistry) {}
+  constructor(
+    private readonly integrations: IntegrationRegistry,
+    private readonly repo?: IDataRepository
+  ) {}
 
   authStatus = async (_req: Request, res: Response) => {
     res.json({
@@ -60,6 +65,18 @@ export class AuthController {
         parsed.data.employeeId,
         parsed.data.password
       );
+      if (result.status === 'AUTHENTICATED') {
+        const isApprover = await isUserAuthorizedApprover(
+          result.user,
+          this.integrations,
+          this.repo
+        );
+        res.json({
+          ...result,
+          user: { ...result.user, isApprover }
+        });
+        return;
+      }
       res.json(result);
     } catch (err) {
       next(err);
@@ -79,7 +96,15 @@ export class AuthController {
       }
 
       const result = await this.integrations.auth.activateAccount(parsed.data);
-      res.json(result);
+      const isApprover = await isUserAuthorizedApprover(
+        result.user,
+        this.integrations,
+        this.repo
+      );
+      res.json({
+        ...result,
+        user: { ...result.user, isApprover }
+      });
     } catch (err) {
       next(err);
     }
@@ -159,11 +184,17 @@ export class AuthController {
     }
   };
 
-  me = async (req: AuthenticatedRequest, res: Response) => {
-    res.json({
-      authMode: this.integrations.auth.mode,
-      isDevelopmentOnly: this.integrations.auth.mode === 'mock-dev',
-      user: req.currentUser
-    });
+  me = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const user = req.currentUser!;
+      const isApprover = await isUserAuthorizedApprover(user, this.integrations, this.repo);
+      res.json({
+        authMode: this.integrations.auth.mode,
+        isDevelopmentOnly: this.integrations.auth.mode === 'mock-dev',
+        user: { ...user, isApprover }
+      });
+    } catch (err) {
+      next(err);
+    }
   };
 }

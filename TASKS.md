@@ -24,9 +24,15 @@
   - Restricted `Dev / Admin Setup` and global notification/audit logs to `ADMIN` (`EMP9001`) on both frontend navigation/routes and backend API middleware (`403` for non-admin roles).
   - Kept `Create Request` as the single clear navigation entry.
 - [x] **Docker-Free Persistence & Automated Tests**:
-  - Verified with `changeNo.test.ts`, `validation.test.ts`, `workflow.test.ts`, `auth.test.ts`, and `api.integration.test.ts`.
+  - Verified with `changeNo.test.ts`, `validation.test.ts`, `workflow.test.ts`, `auth.test.ts`, `api.integration.test.ts`, and `pdf.test.ts`.
+- [x] **Download Request as PDF (`DMR1213` Layout Reference)**:
+  - Read-only `GET /api/requests/:id/pdf` endpoint powered by pure-JS `pdfkit` (no Docker or headless browser required) enforcing existing department/GPS visibility rules.
+  - Renders A4 landscape DMR1213 layout with Specification Change Information, Requester metadata, multi-page Change Point Information table with repeating headers, 6-box DMR1213 sign-off strip, detailed approval history (roles, decisions, timestamps, rejection comments), and `Page X of Y` footers.
+  - Added `Download PDF` button on Request Details and per-row `PDF` download action on the Request List (`My Requests`).
 
 ## Remaining Limitations (Not Production-Ready Until Connected)
+
+- [ ] **PDF Typography & Branding Customization**: Uses standard PDF WinAnsi built-in fonts (`Helvetica`, `Courier`), so non-Latin scripts (e.g., Japanese/Kanji part notes) are normalized to `?` until a company Unicode TTF font is bundled; official company logo/stamp image can be embedded once provided by IT/Branding.
 
 - [ ] **Production Authentication (Company SSO / Microsoft Entra ID)**: Disabled (`501 SSO_NOT_CONFIGURED`) until IT provides Tenant/Issuer URL, Client ID, and role/group claims. Shared/temporary dev passwords are blocked in production.
 - [ ] **Approved Production Database**: Awaiting IT-provisioned Azure SQL / SQL Server or PostgreSQL database.

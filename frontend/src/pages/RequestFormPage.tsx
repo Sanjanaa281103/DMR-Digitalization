@@ -289,41 +289,47 @@ export const RequestFormPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
-        Loading GPS Part Specification Change Request form...
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-card">
+        <div className="w-7 h-7 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-3" />
+        <p className="text-sm font-medium text-slate-600">
+          Loading GPS Part Specification Change Request form...
+        </p>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
           <button
             type="button"
             onClick={() => handleNavigateSafely('/my-requests')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             Back
           </button>
           <div>
-            <h2 className="text-xl font-bold text-navy-900">
+            <h2 className="text-xl font-bold text-navy-900 tracking-tight">
               {isEditingDraft
                 ? 'Edit Change Request'
                 : 'Create GPS Part Specification Change Request'}
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 mt-0.5">
               Fields marked with <span className="text-red-600 font-bold">*</span> are mandatory before submission.
             </p>
           </div>
         </div>
+        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-navy-50 text-navy-800 border border-navy-200">
+          Form Ref: DMR1213
+        </span>
       </div>
 
       {bannerError && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 p-3.5 rounded-md bg-red-50 border border-red-200 text-sm text-red-800"
+          className="flex items-start gap-2.5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-card"
         >
           <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
           <span>{bannerError}</span>
@@ -331,7 +337,7 @@ export const RequestFormPage: React.FC = () => {
       )}
 
       {bannerSuccess && (
-        <div className="p-3.5 rounded-md bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 shadow-card">
           {bannerSuccess}
         </div>
       )}
@@ -344,17 +350,20 @@ export const RequestFormPage: React.FC = () => {
         className="space-y-6"
       >
         {/* Specification Change Information */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3 bg-navy-900 text-white">
-            <h3 className="text-sm font-semibold">Specification Change Information</h3>
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="px-6 py-3.5 bg-navy-900 text-white flex items-center justify-between">
+            <h3 className="text-sm font-semibold tracking-tight">
+              1. Specification Change Information
+            </h3>
+            <span className="text-[11px] text-blue-200">DMR1213 Header Fields</span>
           </div>
 
-          <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {/* Change No. */}
             <div>
               <label
                 htmlFor="field-change-no"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Change No.
               </label>
@@ -364,7 +373,7 @@ export const RequestFormPage: React.FC = () => {
                 readOnly
                 value={changeNoDisplay}
                 placeholder={CHANGE_NO_PLACEHOLDER}
-                className="w-full rounded border border-slate-300 bg-slate-100 px-3 py-2 text-sm font-medium text-slate-600 cursor-not-allowed"
+                className="w-full h-10 rounded-lg border border-slate-300 bg-slate-100 px-3.5 text-sm font-medium text-slate-600 cursor-not-allowed"
               />
             </div>
 
@@ -372,7 +381,7 @@ export const RequestFormPage: React.FC = () => {
             <div>
               <label
                 htmlFor="field-type"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Type <span className="text-red-600 font-bold">*</span>
               </label>
@@ -383,7 +392,7 @@ export const RequestFormPage: React.FC = () => {
                   setRequestType(e.target.value);
                   setDirty(true);
                 }}
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['requestType']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -405,7 +414,7 @@ export const RequestFormPage: React.FC = () => {
             <div>
               <label
                 htmlFor="field-location"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Location / Division <span className="text-red-600 font-bold">*</span>
               </label>
@@ -416,7 +425,7 @@ export const RequestFormPage: React.FC = () => {
                   setLocationDivision(e.target.value);
                   setDirty(true);
                 }}
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['locationDivision']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -438,7 +447,7 @@ export const RequestFormPage: React.FC = () => {
             <div>
               <label
                 htmlFor="field-line"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Line <span className="text-red-600 font-bold">*</span>
               </label>
@@ -449,7 +458,7 @@ export const RequestFormPage: React.FC = () => {
                   setLine(e.target.value);
                   setDirty(true);
                 }}
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['line']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -471,7 +480,7 @@ export const RequestFormPage: React.FC = () => {
             <div>
               <label
                 htmlFor="field-operation"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Operation <span className="text-red-600 font-bold">*</span>
               </label>
@@ -484,7 +493,7 @@ export const RequestFormPage: React.FC = () => {
                   setDirty(true);
                 }}
                 placeholder="e.g. OP-20 / Sub-Assembly"
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['operation']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -499,7 +508,7 @@ export const RequestFormPage: React.FC = () => {
             <div>
               <label
                 htmlFor="field-purpose"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Purpose <span className="text-red-600 font-bold">*</span>
               </label>
@@ -512,7 +521,7 @@ export const RequestFormPage: React.FC = () => {
                   setDirty(true);
                 }}
                 placeholder="Enter purpose of part specification change"
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['purpose']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -527,7 +536,7 @@ export const RequestFormPage: React.FC = () => {
             <div className="md:col-span-2 lg:col-span-3">
               <label
                 htmlFor="field-changing-point"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
               >
                 Changing Point <span className="text-red-600 font-bold">*</span>
               </label>
@@ -540,7 +549,7 @@ export const RequestFormPage: React.FC = () => {
                   setDirty(true);
                 }}
                 placeholder="Enter changing point details"
-                className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                className={`w-full h-10 rounded-lg border px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                   fieldErrors['changingPoint']
                     ? 'border-red-500 bg-red-50'
                     : 'border-slate-300 bg-white'
@@ -554,7 +563,7 @@ export const RequestFormPage: React.FC = () => {
         </section>
 
         {/* Change Point Information Table */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm p-5">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card p-6">
           <ChangePointTable
             rows={rows}
             onChange={(nextRows) => {
@@ -566,19 +575,20 @@ export const RequestFormPage: React.FC = () => {
         </section>
 
         {/* Final Section: Requester Department & PIC Email ID */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3 bg-navy-900 text-white">
-            <h3 className="text-sm font-semibold">
-              Requester Department &amp; Approval Routing
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="px-6 py-3.5 bg-navy-900 text-white flex items-center justify-between">
+            <h3 className="text-sm font-semibold tracking-tight">
+              3. Requester Department &amp; Approval Routing
             </h3>
+            <span className="text-[11px] text-blue-200">5-Stage Sequential Chain</span>
           </div>
 
-          <div className="p-5 space-y-4">
+          <div className="p-6 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div>
                 <label
                   htmlFor="field-dept"
-                  className="block text-xs font-semibold uppercase tracking-wide text-navy-900 mb-1"
+                  className="block text-xs font-semibold uppercase tracking-wide text-navy-900 mb-1.5"
                 >
                   Requester&apos;s Department <span className="text-red-600 font-bold">*</span>
                 </label>
@@ -589,7 +599,7 @@ export const RequestFormPage: React.FC = () => {
                     setRequesterDeptId(e.target.value);
                     setDirty(true);
                   }}
-                  className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                  className={`w-full h-10 rounded-lg border px-3 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                     fieldErrors['requesterDeptId']
                       ? 'border-red-500 bg-red-50'
                       : 'border-slate-300 bg-white'
@@ -605,7 +615,7 @@ export const RequestFormPage: React.FC = () => {
                 {fieldErrors['requesterDeptId'] && (
                   <p className="text-xs text-red-700 mt-1">{fieldErrors['requesterDeptId']}</p>
                 )}
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1.5">
                   Approval routing uses the approved department-to-approver mapping for this department.
                 </p>
               </div>
@@ -613,7 +623,7 @@ export const RequestFormPage: React.FC = () => {
               <div>
                 <label
                   htmlFor="field-pic-email"
-                  className="block text-xs font-semibold uppercase tracking-wide text-navy-900 mb-1"
+                  className="block text-xs font-semibold uppercase tracking-wide text-navy-900 mb-1.5"
                 >
                   Requester&apos;s PIC Email ID <span className="text-red-600 font-bold">*</span>
                 </label>
@@ -626,7 +636,7 @@ export const RequestFormPage: React.FC = () => {
                     setDirty(true);
                   }}
                   placeholder="pic.name@example.invalid"
-                  className={`w-full rounded border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600 ${
+                  className={`w-full h-10 rounded-lg border px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
                     fieldErrors['requesterPicEmail']
                       ? 'border-red-500 bg-red-50'
                       : 'border-slate-300 bg-white'
@@ -635,34 +645,61 @@ export const RequestFormPage: React.FC = () => {
                 {fieldErrors['requesterPicEmail'] && (
                   <p className="text-xs text-red-700 mt-1">{fieldErrors['requesterPicEmail']}</p>
                 )}
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1.5">
                   Used for requester confirmation, rejection, and Final Approved notifications.
                 </p>
               </div>
             </div>
 
             {selectedDept?.approvalChainPreview && (
-              <div className="p-3.5 rounded-md bg-navy-50 border border-navy-200 text-xs text-navy-900">
-                <div className="font-semibold flex items-center gap-1.5 mb-1.5">
-                  <GitBranch className="w-3.5 h-3.5 text-navy-700" />
-                  Sequential Approval Chain for {selectedDept.name}:
+              <div className="p-4 rounded-xl bg-navy-50/80 border border-navy-200 text-xs text-navy-900 space-y-2.5">
+                <div className="font-bold flex items-center gap-1.5 text-navy-900">
+                  <GitBranch className="w-4 h-4 text-navy-700" />
+                  Sequential Approval Chain for {selectedDept.name}
                 </div>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-slate-700 list-decimal list-inside">
-                  <li>
-                    Requester&apos;s Dept Manager: {selectedDept.approvalChainPreview.deptManagerName}
-                  </li>
-                  <li>
-                    Requester&apos;s Dept HOD: {selectedDept.approvalChainPreview.deptHodName}
-                  </li>
-                  <li>GPS Dept TL/GL: {selectedDept.approvalChainPreview.gpsTlGlName}</li>
-                  <li>
-                    GPS Dept Deputy Manager (DM): {selectedDept.approvalChainPreview.gpsDmName}
-                  </li>
-                  <li>
-                    GPS Manager/HOD (Final Approval): {selectedDept.approvalChainPreview.gpsHodName}
-                  </li>
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  {[
+                    {
+                      step: 1,
+                      role: "Requester's Dept Manager",
+                      name: selectedDept.approvalChainPreview.deptManagerName
+                    },
+                    {
+                      step: 2,
+                      role: "Requester's Dept HOD",
+                      name: selectedDept.approvalChainPreview.deptHodName
+                    },
+                    {
+                      step: 3,
+                      role: 'GPS Dept TL/GL',
+                      name: selectedDept.approvalChainPreview.gpsTlGlName
+                    },
+                    {
+                      step: 4,
+                      role: 'GPS Dept DM',
+                      name: selectedDept.approvalChainPreview.gpsDmName
+                    },
+                    {
+                      step: 5,
+                      role: 'GPS Manager/HOD',
+                      name: selectedDept.approvalChainPreview.gpsHodName
+                    }
+                  ].map((item) => (
+                    <li
+                      key={item.step}
+                      className="bg-white rounded-lg border border-navy-200/80 p-2.5 shadow-sm"
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-navy-600">
+                        Stage {item.step}
+                      </div>
+                      <div className="font-semibold text-navy-900 mt-0.5 truncate">
+                        {item.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{item.role}</div>
+                    </li>
+                  ))}
                 </ol>
-                <p className="text-[11px] text-slate-600 mt-1.5">
+                <p className="text-[11px] text-slate-600">
                   After Stage 5 (GPS Manager/HOD) approval, status becomes <strong>Final Approved</strong> and the requester is notified.
                 </p>
               </div>
@@ -671,11 +708,11 @@ export const RequestFormPage: React.FC = () => {
         </section>
 
         {/* Form Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card">
           <button
             type="button"
             onClick={() => handleNavigateSafely('/my-requests')}
-            className="px-4 py-2 rounded border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700"
+            className="h-10 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 transition-colors"
           >
             Cancel
           </button>
@@ -685,7 +722,7 @@ export const RequestFormPage: React.FC = () => {
               type="button"
               onClick={handleSaveDraft}
               disabled={savingDraft || submitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded border border-navy-700 bg-white hover:bg-navy-50 text-navy-800 text-sm font-semibold disabled:opacity-50"
+              className="h-10 inline-flex items-center gap-1.5 px-4 rounded-lg border border-navy-700 bg-white hover:bg-navy-50 text-navy-800 text-sm font-semibold transition-colors disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               {savingDraft ? 'Saving Draft...' : 'Save as Draft'}
@@ -694,7 +731,7 @@ export const RequestFormPage: React.FC = () => {
             <button
               type="submit"
               disabled={savingDraft || submitting}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm disabled:opacity-50"
+              className="h-10 inline-flex items-center gap-1.5 px-5 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
               Submit Request

@@ -1,6 +1,7 @@
 import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { isGpsPrivilegedUser, RequestService } from '../services/requestService';
+import { AppError } from '../utils/errors';
 
 export class RequestController {
   constructor(private readonly requestService: RequestService) {}
@@ -25,6 +26,14 @@ export class RequestController {
       if (scope === 'mine') {
         filter.requesterId = actor.id;
       } else if (scope === 'inbox') {
+        const canAccessInbox = await this.requestService.isAuthorizedApprover(actor);
+        if (!canAccessInbox) {
+          throw new AppError(
+            403,
+            'Forbidden: Approval Inbox is restricted to authorized approvers.',
+            'APPROVER_REQUIRED'
+          );
+        }
         filter.assignedApproverId = actor.id;
       } else if (!isGpsPrivilegedUser(actor)) {
         filter.requesterDeptId = actor.departmentId;
@@ -41,11 +50,14 @@ export class RequestController {
     try {
       const actor = req.currentUser!;
       const isGpsUser = isGpsPrivilegedUser(actor);
+      const isApprover = await this.requestService.isAuthorizedApprover(actor);
 
       const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
         this.requestService.listRequests(isGpsUser ? undefined : { requesterDeptId: actor.departmentId }),
         this.requestService.listRequests({ requesterId: actor.id }),
-        this.requestService.listRequests({ assignedApproverId: actor.id })
+        isApprover
+          ? this.requestService.listRequests({ assignedApproverId: actor.id })
+          : Promise.resolve([])
       ]);
 
       const counts = {
@@ -63,6 +75,7 @@ export class RequestController {
       res.json({
         visibilityScope: isGpsUser ? 'ALL_DEPARTMENTS' : 'DEPARTMENT_ONLY',
         departmentName: actor.department?.name ?? '',
+        isApprover,
         counts,
         pendingApprovals: pendingMyApproval,
         recentRequests: scopedRequests.slice(0, 8)
@@ -91,6 +104,21 @@ export class RequestController {
         req.currentUser!
       );
       res.json({ request });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  downloadPdf = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const { buffer, filename } = await this.requestService.generateRequestPdfForUser(
+        String(req.params.id),
+        req.currentUser!
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.status(200).send(buffer);
     } catch (err) {
       next(err);
     }

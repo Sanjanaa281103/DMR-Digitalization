@@ -37,7 +37,7 @@ export function createApiRouter(
   const auditService = new AuditService(repo);
   const adminService = new AdminSetupService(repo, integrations);
 
-  const authController = new AuthController(integrations);
+  const authController = new AuthController(integrations, repo);
   const requestController = new RequestController(requestService);
   const workflowController = new WorkflowController(workflowService);
   const supportController = new SupportController(integrations, auditService, adminService, repo);
@@ -71,6 +71,7 @@ export function createApiRouter(
   router.get('/requests/next-change-no', requireAuth, requestController.previewNextChangeNo);
   router.get('/requests', requireAuth, requestController.list);
   router.get('/requests/:id', requireAuth, requestController.getById);
+  router.get('/requests/:id/pdf', requireAuth, requestController.downloadPdf);
   router.post('/requests/drafts', requireAuth, requestController.createDraft);
   router.put('/requests/:id/draft', requireAuth, requestController.updateDraft);
   router.post('/requests/:id/cancel', requireAuth, requestController.cancelDraft);

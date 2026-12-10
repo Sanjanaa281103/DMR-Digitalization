@@ -32,64 +32,83 @@ export const ApprovalInboxPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div className="bg-white px-5 py-4 rounded-lg border border-slate-200 shadow-sm">
-        <h2 className="text-xl font-bold text-navy-900 tracking-tight flex items-center gap-2">
-          <Inbox className="w-5 h-5 text-navy-700" />
-          Approval Inbox
-        </h2>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Requests currently awaiting your decision as{' '}
-          <span className="font-semibold text-navy-900">{currentUser?.displayName}</span> ({currentUser?.roleTitle}).
-        </p>
+      <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-navy-900 tracking-tight flex items-center gap-2.5">
+            <Inbox className="w-5 h-5 text-navy-700" />
+            Approval Inbox
+          </h2>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Requests currently awaiting your decision as{' '}
+            <span className="font-semibold text-navy-900">{currentUser?.displayName}</span> (
+            {currentUser?.roleTitle}).
+          </p>
+        </div>
+        {!loading && (
+          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-navy-50 text-navy-800 border border-navy-200 tabular-nums">
+            {requests.length} Pending
+          </span>
+        )}
       </div>
 
       {error && (
-        <div className="p-3 rounded bg-red-50 border border-red-200 text-sm text-red-800">
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800"
+        >
           {error}
         </div>
       )}
 
-      <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            Checking pending approvals...
+          <div className="p-10 text-center space-y-2">
+            <div className="w-6 h-6 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto" />
+            <p className="text-sm text-slate-500">Checking pending approvals...</p>
           </div>
         ) : requests.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <CheckCircle className="w-8 h-8 text-emerald-600 mx-auto" />
-            <p className="text-sm font-medium text-slate-700">Your Approval Inbox is clear.</p>
-            <p className="text-xs text-slate-500">
-              You only receive items here when the preceding sequential stage has been approved.
+          <div className="p-12 text-center space-y-2">
+            <CheckCircle className="w-9 h-9 text-emerald-600 mx-auto" />
+            <p className="text-sm font-semibold text-slate-800">Your Approval Inbox is clear.</p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              You only receive items here when the preceding sequential stage has been approved and
+              the request reaches your assigned stage.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-navy-900 text-white text-xs uppercase">
+              <thead className="bg-navy-900 text-white text-xs uppercase tracking-wider">
                 <tr>
-                  <th className="px-4 py-3 text-left font-semibold">Change No.</th>
-                  <th className="px-4 py-3 text-left font-semibold">Requester</th>
-                  <th className="px-4 py-3 text-left font-semibold">Department</th>
-                  <th className="px-4 py-3 text-left font-semibold">Changing Point</th>
-                  <th className="px-4 py-3 text-left font-semibold">Pending Stage</th>
-                  <th className="px-4 py-3 text-left font-semibold">Submitted</th>
-                  <th className="px-4 py-3 text-right font-semibold">Action</th>
+                  <th className="px-5 py-3 text-left font-semibold">Change No.</th>
+                  <th className="px-5 py-3 text-left font-semibold">Requester</th>
+                  <th className="px-5 py-3 text-left font-semibold">Department</th>
+                  <th className="px-5 py-3 text-left font-semibold">Changing Point</th>
+                  <th className="px-5 py-3 text-left font-semibold">Pending Stage</th>
+                  <th className="px-5 py-3 text-left font-semibold">Submitted</th>
+                  <th className="px-5 py-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200 bg-white">
                 {requests.map((req) => {
                   const activeStage = req.approvalStages.find(
                     (s) => s.stageNumber === req.currentStage
                   );
                   return (
-                    <tr key={req.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono font-semibold text-navy-900">
+                    <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
                         {req.changeNo || 'Pending Submission'}
                       </td>
-                      <td className="px-4 py-3 text-slate-700">{req.requesterName || '—'}</td>
-                      <td className="px-4 py-3 text-slate-700">{req.requesterDepartmentName}</td>
-                      <td className="px-4 py-3 text-slate-700">{req.changingPoint || '—'}</td>
-                      <td className="px-4 py-3">
+                      <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
+                        {req.requesterName || '—'}
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
+                        {req.requesterDepartmentName}
+                      </td>
+                      <td className="px-5 py-3.5 text-slate-700 max-w-xs truncate">
+                        {req.changingPoint || '—'}
+                      </td>
+                      <td className="px-5 py-3.5">
                         <div className="space-y-1">
                           <RequestStatusBadge status={req.status} currentStage={req.currentStage} />
                           {activeStage && (
@@ -97,13 +116,13 @@ export const ApprovalInboxPage: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500">
+                      <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                         {req.submittedAt ? new Date(req.submittedAt).toLocaleString() : '—'}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <Link
                           to={`/requests/${req.id}`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold shadow-sm transition-colors"
                         >
                           Open &amp; Decide
                           <ArrowRight className="w-3.5 h-3.5" />

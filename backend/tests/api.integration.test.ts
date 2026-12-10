@@ -321,5 +321,97 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       .set('Authorization', `Bearer ${reqAssyToken}`);
     expect(auditRes.status).toBe(200);
     expect(auditRes.body.events.some((e: any) => e.action === 'FINAL_APPROVED')).toBe(true);
+  }, 15000);
+
+  it('restricts Approval Inbox to authorized approvers, exposes rejected requests accurately, and sets no-store cache headers', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass2');
+    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass2');
+    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass2');
+
+    // Non-approvers get isApprover=false and 403 on scope=inbox
+    const reqMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(reqMe.status).toBe(200);
+    expect(reqMe.body.user.isApprover).toBe(false);
+    expect(reqMe.headers['cache-control']).toContain('no-store');
+
+    const reqInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(reqInbox.status).toBe(403);
+    expect(reqInbox.body.code).toBe('APPROVER_REQUIRED');
+
+    const adminInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminInbox.status).toBe(403);
+
+    const reqDashboard = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(reqDashboard.status).toBe(200);
+    expect(reqDashboard.body.isApprover).toBe(false);
+    expect(reqDashboard.body.pendingApprovals).toEqual([]);
+
+    // Approver gets isApprover=true and 200 on scope=inbox
+    const mgrMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrMe.status).toBe(200);
+    expect(mgrMe.body.user.isApprover).toBe(true);
+
+    const mgrInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrInbox.status).toBe(200);
+
+    // Submit and reject a request -> verify rejected KPI & status=REJECTED list match
+    const submitRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'Test rejection filter',
+        changingPoint: 'Test rejection point',
+        requesterDeptId: 'dept-assy',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(201);
+    const reqId = submitRes.body.request.id;
+
+    const rejectRes = await request(app)
+      .post(`/api/requests/${reqId}/reject`)
+      .set('Authorization', `Bearer ${mgrAssyToken}`)
+      .send({ expectedStage: 1, comments: 'Rejecting for test verification' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.request.status).toBe('REJECTED');
+
+    const dashAfterReject = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(dashAfterReject.status).toBe(200);
+    expect(dashAfterReject.body.counts.rejected).toBe(1);
+
+    const rejectedList = await request(app)
+      .get('/api/requests?scope=all&status=REJECTED')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(rejectedList.status).toBe(200);
+    expect(rejectedList.body.requests).toHaveLength(1);
+    expect(rejectedList.body.requests[0].id).toBe(reqId);
   });
 });

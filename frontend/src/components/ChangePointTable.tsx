@@ -201,10 +201,12 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-navy-900">Change Point Information</h3>
+          <h3 className="text-base font-bold text-navy-900">
+            {readOnly ? 'Change Point Information' : '2. Change Point Information'}
+          </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Select a GPS Part Number from the Part Master to auto-populate Item Description &amp;
             Specification.
@@ -215,7 +217,7 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
           <button
             type="button"
             onClick={handleAddRow}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-navy-800 hover:bg-navy-700 rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-navy-600"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-navy-800 hover:bg-navy-700 rounded-lg shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-navy-600/30"
           >
             <Plus className="w-4 h-4" />
             Add Row
@@ -226,36 +228,36 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
       {fieldErrors['items'] && (
         <div
           role="alert"
-          className="p-2.5 text-sm text-red-800 bg-red-50 border border-red-200 rounded"
+          className="p-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg"
         >
           {fieldErrors['items']}
         </div>
       )}
 
-      <div className="overflow-x-auto border border-slate-300 rounded-md bg-white">
+      <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-sm">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider w-16">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider w-16">
                 Sl. No.
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider min-w-[240px]">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider min-w-[240px]">
                 GPS Part Number <span className="text-amber-300">*</span>
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider min-w-[240px]">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider min-w-[240px]">
                 Item Description &amp; Specification
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
                 Present <span className="text-amber-300">*</span>
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
                 Proposed
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
+              <th className="px-3.5 py-3 text-left text-xs font-semibold uppercase tracking-wider min-w-[160px]">
                 Remarks
               </th>
               {!readOnly && (
-                <th className="px-3 py-2.5 text-center text-xs font-semibold uppercase tracking-wider w-20">
+                <th className="px-3.5 py-3 text-center text-xs font-semibold uppercase tracking-wider w-20">
                   Action
                 </th>
               )}

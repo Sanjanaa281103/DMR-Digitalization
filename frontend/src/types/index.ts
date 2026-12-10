@@ -72,6 +72,7 @@ export interface User {
   departmentId: string;
   isActive: boolean;
   isMockUser: boolean;
+  isApprover?: boolean;
   department: Department;
 }
 
@@ -196,6 +197,7 @@ export interface AuditEvent {
 export interface DashboardSummary {
   visibilityScope?: 'ALL_DEPARTMENTS' | 'DEPARTMENT_ONLY';
   departmentName?: string;
+  isApprover?: boolean;
   counts: {
     total: number;
     draft: number;

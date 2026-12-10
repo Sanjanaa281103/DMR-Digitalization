@@ -18,10 +18,19 @@ export function createApp(
   app.use(
     cors({
       origin: env.FRONTEND_URL,
-      credentials: true
+      credentials: true,
+      exposedHeaders: ['Content-Disposition']
     })
   );
   app.use(express.json({ limit: '1mb' }));
+
+  // Prevent browsers/proxies from caching authenticated API responses across sign-out or Back navigation
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
 
   app.use('/api', createApiRouter(repo, registry));
 

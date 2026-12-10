@@ -182,7 +182,7 @@ export const AdminSetupPage: React.FC = () => {
 
   if (!isAdmin) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-8 max-w-lg mx-auto text-center space-y-3 shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-3 shadow-card">
         <ShieldAlert className="w-8 h-8 text-red-700 mx-auto" />
         <h2 className="text-lg font-bold text-navy-900">Access Restricted</h2>
         <p className="text-sm text-slate-600">
@@ -194,21 +194,22 @@ export const AdminSetupPage: React.FC = () => {
 
   if (loading || !setup) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
-        Loading Development / Admin Setup...
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-card">
+        <div className="w-7 h-7 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-3" />
+        <p className="text-sm text-slate-500">Loading Development / Admin Setup...</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-navy-900 flex items-center gap-2">
+          <h2 className="text-xl font-bold text-navy-900 flex items-center gap-2.5 tracking-tight">
             <Settings className="w-5 h-5 text-navy-700" />
             Development / Admin Setup (Mock Environment)
           </h2>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 mt-0.5">
             Configure mock users, department approval mappings, sample GPS parts, and inspect development email notification logs.
           </p>
         </div>
@@ -238,13 +239,13 @@ export const AdminSetupPage: React.FC = () => {
       )}
 
       {/* Active Integration Adapters */}
-      <section className="bg-white rounded-lg border border-slate-200 shadow-sm p-4">
+      <section className="bg-white rounded-xl border border-slate-200 shadow-card p-5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
           Active Pluggable Integration Adapters
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           {Object.entries(setup.adapters).map(([key, name]) => (
-            <div key={key} className="p-2.5 rounded bg-slate-50 border border-slate-200">
+            <div key={key} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <div className="font-semibold text-navy-900 uppercase">{key}</div>
               <div className="text-slate-600 mt-0.5">{name}</div>
             </div>
@@ -253,7 +254,7 @@ export const AdminSetupPage: React.FC = () => {
       </section>
 
       {/* Department Approval Mappings */}
-      <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+      <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
         <div className="px-5 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">Department &amp; GPS Approval Mappings (Stages 1–5)</h3>
           <span className="text-xs text-blue-200">
@@ -410,7 +411,7 @@ export const AdminSetupPage: React.FC = () => {
       {/* Mock Users & Sample Parts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Mock Users */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
           <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center gap-2">
             <Users className="w-4 h-4" />
             <h3 className="text-sm font-semibold">Mock Users ({setup.users.length})</h3>
@@ -512,7 +513,7 @@ export const AdminSetupPage: React.FC = () => {
         </section>
 
         {/* Sample Mock Parts */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
           <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center gap-2">
             <Package className="w-4 h-4" />
             <h3 className="text-sm font-semibold">
@@ -582,7 +583,7 @@ export const AdminSetupPage: React.FC = () => {
       </div>
 
       {/* Development Notification Logs & Email Preview */}
-      <section className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+      <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
         <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Mail className="w-4 h-4" />
