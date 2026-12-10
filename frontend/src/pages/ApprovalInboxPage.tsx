@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Inbox, ArrowRight, CheckCircle } from 'lucide-react';
-import { RequestStatusBadge } from '../components/StatusBadge';
+import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest } from '../types';
@@ -97,7 +97,11 @@ export const ApprovalInboxPage: React.FC = () => {
                   return (
                     <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
-                        {req.changeNo || 'Pending Submission'}
+                        {req.changeNo || (
+                          <span className="font-sans text-xs font-medium text-slate-500">
+                            {formatChangeNoDisplay(req.status, req.changeNo)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
                         {req.requesterName || '—'}
@@ -110,7 +114,11 @@ export const ApprovalInboxPage: React.FC = () => {
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="space-y-1">
-                          <RequestStatusBadge status={req.status} currentStage={req.currentStage} />
+                          <RequestStatusBadge
+                            status={req.status}
+                            currentStage={req.currentStage}
+                            approvalStages={req.approvalStages}
+                          />
                           {activeStage && (
                             <div className="text-xs text-slate-600">{activeStage.stageName}</div>
                           )}

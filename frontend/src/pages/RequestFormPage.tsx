@@ -14,7 +14,7 @@ import {
   REQUEST_TYPES
 } from '../types';
 
-const CHANGE_NO_PLACEHOLDER = 'Auto-generated upon submission';
+const CHANGE_NO_PLACEHOLDER = 'Auto-generated after GPS TL/GL approval';
 
 export const RequestFormPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
@@ -213,7 +213,7 @@ export const RequestFormPage: React.FC = () => {
       setDirty(false);
       setChangeNoDisplay(saved.changeNo || CHANGE_NO_PLACEHOLDER);
       setBannerSuccess(
-        `Saved successfully (Reference ID: ${saved.id}). Official Change No. will be assigned upon submission.`
+        `Saved successfully (Reference ID: ${saved.id}). Official Change No. will be assigned after GPS TL/GL approval.`
       );
       if (!id) {
         navigate(`/requests/${saved.id}/edit`, { replace: true });

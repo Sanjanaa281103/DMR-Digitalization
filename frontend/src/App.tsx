@@ -45,6 +45,30 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return <Layout>{children}</Layout>;
 };
 
+const RequesterRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { canCreateRequest } = useAuth();
+  if (!canCreateRequest) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-3 shadow-sm mt-6">
+        <div className="w-12 h-12 rounded-full bg-red-50 border border-red-100 flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6 text-red-700" />
+        </div>
+        <h2 className="text-lg font-bold text-navy-900">Access Restricted</h2>
+        <p className="text-sm text-slate-600 leading-relaxed">
+          Creating change requests and viewing My Requests are restricted to authorized non-GPS requester roles.
+        </p>
+        <Link
+          to="/dashboard"
+          className="inline-flex items-center px-4 py-2 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold transition-colors"
+        >
+          Return to Dashboard
+        </Link>
+      </div>
+    );
+  }
+  return <>{children}</>;
+};
+
 const ApproverRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isApprover } = useAuth();
   if (!isApprover) {
@@ -111,7 +135,9 @@ export const App: React.FC = () => {
             path="/requests/new"
             element={
               <ProtectedRoute>
-                <RequestFormPage />
+                <RequesterRoute>
+                  <RequestFormPage />
+                </RequesterRoute>
               </ProtectedRoute>
             }
           />
@@ -119,7 +145,9 @@ export const App: React.FC = () => {
             path="/requests/:id/edit"
             element={
               <ProtectedRoute>
-                <RequestFormPage />
+                <RequesterRoute>
+                  <RequestFormPage />
+                </RequesterRoute>
               </ProtectedRoute>
             }
           />
@@ -132,10 +160,20 @@ export const App: React.FC = () => {
             }
           />
           <Route
+            path="/requests"
+            element={
+              <ProtectedRoute>
+                <MyRequestsPage listMode="all" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/my-requests"
             element={
               <ProtectedRoute>
-                <MyRequestsPage />
+                <RequesterRoute>
+                  <MyRequestsPage />
+                </RequesterRoute>
               </ProtectedRoute>
             }
           />

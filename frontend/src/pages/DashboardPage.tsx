@@ -12,13 +12,18 @@ import {
   ShieldCheck,
   Building2
 } from 'lucide-react';
-import { RequestStatusBadge } from '../components/StatusBadge';
+import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { DashboardSummary } from '../types';
 
 export const DashboardPage: React.FC = () => {
-  const { currentUser, isApprover: contextIsApprover } = useAuth();
+  const {
+    currentUser,
+    isApprover: contextIsApprover,
+    canCreateRequest: contextCanCreate,
+    isGpsUser: contextIsGps
+  } = useAuth();
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +67,8 @@ export const DashboardPage: React.FC = () => {
   }
 
   const showApproverSections = data.isApprover ?? contextIsApprover;
+  const canCreateRequest = data.canCreateRequest ?? contextCanCreate;
+  const isGpsUser = data.isGpsUser ?? contextIsGps;
 
   const statCards = [
     showApproverSections
@@ -74,7 +81,8 @@ export const DashboardPage: React.FC = () => {
           hint: 'Open inbox',
           to: '/approval-inbox'
         }
-      : {
+      : canCreateRequest
+      ? {
           label: 'My Requests',
           value: data.counts.myRequestsCount,
           icon: FolderKanban,
@@ -82,6 +90,15 @@ export const DashboardPage: React.FC = () => {
           iconBg: 'bg-blue-50 text-blue-700',
           hint: 'View my requests',
           to: '/my-requests'
+        }
+      : {
+          label: 'Visible Requests',
+          value: data.counts.total,
+          icon: FolderKanban,
+          borderAccent: 'border-l-blue-600',
+          iconBg: 'bg-blue-50 text-blue-700',
+          hint: 'View all requests',
+          to: '/requests'
         },
     {
       label: 'In Approval Workflow',
@@ -90,7 +107,7 @@ export const DashboardPage: React.FC = () => {
       borderAccent: 'border-l-navy-700',
       iconBg: 'bg-navy-50 text-navy-700',
       hint: 'Track progress',
-      to: '/my-requests'
+      to: '/requests?status=IN_APPROVAL'
     },
     {
       label: 'Final Approved',
@@ -99,17 +116,21 @@ export const DashboardPage: React.FC = () => {
       borderAccent: 'border-l-emerald-600',
       iconBg: 'bg-emerald-50 text-emerald-700',
       hint: 'View approved',
-      to: '/my-requests'
+      to: '/requests?status=FINAL_APPROVED'
     },
-    {
-      label: 'Drafts',
-      value: data.counts.draft,
-      icon: FileEdit,
-      borderAccent: 'border-l-slate-500',
-      iconBg: 'bg-slate-100 text-slate-600',
-      hint: 'Resume drafts',
-      to: '/my-requests'
-    },
+    ...(!isGpsUser && canCreateRequest
+      ? [
+          {
+            label: 'Drafts',
+            value: data.counts.draft,
+            icon: FileEdit,
+            borderAccent: 'border-l-slate-500',
+            iconBg: 'bg-slate-100 text-slate-600',
+            hint: 'Resume drafts',
+            to: '/my-requests?status=DRAFT'
+          }
+        ]
+      : []),
     {
       label: 'Rejected / Halted',
       value: data.counts.rejected,
@@ -117,7 +138,7 @@ export const DashboardPage: React.FC = () => {
       borderAccent: 'border-l-red-600',
       iconBg: 'bg-red-50 text-red-700',
       hint: 'View rejected',
-      to: '/my-requests?status=REJECTED&scope=all'
+      to: '/requests?status=REJECTED'
     }
   ];
 
@@ -181,7 +202,12 @@ export const DashboardPage: React.FC = () => {
       </section>
 
       {/* KPI Summary Cards */}
-      <section aria-label="Request summary metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <section
+        aria-label="Request summary metrics"
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          statCards.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+        } gap-4`}
+      >
         {statCards.map((card) => {
           const Icon = card.icon;
           return (
@@ -261,7 +287,7 @@ export const DashboardPage: React.FC = () => {
                       <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
                         {req.changeNo || (
                           <span className="font-sans text-xs font-medium text-slate-500">
-                            Pending Submission
+                            {formatChangeNoDisplay(req.status, req.changeNo)}
                           </span>
                         )}
                       </td>
@@ -270,7 +296,11 @@ export const DashboardPage: React.FC = () => {
                         {req.changingPoint || '—'}
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap">
-                        <RequestStatusBadge status={req.status} currentStage={req.currentStage} />
+                        <RequestStatusBadge
+                          status={req.status}
+                          currentStage={req.currentStage}
+                          approvalStages={req.approvalStages}
+                        />
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <Link
@@ -304,7 +334,7 @@ export const DashboardPage: React.FC = () => {
               Total records: {data.counts.total}
             </span>
             <Link
-              to="/my-requests?scope=all"
+              to="/requests"
               className="text-xs font-semibold text-navy-700 hover:text-navy-900 inline-flex items-center gap-1"
             >
               View All <ArrowRight className="w-3.5 h-3.5" />
@@ -334,7 +364,7 @@ export const DashboardPage: React.FC = () => {
                     <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
                       {req.changeNo || (
                         <span className="font-sans text-xs font-medium text-slate-500">
-                          Pending Submission
+                          {formatChangeNoDisplay(req.status, req.changeNo)}
                         </span>
                       )}
                     </td>
@@ -349,7 +379,11 @@ export const DashboardPage: React.FC = () => {
                       {req.items.length}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <RequestStatusBadge status={req.status} currentStage={req.currentStage} />
+                      <RequestStatusBadge
+                        status={req.status}
+                        currentStage={req.currentStage}
+                        approvalStages={req.approvalStages}
+                      />
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       <Link

@@ -8,6 +8,7 @@ import {
   zodErrorsToFieldMap
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
+import { ChangeNoService } from './changeNoService';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
@@ -16,15 +17,38 @@ import {
 
 export class WorkflowService {
   private readonly auditService: AuditService;
+  private readonly changeNoService: ChangeNoService;
+  private readonly inFlightApprovals = new Set<string>();
 
   constructor(
     private readonly repo: IDataRepository,
     private readonly integrations: IntegrationRegistry
   ) {
     this.auditService = new AuditService(repo);
+    this.changeNoService = new ChangeNoService(repo);
   }
 
   async approveStage(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
+    if (this.inFlightApprovals.has(requestId)) {
+      throw new AppError(
+        409,
+        'An approval action is already in progress for this request. Please wait and refresh.',
+        'APPROVAL_IN_PROGRESS'
+      );
+    }
+    this.inFlightApprovals.add(requestId);
+    try {
+      return await this.executeApproveStage(requestId, rawBody, actor);
+    } finally {
+      this.inFlightApprovals.delete(requestId);
+    }
+  }
+
+  private async executeApproveStage(
     requestId: string,
     rawBody: unknown,
     actor: UserWithDepartment
@@ -47,7 +71,7 @@ export class WorkflowService {
     if (request.status !== 'IN_APPROVAL') {
       throw new AppError(
         409,
-        `Cannot approve request ${request.changeNo} in status "${request.status}".`,
+        `Cannot approve request ${request.changeNo ?? request.id} in status "${request.status}".`,
         'INVALID_WORKFLOW_STATE'
       );
     }
@@ -104,7 +128,6 @@ export class WorkflowService {
 
     const nowIso = new Date().toISOString();
     const actedStageNumber = request.currentStage;
-    const changeNo = request.changeNo ?? request.id;
     const linkInfo = buildRequestPreviewUrl(request.id);
 
     await this.repo.updateApprovalStage(request.id, actedStageNumber, {
@@ -126,25 +149,38 @@ export class WorkflowService {
         );
       }
 
+      // Requirement 5: Generate final Change No. ONLY after successful Stage 3 (GPS TL/GL) approval,
+      // and generate it at most once if already assigned.
+      let newlyGeneratedChangeNo: string | null = null;
+      if (actedStageNumber === 3 && !request.changeNo) {
+        newlyGeneratedChangeNo = await this.changeNoService.generateNextChangeNo(new Date());
+      }
+
       await this.repo.updateApprovalStage(request.id, nextStageNumber, {
         status: 'PENDING'
       });
 
       const updated = await this.repo.updateRequest(request.id, {
-        currentStage: nextStageNumber
+        currentStage: nextStageNumber,
+        ...(newlyGeneratedChangeNo ? { changeNo: newlyGeneratedChangeNo } : {})
       });
+
+      const changeNoLabel = updated.changeNo ?? `Pending GPS TL/GL (${request.id})`;
 
       // Notify requester of completed stage AFTER workflow state update succeeds
       await dispatchNotificationOnce(this.integrations, {
         requestId: request.id,
-        changeNo,
+        changeNo: changeNoLabel,
         stageNumber: actedStageNumber,
         eventType: 'STAGE_COMPLETED',
         recipientEmail: request.requesterPicEmail,
         recipientName: request.requesterName ?? 'Requester',
-        subject: `[DEV PREVIEW] Stage ${actedStageNumber} Approved (${activeStage.stageName}): ${changeNo}`,
+        subject: `[DEV PREVIEW] Stage ${actedStageNumber} Approved (${activeStage.stageName}): ${changeNoLabel}`,
         messageBody: [
-          `Request Number: ${changeNo}`,
+          `Request Number: ${updated.changeNo ?? `Pending GPS TL/GL (${request.id})`}`,
+          ...(newlyGeneratedChangeNo
+            ? [`Change No. Generated: ${newlyGeneratedChangeNo} (assigned on GPS TL/GL approval)`]
+            : []),
           `Stage Completed: Stage ${actedStageNumber} — ${activeStage.stageName}`,
           `Approved By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
           parsed.data.comments ? `Comments: ${parsed.data.comments}` : 'Comments: None',
@@ -169,16 +205,19 @@ export class WorkflowService {
 
       await this.auditService.record({
         requestId: request.id,
-        changeNo: request.changeNo,
+        changeNo: updated.changeNo,
         actor,
         action: 'STAGE_APPROVED',
-        summary: `Approved Stage ${actedStageNumber} (${activeStage.stageName}); advanced to Stage ${nextStageNumber} (${WORKFLOW_STAGES[nextStageNumber - 1].stageName}).`,
+        summary: newlyGeneratedChangeNo
+          ? `Approved Stage ${actedStageNumber} (${activeStage.stageName}); generated Change No. ${newlyGeneratedChangeNo} and advanced to Stage ${nextStageNumber} (${WORKFLOW_STAGES[nextStageNumber - 1].stageName}).`
+          : `Approved Stage ${actedStageNumber} (${activeStage.stageName}); advanced to Stage ${nextStageNumber} (${WORKFLOW_STAGES[nextStageNumber - 1].stageName}).`,
         metadata: {
           stageNumber: actedStageNumber,
           stageName: activeStage.stageName,
           approverRole: actor.roleTitle,
           nextStageNumber,
           decision: 'APPROVE',
+          ...(newlyGeneratedChangeNo ? { generatedChangeNo: newlyGeneratedChangeNo } : {}),
           comments: parsed.data.comments ?? null,
           actedAt: nowIso
         }
@@ -209,18 +248,19 @@ export class WorkflowService {
       currentStage: 5,
       finalApprovedAt: nowIso
     });
+    const finalChangeNoLabel = finalUpdated.changeNo ?? request.id;
 
     // After Stage 5 approval: send Final Approved notification to the requester
     await dispatchNotificationOnce(this.integrations, {
       requestId: request.id,
-      changeNo,
+      changeNo: finalChangeNoLabel,
       stageNumber: 5,
       eventType: 'FINAL_APPROVED',
       recipientEmail: request.requesterPicEmail,
       recipientName: request.requesterName ?? 'Requester',
-      subject: `[DEV PREVIEW] FINAL APPROVED: GPS Change Request ${changeNo}`,
+      subject: `[DEV PREVIEW] FINAL APPROVED: GPS Change Request ${finalChangeNoLabel}`,
       messageBody: [
-        `Request Number: ${changeNo}`,
+        `Request Number: ${finalChangeNoLabel}`,
         `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
         `Department: ${request.requesterDepartmentName}`,
         `Final Approval By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
@@ -232,10 +272,10 @@ export class WorkflowService {
 
     await this.auditService.record({
       requestId: request.id,
-      changeNo: request.changeNo,
+      changeNo: finalUpdated.changeNo,
       actor,
       action: 'FINAL_APPROVED',
-      summary: `Approved Stage 5 (${activeStage.stageName}). Request ${request.changeNo} is now Final Approved.`,
+      summary: `Approved Stage 5 (${activeStage.stageName}). Request ${finalChangeNoLabel} is now Final Approved.`,
       metadata: {
         stageNumber: 5,
         stageName: activeStage.stageName,
@@ -272,7 +312,7 @@ export class WorkflowService {
     if (request.status !== 'IN_APPROVAL') {
       throw new AppError(
         409,
-        `Cannot reject request ${request.changeNo} in status "${request.status}".`,
+        `Cannot reject request ${request.changeNo ?? request.id} in status "${request.status}".`,
         'INVALID_WORKFLOW_STATE'
       );
     }
@@ -337,7 +377,7 @@ export class WorkflowService {
 
     // Notify ONLY the requester — never notify subsequent approvers on rejection
     const linkInfo = buildRequestPreviewUrl(request.id);
-    const changeNo = request.changeNo ?? request.id;
+    const changeNo = request.changeNo ?? `Pending GPS TL/GL (${request.id})`;
     await dispatchNotificationOnce(this.integrations, {
       requestId: request.id,
       changeNo,
@@ -366,7 +406,7 @@ export class WorkflowService {
       changeNo: request.changeNo,
       actor,
       action: 'STAGE_REJECTED',
-      summary: `Rejected request ${request.changeNo} at Stage ${request.currentStage} (${activeStage.stageName}). Workflow stopped (${nextStatus}).`,
+      summary: `Rejected request ${request.changeNo ?? request.id} at Stage ${request.currentStage} (${activeStage.stageName}). Workflow stopped (${nextStatus}).`,
       metadata: {
         stageNumber: request.currentStage,
         stageName: activeStage.stageName,

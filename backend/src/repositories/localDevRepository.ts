@@ -48,13 +48,9 @@ interface LocalDbState {
 
 function buildInitialState(): LocalDbState {
   const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const yy = String(now.getFullYear()).slice(-2);
-  const period = `${mm}${yy}`;
-
   const sampleReq1Id = 'req-sample-001';
   const sampleReq2Id = 'req-sample-002';
-  const req1ChangeNo = `GPS${period}0001`;
+  const sampleRefLabel = `Pending GPS TL/GL (${sampleReq1Id})`;
   const isoNow = now.toISOString();
 
   // Seed unactivated credentials using hashed dev-only temporary password (never stored in plain text)
@@ -70,7 +66,7 @@ function buildInitialState(): LocalDbState {
 
   const sampleRequest1: ChangeRequestRecord = {
     id: sampleReq1Id,
-    changeNo: req1ChangeNo,
+    changeNo: null,
     status: 'IN_APPROVAL',
     currentStage: 1,
     requestType: 'Change',
@@ -243,19 +239,19 @@ function buildInitialState(): LocalDbState {
     passwordResetTokens: [],
     approvalMappings: SEED_APPROVAL_MAPPINGS.map((m) => ({ ...m, updatedAt: isoNow })),
     mockParts: structuredClone(SEED_MOCK_PARTS),
-    counters: { [period]: 1 },
+    counters: {},
     requests: [sampleRequest1, sampleRequest2],
     notifications: [
       {
         id: 'notif-sample-1',
         requestId: sampleReq1Id,
-        changeNo: req1ChangeNo,
+        changeNo: sampleRefLabel,
         stageNumber: 0,
         eventType: 'SUBMISSION_CONFIRMATION',
         recipientEmail: 'alex.carter@gps-demo.invalid',
         recipientName: 'Alex Carter',
-        subject: `[DEV PREVIEW] Request ${req1ChangeNo} Submitted`,
-        messageBody: `Your GPS Part Specification Change Request (${req1ChangeNo}) has been submitted and routed to Stage 1: Requester's Department Manager.`,
+        subject: `[DEV PREVIEW] Request ${sampleReq1Id} Submitted`,
+        messageBody: `Your GPS Part Specification Change Request (${sampleReq1Id}) has been submitted and routed to Stage 1: Requester's Department Manager. Final Change No. will be assigned upon Stage 3 (GPS TL/GL) approval.`,
         deliveryChannel: 'DEV_PREVIEW_LOG',
         status: 'LOGGED',
         createdAt: isoNow
@@ -263,14 +259,15 @@ function buildInitialState(): LocalDbState {
       {
         id: 'notif-sample-2',
         requestId: sampleReq1Id,
-        changeNo: req1ChangeNo,
+        changeNo: sampleRefLabel,
         stageNumber: 1,
         eventType: 'APPROVAL_REQUEST',
         recipientEmail: 'priya.nair@gps-demo.invalid',
         recipientName: 'Priya Nair',
-        subject: `[DEV PREVIEW] Approval Required (Stage 1): ${req1ChangeNo}`,
+        subject: `[DEV PREVIEW] Approval Required (Stage 1): ${sampleRefLabel}`,
         messageBody: [
-          `Request Number: ${req1ChangeNo}`,
+          `Request Reference: ${sampleReq1Id}`,
+          `Change No.: Pending Stage 3 (GPS TL/GL) approval`,
           `Requester: Alex Carter (alex.carter@gps-demo.invalid)`,
           `Department: Engine Assembly`,
           `Details: Type=Change | Location=Common | Line=Common | Changing Point=Standard stock need to revise | Items=2`,
@@ -288,12 +285,12 @@ function buildInitialState(): LocalDbState {
       {
         id: 'audit-sample-1',
         requestId: sampleReq1Id,
-        changeNo: req1ChangeNo,
+        changeNo: null,
         actorId: 'user-req-assy',
         actorName: 'Alex Carter',
         actorRole: 'Production Engineer',
         action: 'REQUEST_SUBMITTED',
-        summary: `Submitted request ${req1ChangeNo} into 5-stage sequential approval workflow (Stage 1 pending).`,
+        summary: `Submitted request ${sampleReq1Id} into 5-stage sequential approval workflow (Stage 1 pending; Change No. pending Stage 3 GPS TL/GL approval).`,
         metadataJson: JSON.stringify({ currentStage: 1, sampleSeed: true }),
         createdAt: isoNow
       },

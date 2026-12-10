@@ -52,14 +52,21 @@ export const APPROVER_SYSTEM_ROLES = new Set([
   'GPS_HOD'
 ]);
 
-export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
+export function isGpsDepartmentUser(user: UserWithDepartment): boolean {
   return (
     Boolean(user.department?.isGpsDepartment) ||
     user.systemRole === 'GPS_TL_GL' ||
     user.systemRole === 'GPS_DM' ||
-    user.systemRole === 'GPS_HOD' ||
-    user.systemRole === 'ADMIN'
+    user.systemRole === 'GPS_HOD'
   );
+}
+
+export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
+  return isGpsDepartmentUser(user) || user.systemRole === 'ADMIN';
+}
+
+export function canUserCreateRequests(user: UserWithDepartment): boolean {
+  return user.systemRole === 'REQUESTER' && !isGpsDepartmentUser(user);
 }
 
 export async function isUserAuthorizedApprover(
@@ -93,7 +100,9 @@ export function canUserViewRequest(
   user: UserWithDepartment,
   req: ChangeRequestRecord
 ): boolean {
-  if (isGpsPrivilegedUser(user)) return true;
+  if (isGpsPrivilegedUser(user)) {
+    return req.status !== 'DRAFT';
+  }
   if (req.requesterId === user.id) return true;
   if (req.approvalStages.some((s) => s.assignedApproverId === user.id)) return true;
   if (req.requesterDeptId && req.requesterDeptId === user.departmentId) return true;
@@ -120,8 +129,13 @@ export class RequestService {
     assignedApproverId?: string;
     status?: string;
     search?: string;
+    excludeDrafts?: boolean;
   }): Promise<ChangeRequestRecord[]> {
-    return this.repo.listRequests(filter);
+    const { excludeDrafts, ...repoFilter } = filter ?? {};
+    const list = await this.repo.listRequests(
+      Object.keys(repoFilter).length > 0 ? repoFilter : undefined
+    );
+    return excludeDrafts ? list.filter((r) => r.status !== 'DRAFT') : list;
   }
 
   async isAuthorizedApprover(actor: UserWithDepartment): Promise<boolean> {
@@ -139,6 +153,13 @@ export class RequestService {
   async getRequestByIdForUser(id: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
     const req = await this.getRequestById(id);
     if (!canUserViewRequest(actor, req)) {
+      if (isGpsPrivilegedUser(actor) && req.status === 'DRAFT') {
+        throw new AppError(
+          403,
+          'Forbidden: GPS department users are not permitted to view draft requests.',
+          'DRAFT_ACCESS_FORBIDDEN'
+        );
+      }
       throw new AppError(
         403,
         'Forbidden: You can only view requests belonging to your department.',
@@ -169,6 +190,13 @@ export class RequestService {
   }
 
   async createDraft(rawBody: unknown, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
+    if (!canUserCreateRequests(actor)) {
+      throw new AppError(
+        403,
+        'Forbidden: Only non-GPS requester accounts can create draft change requests.',
+        'REQUESTER_REQUIRED'
+      );
+    }
     assertNoExcludedSections(rawBody);
 
     const parsed = draftRequestSchema.safeParse(rawBody);
@@ -242,6 +270,13 @@ export class RequestService {
     rawBody: unknown,
     actor: UserWithDepartment
   ): Promise<ChangeRequestRecord> {
+    if (!canUserCreateRequests(actor)) {
+      throw new AppError(
+        403,
+        'Forbidden: Only non-GPS requester accounts can edit draft change requests.',
+        'REQUESTER_REQUIRED'
+      );
+    }
     assertNoExcludedSections(rawBody);
 
     const existing = await this.getRequestById(requestId);
@@ -319,6 +354,13 @@ export class RequestService {
   }
 
   async cancelDraft(requestId: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
+    if (!canUserCreateRequests(actor)) {
+      throw new AppError(
+        403,
+        'Forbidden: Only non-GPS requester accounts can cancel draft change requests.',
+        'REQUESTER_REQUIRED'
+      );
+    }
     const existing = await this.getRequestById(requestId);
     if (existing.requesterId !== actor.id) {
       throw new AppError(403, 'Only the requester can cancel this draft.', 'FORBIDDEN');
@@ -343,6 +385,13 @@ export class RequestService {
     existingRequestId?: string,
     idempotencyKey?: string
   ): Promise<ChangeRequestRecord> {
+    if (!canUserCreateRequests(actor)) {
+      throw new AppError(
+        403,
+        'Forbidden: Only non-GPS requester accounts can submit change requests.',
+        'REQUESTER_REQUIRED'
+      );
+    }
     assertNoExcludedSections(rawBody);
 
     const cacheKey = idempotencyKey?.trim()
@@ -533,12 +582,9 @@ export class RequestService {
           );
         }
 
-        // Generate official Change No. ONLY upon valid submission (preserve if already assigned)
-        const assignedChangeNo =
-          existing.changeNo ?? (await this.changeNoService.generateNextChangeNo(new Date()));
-
+        // Final Change No. is generated only after Stage 3 (GPS Department TL/GL) approval.
         submitted = await this.repo.updateRequest(existing.id, {
-          changeNo: assignedChangeNo,
+          changeNo: existing.changeNo ?? null,
           status: 'IN_APPROVAL',
           currentStage: 1,
           requestType: data.requestType ?? null,
@@ -557,10 +603,9 @@ export class RequestService {
           approvalStages
         });
       } else {
-        // Generate official Change No. ONLY after all validations have passed
-        const changeNo = await this.changeNoService.generateNextChangeNo(new Date());
+        // Final Change No. is generated only after Stage 3 (GPS Department TL/GL) approval.
         submitted = await this.repo.createRequest({
-          changeNo,
+          changeNo: null,
           status: 'IN_APPROVAL',
           currentStage: 1,
           requestType: data.requestType ?? null,
@@ -585,20 +630,21 @@ export class RequestService {
         this.idempotencyCache.set(cacheKey, submitted);
       }
 
-      const assignedNo = submitted.changeNo!;
+      const referenceNo = submitted.changeNo ?? `Pending GPS TL/GL (${submitted.id})`;
 
       // 1. Submission confirmation preview to requester
       const linkInfo = buildRequestPreviewUrl(submitted.id);
       await dispatchNotificationOnce(this.integrations, {
         requestId: submitted.id,
-        changeNo: assignedNo,
+        changeNo: referenceNo,
         stageNumber: 0,
         eventType: 'SUBMISSION_CONFIRMATION',
         recipientEmail: submitted.requesterPicEmail,
         recipientName: actor.displayName,
-        subject: `[DEV PREVIEW] GPS Change Request ${assignedNo} Submitted`,
+        subject: `[DEV PREVIEW] GPS Change Request Submitted (${submitted.id})`,
         messageBody: [
-          `Request Number: ${assignedNo}`,
+          `Request Reference: ${submitted.id}`,
+          `Change No.: Pending Stage 3 (GPS Department TL/GL) approval`,
           `Requester: ${actor.displayName} (${submitted.requesterPicEmail})`,
           `Department: ${dept.name}`,
           `Request Details: ${formatRequestDetailsSummary(submitted)}`,
@@ -618,10 +664,10 @@ export class RequestService {
 
       await this.auditService.record({
         requestId: submitted.id,
-        changeNo: assignedNo,
+        changeNo: submitted.changeNo,
         actor,
         action: 'REQUEST_SUBMITTED',
-        summary: `Submitted request ${assignedNo} (${normalizedItems.length} item(s)) for ${dept.name}; routed to Stage 1 (${deptManagerUser.displayName}).`,
+        summary: `Submitted request ${submitted.id} (${normalizedItems.length} item(s)) for ${dept.name}; routed to Stage 1 (${deptManagerUser.displayName}). Change No. pending Stage 3 (GPS TL/GL) approval.`,
         metadata: {
           stage1ApproverId: deptManagerUser.id,
           departmentId: dept.id,

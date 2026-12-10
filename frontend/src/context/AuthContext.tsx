@@ -34,6 +34,8 @@ export type LoginResponse =
 interface AuthContextValue {
   currentUser: User | null;
   isApprover: boolean;
+  canCreateRequest: boolean;
+  isGpsUser: boolean;
   authMode: 'mock-dev' | 'sso-oidc';
   loading: boolean;
   loginWithCredentials: (employeeId: string, password: string) => Promise<LoginResponse>;
@@ -159,6 +161,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const isGpsUser = Boolean(
+    currentUser &&
+      (currentUser.isGpsUser ??
+        (Boolean(currentUser.department?.isGpsDepartment) ||
+          currentUser.systemRole === 'GPS_TL_GL' ||
+          currentUser.systemRole === 'GPS_DM' ||
+          currentUser.systemRole === 'GPS_HOD'))
+  );
+
+  const canCreateRequest = Boolean(
+    currentUser &&
+      (currentUser.canCreateRequest ?? (currentUser.systemRole === 'REQUESTER' && !isGpsUser))
+  );
+
   const isApprover = Boolean(
     currentUser && (currentUser.isApprover ?? APPROVER_ROLES.has(currentUser.systemRole))
   );
@@ -168,6 +184,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         currentUser,
         isApprover,
+        canCreateRequest,
+        isGpsUser,
         authMode,
         loading,
         loginWithCredentials,

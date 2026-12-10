@@ -1,6 +1,10 @@
 import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { isGpsPrivilegedUser, RequestService } from '../services/requestService';
+import {
+  canUserCreateRequests,
+  isGpsPrivilegedUser,
+  RequestService
+} from '../services/requestService';
 import { AppError } from '../utils/errors';
 
 export class RequestController {
@@ -21,9 +25,22 @@ export class RequestController {
         assignedApproverId?: string;
         status?: string;
         search?: string;
+        excludeDrafts?: boolean;
       } = { status, search };
 
+      const isGpsUser = isGpsPrivilegedUser(actor);
+      if (isGpsUser) {
+        filter.excludeDrafts = true;
+      }
+
       if (scope === 'mine') {
+        if (!canUserCreateRequests(actor)) {
+          throw new AppError(
+            403,
+            'Forbidden: My Requests is restricted to non-GPS requester roles.',
+            'MY_REQUESTS_RESTRICTED'
+          );
+        }
         filter.requesterId = actor.id;
       } else if (scope === 'inbox') {
         const canAccessInbox = await this.requestService.isAuthorizedApprover(actor);
@@ -35,7 +52,7 @@ export class RequestController {
           );
         }
         filter.assignedApproverId = actor.id;
-      } else if (!isGpsPrivilegedUser(actor)) {
+      } else if (!isGpsUser) {
         filter.requesterDeptId = actor.departmentId;
       }
 
@@ -50,19 +67,27 @@ export class RequestController {
     try {
       const actor = req.currentUser!;
       const isGpsUser = isGpsPrivilegedUser(actor);
+      const canCreateRequest = canUserCreateRequests(actor);
       const isApprover = await this.requestService.isAuthorizedApprover(actor);
 
       const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
-        this.requestService.listRequests(isGpsUser ? undefined : { requesterDeptId: actor.departmentId }),
-        this.requestService.listRequests({ requesterId: actor.id }),
+        this.requestService.listRequests(
+          isGpsUser ? { excludeDrafts: true } : { requesterDeptId: actor.departmentId }
+        ),
+        canCreateRequest
+          ? this.requestService.listRequests({ requesterId: actor.id })
+          : Promise.resolve([]),
         isApprover
-          ? this.requestService.listRequests({ assignedApproverId: actor.id })
+          ? this.requestService.listRequests({
+              assignedApproverId: actor.id,
+              excludeDrafts: isGpsUser
+            })
           : Promise.resolve([])
       ]);
 
       const counts = {
         total: scopedRequests.length,
-        draft: scopedRequests.filter((r) => r.status === 'DRAFT').length,
+        draft: isGpsUser ? 0 : scopedRequests.filter((r) => r.status === 'DRAFT').length,
         inApproval: scopedRequests.filter((r) => r.status === 'IN_APPROVAL').length,
         finalApproved: scopedRequests.filter((r) => r.status === 'FINAL_APPROVED').length,
         rejected: scopedRequests.filter(
@@ -76,6 +101,8 @@ export class RequestController {
         visibilityScope: isGpsUser ? 'ALL_DEPARTMENTS' : 'DEPARTMENT_ONLY',
         departmentName: actor.department?.name ?? '',
         isApprover,
+        canCreateRequest,
+        isGpsUser,
         counts,
         pendingApprovals: pendingMyApproval,
         recentRequests: scopedRequests.slice(0, 8)
@@ -85,12 +112,20 @@ export class RequestController {
     }
   };
 
-  previewNextChangeNo = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  previewNextChangeNo = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      const actor = req.currentUser!;
+      if (!canUserCreateRequests(actor) && actor.systemRole !== 'GPS_TL_GL') {
+        throw new AppError(
+          403,
+          'Forbidden: Change No. preview is restricted to authorized requesters and GPS TL/GL.',
+          'REQUESTER_REQUIRED'
+        );
+      }
       const nextChangeNo = await this.requestService.previewNextChangeNo();
       res.json({
         nextChangeNo,
-        rule: 'GPS+MMYY+Serial (Ex. GPS090615001)'
+        rule: 'GPS+MMYY+Serial (Ex. GPS090615001) — assigned upon GPS TL/GL approval'
       });
     } catch (err) {
       next(err);

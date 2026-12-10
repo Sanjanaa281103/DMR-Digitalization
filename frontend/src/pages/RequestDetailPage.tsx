@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
+import { formatChangeNoDisplay, RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, downloadRequestPdf } from '../services/apiClient';
 import { AuditEvent, ChangeRequest, NotificationLog } from '../types';
@@ -24,7 +24,7 @@ type DetailTab = 'details' | 'timeline' | 'audit' | 'notifications';
 
 export const RequestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { currentUser } = useAuth();
+  const { currentUser, canCreateRequest } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const justSubmitted = Boolean((location.state as { justSubmitted?: boolean } | null)?.justSubmitted);
@@ -172,9 +172,13 @@ export const RequestDetailPage: React.FC = () => {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-xl font-bold font-mono text-navy-900 tracking-tight">
-                {request.changeNo || 'Pending Submission'}
+                {formatChangeNoDisplay(request.status, request.changeNo)}
               </h2>
-              <RequestStatusBadge status={request.status} currentStage={request.currentStage} />
+              <RequestStatusBadge
+                status={request.status}
+                currentStage={request.currentStage}
+                approvalStages={request.approvalStages}
+              />
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Requester: <span className="font-semibold text-slate-700">{request.requesterName}</span>{' '}
@@ -200,7 +204,8 @@ export const RequestDetailPage: React.FC = () => {
             <Download className="w-4 h-4" />
             {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
           </button>
-          {(request.status === 'DRAFT' || request.status === 'RETURNED_FOR_CORRECTION') &&
+          {canCreateRequest &&
+            (request.status === 'DRAFT' || request.status === 'RETURNED_FOR_CORRECTION') &&
             request.requesterId === currentUser?.id && (
               <Link
                 to={`/requests/${request.id}/edit`}
@@ -238,6 +243,7 @@ export const RequestDetailPage: React.FC = () => {
           <span className="font-mono">{request.requesterPicEmail}</span> (no real email sent) and
           Stage 1 approval was routed to{' '}
           <strong>{activeStage?.assignedApproverName ?? "Requester's Department Manager"}</strong>.
+          The final Change No. will be generated upon Stage 3 (GPS Department TL/GL) approval.
         </div>
       )}
 
@@ -349,7 +355,7 @@ export const RequestDetailPage: React.FC = () => {
                   Change No.
                 </dt>
                 <dd className="mt-1 font-mono font-semibold text-navy-900">
-                  {request.changeNo || 'Auto-generated upon submission'}
+                  {request.changeNo || 'Auto-generated after GPS TL/GL approval'}
                 </dd>
               </div>
               <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
@@ -636,8 +642,8 @@ export const RequestDetailPage: React.FC = () => {
         }
         description={
           pendingDecision === 'approve'
-            ? `Approve ${request.changeNo} at Stage ${activeStage?.stageNumber} (${activeStage?.stageName})?`
-            : `Reject ${request.changeNo} at Stage ${activeStage?.stageNumber}? This will stop the approval workflow and notify the requester.`
+            ? `Approve ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber} (${activeStage?.stageName})?`
+            : `Reject ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber}? This will stop the approval workflow and notify the requester.`
         }
         confirmLabel={pendingDecision === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}
         variant={pendingDecision === 'reject' ? 'danger' : 'primary'}

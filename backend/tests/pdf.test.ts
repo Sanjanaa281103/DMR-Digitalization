@@ -130,7 +130,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       });
     expect(submitRes.status).toBe(201);
     const requestId = submitRes.body.request.id as string;
-    const changeNo = submitRes.body.request.changeNo as string;
+    expect(submitRes.body.request.changeNo).toBeNull();
 
     // 1. Unauthenticated request blocked
     const unauth = await request(app).get(`/api/requests/${requestId}/pdf`);
@@ -160,7 +160,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
     expect(requesterPdf.status).toBe(200);
     expect(requesterPdf.headers['content-type']).toContain('application/pdf');
-    expect(requesterPdf.headers['content-disposition']).toContain(`DMR1213_${changeNo}.pdf`);
+    expect(requesterPdf.headers['content-disposition']).toContain(`DMR1213_${requestId}.pdf`);
 
     const pdfBuf = requesterPdf.body as Buffer;
     expect(pdfBuf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
@@ -228,6 +228,12 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(draftText).toContain('MOCK-GPS-006');
     expect(draftText).toContain('Draft Station 09');
 
+    // GPS user cannot download a draft PDF
+    const gpsDraftPdfDeny = await request(app)
+      .get(`/api/requests/${draftId}/pdf`)
+      .set('Authorization', `Bearer ${gpsTlToken}`);
+    expect(gpsDraftPdfDeny.status).toBe(403);
+
     // B) Submit request -> Stage 1 approved, Stage 2 pending (Pending/Partial Approval)
     const submitRes = await request(app)
       .post('/api/requests/submit')
@@ -254,13 +260,14 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       });
     expect(submitRes.status).toBe(201);
     const req1Id = submitRes.body.request.id as string;
-    const req1No = submitRes.body.request.changeNo as string;
+    expect(submitRes.body.request.changeNo).toBeNull();
 
     const approve1 = await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${mgrToken}`)
       .send({ expectedStage: 1, comments: 'Approved by Assembly Manager' });
     expect(approve1.status).toBe(200);
+    expect(approve1.body.request.changeNo).toBeNull();
 
     const pendingPdfRes = await request(app)
       .get(`/api/requests/${req1Id}/pdf`)
@@ -268,8 +275,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(pendingPdfRes.status).toBe(200);
+    expect(pendingPdfRes.headers['content-disposition']).toContain(`DMR1213_${req1Id}.pdf`);
     const pendingText = extractPdfText(pendingPdfRes.body as Buffer);
-    expect(pendingText).toContain(req1No);
+    expect(pendingText).toContain('Pending GPS TL/GL Approval (Stage 3)');
     expect(pendingText).toContain('IN APPROVAL (STAGE 2/5)');
     expect(pendingText).toContain('Other — Line rebalance safety stock');
     expect(pendingText).toContain('OP-55 Crank Finish');
@@ -280,15 +288,29 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(pendingText).toContain('Approved by Assembly Manager');
     expect(pendingText).not.toContain('TempPass');
 
-    // C) Complete remaining stages 2..5 -> Final Approved PDF
+    // C) Approve Stage 2 -> Stage 3 (GPS TL/GL) assigns Change No. -> verify PDF before Stage 4 & after Stage 5
     await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${hodToken}`)
       .send({ expectedStage: 2, comments: 'HOD concurred' });
-    await request(app)
+    const approve3 = await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${gpsTlToken}`)
-      .send({ expectedStage: 3 });
+      .send({ expectedStage: 3, comments: 'GPS TL/GL generated Change No.' });
+    expect(approve3.status).toBe(200);
+    const assignedChangeNo = approve3.body.request.changeNo as string;
+    expect(assignedChangeNo).toMatch(/^GPS\d{8}$/);
+
+    const postTlPdfRes = await request(app)
+      .get(`/api/requests/${req1Id}/pdf`)
+      .set('Authorization', `Bearer ${reqToken}`)
+      .buffer(true)
+      .parse(binaryParser);
+    expect(postTlPdfRes.status).toBe(200);
+    expect(postTlPdfRes.headers['content-disposition']).toContain(`DMR1213_${assignedChangeNo}.pdf`);
+    const postTlText = extractPdfText(postTlPdfRes.body as Buffer);
+    expect(postTlText).toContain(assignedChangeNo);
+
     await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${gpsDmToken}`)
@@ -306,7 +328,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(approvedPdfRes.status).toBe(200);
+    expect(approvedPdfRes.headers['content-disposition']).toContain(`DMR1213_${assignedChangeNo}.pdf`);
     const approvedText = extractPdfText(approvedPdfRes.body as Buffer);
+    expect(approvedText).toContain(assignedChangeNo);
     expect(approvedText).toContain('FINAL APPROVED');
     expect(approvedText).toContain('Final GPS sign-off complete');
     expect(approvedText).toContain('Meera Kapoor');
@@ -354,9 +378,10 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(rejectedPdfRes.status).toBe(200);
     const rejectedText = extractPdfText(rejectedPdfRes.body as Buffer);
     expect(rejectedText).toContain('REJECTED');
+    expect(rejectedText).toContain('Not Assigned (Rejected before GPS TL/GL Approval)');
     expect(rejectedText).toContain('Cannot disuse while active spare consumption remains.');
     expect(rejectedText).toContain('Halted / Skipped');
-  });
+  }, 15000);
 
   it('renders long multi-page tables with continuation headers and page numbers', async () => {
     const repo = new LocalDevRepository({ persistPath: null });

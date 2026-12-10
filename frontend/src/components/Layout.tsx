@@ -19,13 +19,17 @@ function getInitials(name?: string): string {
 }
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, isApprover, authMode, logout } = useAuth();
+  const { currentUser, isApprover, canCreateRequest, authMode, logout } = useAuth();
   const navigate = useNavigate();
 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/requests/new', label: 'Create Request', icon: FilePlus2 },
-    { to: '/my-requests', label: 'My Requests', icon: FolderKanban },
+    ...(canCreateRequest
+      ? [
+          { to: '/requests/new', label: 'Create Request', icon: FilePlus2 },
+          { to: '/my-requests', label: 'My Requests', icon: FolderKanban }
+        ]
+      : [{ to: '/requests', label: 'All Requests', icon: FolderKanban }]),
     ...(isApprover
       ? [{ to: '/approval-inbox', label: 'Approval Inbox', icon: Inbox }]
       : []),

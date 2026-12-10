@@ -146,7 +146,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
     expect(updateDraftRes.status).toBe(200);
     expect(updateDraftRes.body.request.changeNo).toBeNull();
 
-    // Submit draft -> assigns official Change No., Stage 1 PENDING (EMP1002)
+    // Submit draft -> Stage 1 PENDING (EMP1002); Change No. stays null until Stage 3 GPS TL/GL approval
     const submitRes = await request(app)
       .post(`/api/requests/${draftId}/submit`)
       .set('Authorization', `Bearer ${reqAssyToken}`)
@@ -173,7 +173,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
     expect(submitRes.status).toBe(200);
     expect(submitRes.body.request.status).toBe('IN_APPROVAL');
     expect(submitRes.body.request.currentStage).toBe(1);
-    expect(submitRes.body.request.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(submitRes.body.request.changeNo).toBeNull();
 
     // Duplicate click / second submit without idempotency fails with 409
     const duplicateSubmit = await request(app)
@@ -267,6 +267,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       .send({ expectedStage: 1, comments: 'Stage 1 OK' });
     expect(s1.status).toBe(200);
     expect(s1.body.request.currentStage).toBe(2);
+    expect(s1.body.request.changeNo).toBeNull();
 
     const s2 = await request(app)
       .post(`/api/requests/${draftId}/approve`)
@@ -274,6 +275,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       .send({ expectedStage: 2, comments: 'Stage 2 OK' });
     expect(s2.status).toBe(200);
     expect(s2.body.request.currentStage).toBe(3);
+    expect(s2.body.request.changeNo).toBeNull();
 
     const s3 = await request(app)
       .post(`/api/requests/${draftId}/approve`)
@@ -281,6 +283,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       .send({ expectedStage: 3, comments: 'Stage 3 GPS TL/GL OK' });
     expect(s3.status).toBe(200);
     expect(s3.body.request.currentStage).toBe(4);
+    expect(s3.body.request.changeNo).toMatch(/^GPS\d{8}$/);
 
     // Verify GPS DM (EMP3002) has it in inbox, while EMP1002 does NOT
     const dmInbox = await request(app)
@@ -414,4 +417,134 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
     expect(rejectedList.body.requests).toHaveLength(1);
     expect(rejectedList.body.requests[0].id).toBe(reqId);
   });
+
+  it('blocks drafts for GPS users and restricts Create Request / My Requests for GPS, Manager, HOD, and Admin roles', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass3');
+    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass3');
+    const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass3');
+    const gpsTlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlPass3');
+    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass3');
+    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass3');
+    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass3');
+
+    // Create a draft as requester EMP1001
+    const draftRes = await request(app)
+      .post('/api/requests/drafts')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-15',
+        purpose: 'New project requirement',
+        changingPoint: 'Part specification revision',
+        requesterDeptId: 'dept-assy',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '5 Nos'
+          }
+        ]
+      });
+    expect(draftRes.status).toBe(201);
+    const draftId = draftRes.body.request.id as string;
+
+    // 1. GPS users must NOT see any drafts in dashboard, lists, details, PDF, notifications, or audit events
+    for (const gpsTok of [gpsTlToken, gpsDmToken, gpsHodToken, adminToken]) {
+      const dash = await request(app)
+        .get('/api/dashboard')
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(dash.status).toBe(200);
+      expect(dash.body.isGpsUser).toBe(true);
+      expect(dash.body.canCreateRequest).toBe(false);
+      expect(dash.body.counts.draft).toBe(0);
+      expect(dash.body.recentRequests.some((r: any) => r.status === 'DRAFT')).toBe(false);
+
+      const listAll = await request(app)
+        .get('/api/requests?scope=all')
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(listAll.status).toBe(200);
+      expect(listAll.body.requests.some((r: any) => r.status === 'DRAFT')).toBe(false);
+
+      const listDrafts = await request(app)
+        .get('/api/requests?scope=all&status=DRAFT')
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(listDrafts.status).toBe(200);
+      expect(listDrafts.body.requests).toHaveLength(0);
+
+      const getDraft = await request(app)
+        .get(`/api/requests/${draftId}`)
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(getDraft.status).toBe(403);
+      expect(getDraft.body.code).toBe('DRAFT_ACCESS_FORBIDDEN');
+
+      const getDraftPdf = await request(app)
+        .get(`/api/requests/${draftId}/pdf`)
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(getDraftPdf.status).toBe(403);
+
+      const getDraftNotifs = await request(app)
+        .get(`/api/notifications?requestId=${draftId}`)
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(getDraftNotifs.status).toBe(403);
+
+      const getDraftAudit = await request(app)
+        .get(`/api/audit-events?requestId=${draftId}`)
+        .set('Authorization', `Bearer ${gpsTok}`);
+      expect(getDraftAudit.status).toBe(403);
+    }
+
+    // 2. GPS users, Manager, HOD, and Admin cannot access Create Request or My Requests APIs
+    for (const restrictedTok of [
+      mgrAssyToken,
+      hodAssyToken,
+      gpsTlToken,
+      gpsDmToken,
+      gpsHodToken,
+      adminToken
+    ]) {
+      const me = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${restrictedTok}`);
+      expect(me.status).toBe(200);
+      expect(me.body.user.canCreateRequest).toBe(false);
+
+      const myReqRes = await request(app)
+        .get('/api/requests?scope=mine')
+        .set('Authorization', `Bearer ${restrictedTok}`);
+      expect(myReqRes.status).toBe(403);
+      expect(myReqRes.body.code).toBe('MY_REQUESTS_RESTRICTED');
+
+      const createDraftDeny = await request(app)
+        .post('/api/requests/drafts')
+        .set('Authorization', `Bearer ${restrictedTok}`)
+        .send({ items: [] });
+      expect(createDraftDeny.status).toBe(403);
+
+      const submitDeny = await request(app)
+        .post('/api/requests/submit')
+        .set('Authorization', `Bearer ${restrictedTok}`)
+        .send({});
+      expect(submitDeny.status).toBe(403);
+    }
+
+    // 3. Manager & HOD still retain Approval Inbox & scope=all access
+    const mgrInbox = await request(app)
+      .get('/api/requests?scope=inbox')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrInbox.status).toBe(200);
+    const mgrAll = await request(app)
+      .get('/api/requests?scope=all')
+      .set('Authorization', `Bearer ${mgrAssyToken}`);
+    expect(mgrAll.status).toBe(200);
+    const hodAll = await request(app)
+      .get('/api/requests?scope=all')
+      .set('Authorization', `Bearer ${hodAssyToken}`);
+    expect(hodAll.status).toBe(200);
+  }, 15000);
 });

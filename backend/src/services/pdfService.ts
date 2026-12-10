@@ -10,11 +10,11 @@ export interface PdfGenerationContext {
 const PAGE_WIDTH = 841.89; // A4 Landscape width in points
 const PAGE_HEIGHT = 595.28; // A4 Landscape height in points
 const MARGIN_X = 28;
-const MARGIN_TOP = 24;
+const MARGIN_TOP = 20;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 785.89pt
-const CONTENT_BOTTOM_Y = 552;
-const FOOTER_LINE_Y = 560;
-const FOOTER_TEXT_Y = 567;
+const CONTENT_BOTTOM_Y = 556;
+const FOOTER_LINE_Y = 562;
+const FOOTER_TEXT_Y = 568;
 
 const COLORS = {
   navyDark: '#0F2744',
@@ -200,8 +200,25 @@ function getStageStatusDisplay(status: StageStatus): {
   }
 }
 
+export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
+  if (request.changeNo) return request.changeNo;
+  switch (request.status) {
+    case 'DRAFT':
+      return 'Not Assigned (Draft — Pending Submission & GPS TL/GL Approval)';
+    case 'REJECTED':
+    case 'RETURNED_FOR_CORRECTION':
+      return 'Not Assigned (Rejected before GPS TL/GL Approval)';
+    case 'CANCELLED':
+      return 'Not Assigned (Cancelled)';
+    default:
+      return 'Pending GPS TL/GL Approval (Stage 3)';
+  }
+}
+
 export function buildPdfFilename(request: ChangeRequestRecord): string {
-  const rawToken = request.changeNo || `Draft_${request.id}`;
+  const rawToken =
+    request.changeNo ||
+    (request.status === 'DRAFT' ? `Draft_${request.id}` : request.id);
   const safeToken = rawToken.replace(/[^A-Za-z0-9_-]/g, '_');
   return `DMR1213_${safeToken}.pdf`;
 }
@@ -217,7 +234,10 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       margin: 0,
       bufferPages: true,
       info: {
-        Title: `DMR1213 - ${request.changeNo || `Draft ${request.id}`}`,
+        Title: `DMR1213 - ${
+          request.changeNo ||
+          (request.status === 'DRAFT' ? `Draft ${request.id}` : `Ref ${request.id}`)
+        }`,
         Author: 'GPS Part Spec Change Management System',
         Subject: 'GPS Part Spec Change & Change Point Information Sheet (DMR1213)'
       }
@@ -290,7 +310,11 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
     const drawDmrHeader = (isContinuation: boolean) => {
       y = MARGIN_TOP;
-      const requestRefLabel = request.changeNo || `Pending Submission (${request.id})`;
+      const requestRefLabel =
+        request.changeNo ||
+        (request.status === 'DRAFT'
+          ? `Draft (${request.id})`
+          : `Pending TL/GL (${request.id})`);
       const statusInfo = getRequestStatusDisplay(request);
 
       if (isContinuation) {
@@ -329,7 +353,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       }
 
       // Page 1 Full DMR1213 Header Block
-      const headerHeight = 62;
+      const headerHeight = 58;
       const leftWidth = 486;
       const rightWidth = CONTENT_WIDTH - leftWidth;
 
@@ -339,24 +363,24 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       doc
         .font('Helvetica-Bold')
-        .fontSize(12.5)
+        .fontSize(12.2)
         .fillColor(COLORS.navyDark)
         .text(
           'GPS part spec change & change point information sheet',
           MARGIN_X + 13,
-          y + 8,
+          y + 7,
           { width: leftWidth - 20 }
         );
 
       doc
         .font('Helvetica')
-        .fontSize(7.4)
+        .fontSize(7.3)
         .fillColor(COLORS.slate700)
         .text(
           'The objective of this form is to standardize the process of part master data change requests both temporary and permanent, from users as a result of day to day operation. This document needs authorization of HODs and acts as a means of information sharing / evidence.',
           MARGIN_X + 13,
-          y + 25,
-          { width: leftWidth - 22, lineGap: 1.5 }
+          y + 23,
+          { width: leftWidth - 22, lineGap: 1.4 }
         );
 
       // Right 2x2 DMR1213 Metadata Grid
@@ -380,71 +404,71 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         drawRect(cell.x, cell.cy, colW, rowH, COLORS.slate50, COLORS.slate300, 0.75);
         doc
           .font('Helvetica-Bold')
-          .fontSize(6.8)
+          .fontSize(6.6)
           .fillColor(COLORS.slate500)
-          .text(cell.label.toUpperCase(), cell.x + 6, cell.cy + 5, {
+          .text(cell.label.toUpperCase(), cell.x + 6, cell.cy + 4, {
             width: colW - 12,
             lineBreak: false
           });
         doc
           .font('Helvetica-Bold')
-          .fontSize(8.5)
+          .fontSize(8.3)
           .fillColor(COLORS.navyDark)
-          .text(sanitizePdfText(cell.value), cell.x + 6, cell.cy + 16, {
+          .text(sanitizePdfText(cell.value), cell.x + 6, cell.cy + 14.5, {
             width: colW - 12,
             lineBreak: false
           });
       }
 
-      y += headerHeight + 5;
+      y += headerHeight + 4;
 
       // Status & Change No. Summary Bar
-      const barH = 26;
+      const barH = 24;
       drawRect(MARGIN_X, y, CONTENT_WIDTH, barH, COLORS.slate100, COLORS.slate300, 0.75);
 
       doc
         .font('Helvetica-Bold')
         .fontSize(8)
         .fillColor(COLORS.slate700)
-        .text('1. Change No.:', MARGIN_X + 8, y + 8.5, { lineBreak: false });
+        .text('1. Change No.:', MARGIN_X + 8, y + 7.5, { lineBreak: false });
 
       doc
         .font(request.changeNo ? 'Courier-Bold' : 'Helvetica-Oblique')
-        .fontSize(request.changeNo ? 10.5 : 8.5)
+        .fontSize(request.changeNo ? 10.2 : 8.1)
         .fillColor(request.changeNo ? COLORS.navyDark : COLORS.slate600)
         .text(
-          sanitizePdfText(request.changeNo || 'Pending Submission (Auto-generated upon submission)'),
-          MARGIN_X + 78,
-          y + (request.changeNo ? 7.5 : 8.5),
-          { width: 255, lineBreak: false }
+          sanitizePdfText(getChangeNoPdfDisplay(request)),
+          MARGIN_X + 76,
+          y + (request.changeNo ? 6.5 : 7.8),
+          { width: 275, height: 12, ellipsis: true }
         );
 
       doc
         .font('Helvetica')
-        .fontSize(7.5)
+        .fontSize(7.2)
         .fillColor(COLORS.slate600)
         .text(
-          'Rule: GPS+MMYY+Serial (Ex. GPS090615001)',
-          MARGIN_X + 340,
-          y + 9,
-          { width: 205, lineBreak: false }
+          'Rule: GPS+MMYY+Serial (assigned at GPS TL/GL approval)',
+          MARGIN_X + 356,
+          y + 8,
+          { width: 222, lineBreak: false }
         );
 
       // Status Pill on Right
       const pillW = 190;
       const pillX = MARGIN_X + CONTENT_WIDTH - pillW - 6;
-      drawRect(pillX, y + 4, pillW, 18, statusInfo.bg, statusInfo.border, 0.85);
+      drawRect(pillX, y + 3, pillW, 18, statusInfo.bg, statusInfo.border, 0.85);
       doc
         .font('Helvetica-Bold')
-        .fontSize(7.6)
+        .fontSize(7.5)
         .fillColor(statusInfo.text)
-        .text(statusInfo.label, pillX + 4, y + 9.2, {
+        .text(statusInfo.label, pillX + 4, y + 8.2, {
           width: pillW - 8,
           align: 'center',
           lineBreak: false
         });
 
-      y += barH + 7;
+      y += barH + 5;
     };
 
     const drawSpecificationAndRequesterPanels = () => {
@@ -794,9 +818,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       );
 
       // Part 1: DMR1213 6-Box Authorization Strip
-      const stripHeaderH = 18;
-      const stripBoxH = 74;
-      const totalStripH = stripHeaderH + stripBoxH + 8;
+      const stripHeaderH = 17;
+      const stripBoxH = 72;
+      const totalStripH = stripHeaderH + stripBoxH + 7;
 
       if (y + totalStripH > CONTENT_BOTTOM_Y) {
         doc.addPage();
@@ -857,9 +881,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         const reqName = sanitizePdfText(request.requesterName || '—');
         doc
           .font('Helvetica-Bold')
-          .fontSize(7.5)
+          .fontSize(7.4)
           .fillColor(COLORS.slate900)
-          .text(reqName, bx + 5, y + 43, {
+          .text(reqName, bx + 5, y + 41, {
             width: boxW - 10,
             height: 10,
             ellipsis: true,
@@ -868,25 +892,25 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
         doc
           .font('Helvetica')
-          .fontSize(6.5)
+          .fontSize(6.4)
           .fillColor(COLORS.slate600)
           .text(
             requesterEmployeeCode
               ? `ID: ${sanitizePdfText(requesterEmployeeCode)}`
               : sanitizePdfText(request.requesterDepartmentName),
             bx + 5,
-            y + 53,
+            y + 51,
             { width: boxW - 10, height: 10, ellipsis: true, align: 'center' }
           );
 
         doc
           .font('Helvetica')
-          .fontSize(6.2)
+          .fontSize(6.1)
           .fillColor(COLORS.slate500)
           .text(
             submitted ? formatShortDateTime(request.submittedAt) : 'Not submitted',
             bx + 4,
-            y + 63,
+            y + 60,
             { width: boxW - 8, align: 'center', lineBreak: false }
           );
       }
@@ -974,9 +998,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         );
         doc
           .font('Helvetica-Bold')
-          .fontSize(7.3)
+          .fontSize(7.2)
           .fillColor(COLORS.slate900)
-          .text(personName, bx + 4, y + 43, {
+          .text(personName, bx + 4, y + 41, {
             width: boxW - 8,
             height: 10,
             ellipsis: true,
@@ -985,7 +1009,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
         doc
           .font('Helvetica')
-          .fontSize(6.3)
+          .fontSize(6.2)
           .fillColor(COLORS.slate600)
           .text(
             stage.actedAt
@@ -996,36 +1020,36 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
               ? 'Workflow Stopped'
               : 'Queued',
             bx + 4,
-            y + 53,
+            y + 51,
             { width: boxW - 8, align: 'center', lineBreak: false }
           );
 
         doc
           .font('Helvetica')
-          .fontSize(6.1)
+          .fontSize(6.0)
           .fillColor(COLORS.slate500)
           .text(
             stage.actedAt ? formatShortDateTime(stage.actedAt) : '—',
             bx + 4,
-            y + 63,
+            y + 60,
             { width: boxW - 8, align: 'center', lineBreak: false }
           );
       }
 
-      y += stripBoxH + 9;
+      y += stripBoxH + 7;
 
       // Part 2: Detailed Approval History & Comments Table
       const hCols = [
-        { key: 'stage', label: 'Stage', width: 44, align: 'center' as const },
-        { key: 'role', label: 'Approver Role', width: 150, align: 'left' as const },
-        { key: 'person', label: 'Assigned / Acted By', width: 148, align: 'left' as const },
-        { key: 'status', label: 'Approval Status', width: 98, align: 'left' as const },
-        { key: 'decision', label: 'Decision', width: 60, align: 'center' as const },
-        { key: 'timestamp', label: 'Timestamp', width: 106, align: 'left' as const },
+        { key: 'stage', label: 'Stage', width: 42, align: 'center' as const },
+        { key: 'role', label: 'Approver Role', width: 138, align: 'left' as const },
+        { key: 'person', label: 'Assigned / Acted By', width: 168, align: 'left' as const },
+        { key: 'status', label: 'Approval Status', width: 96, align: 'left' as const },
+        { key: 'decision', label: 'Decision', width: 56, align: 'center' as const },
+        { key: 'timestamp', label: 'Timestamp', width: 100, align: 'left' as const },
         {
           key: 'comments',
           label: 'Comments / Rejection Reason',
-          width: CONTENT_WIDTH - 606,
+          width: CONTENT_WIDTH - 600,
           align: 'left' as const
         }
       ];
@@ -1065,7 +1089,12 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         y += thH;
       };
 
-      if (y + 60 > CONTENT_BOTTOM_Y) {
+      // Avoid stranding a single row at the bottom of a page when the entire history table
+      // is short and fits cleanly on the next page.
+      if (y + 36 + Math.min(request.approvalStages.length, 5) * 20 > CONTENT_BOTTOM_Y && y > 350) {
+        doc.addPage();
+        drawDmrHeader(true);
+      } else if (y + 60 > CONTENT_BOTTOM_Y) {
         doc.addPage();
         drawDmrHeader(true);
       }
@@ -1168,7 +1197,10 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
     const stampPageFooters = () => {
       const range = doc.bufferedPageRange();
       const totalPages = range.count;
-      const reqLabel = sanitizePdfText(request.changeNo || `Draft (${request.id})`);
+      const reqLabel = sanitizePdfText(
+        request.changeNo ||
+          (request.status === 'DRAFT' ? `Draft (${request.id})` : `Ref: ${request.id} (Pending TL/GL)`)
+      );
 
       for (let i = 0; i < totalPages; i += 1) {
         doc.switchToPage(range.start + i);

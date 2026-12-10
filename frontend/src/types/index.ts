@@ -73,6 +73,8 @@ export interface User {
   isActive: boolean;
   isMockUser: boolean;
   isApprover?: boolean;
+  canCreateRequest?: boolean;
+  isGpsUser?: boolean;
   department: Department;
 }
 
@@ -198,6 +200,8 @@ export interface DashboardSummary {
   visibilityScope?: 'ALL_DEPARTMENTS' | 'DEPARTMENT_ONLY';
   departmentName?: string;
   isApprover?: boolean;
+  canCreateRequest?: boolean;
+  isGpsUser?: boolean;
   counts: {
     total: number;
     draft: number;

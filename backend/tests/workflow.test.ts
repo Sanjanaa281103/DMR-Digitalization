@@ -115,7 +115,8 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(notifs).toHaveLength(2);
     const stage1ReqNotif = notifs.find((n) => n.eventType === 'APPROVAL_REQUEST')!;
     expect(stage1ReqNotif.recipientEmail).toBe(machMgr.email);
-    expect(stage1ReqNotif.messageBody).toContain(submitted.changeNo);
+    expect(submitted.changeNo).toBeNull();
+    expect(stage1ReqNotif.messageBody).toContain(submitted.id);
     expect(stage1ReqNotif.messageBody).toContain('Precision Machining');
     expect(stage1ReqNotif.messageBody).toContain('Stage 1');
     expect(stage1ReqNotif.messageBody).toContain(machMgr.displayName);
@@ -156,7 +157,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     notifs = await repo.listNotifications({ requestId: submitted.id });
     expect(notifs.some((n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 3 && n.recipientEmail === gpsTlGl.email)).toBe(true);
 
-    // Stage 3: GPS TL/GL approves -> routes to Stage 4 (GPS Deputy Manager, NOT requester's Dept Manager!)
+    // Stage 3: GPS TL/GL approves -> generates Change No. and routes to Stage 4 (GPS Deputy Manager)
     const afterStage3 = await workflowService.approveStage(
       submitted.id,
       { expectedStage: 3, comments: 'GPS TL/GL verified' },
@@ -164,6 +165,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     );
     expect(afterStage3.currentStage).toBe(4);
     expect(afterStage3.status).toBe('IN_APPROVAL');
+    expect(afterStage3.changeNo).toMatch(/^GPS\d{8}$/);
 
     // Requester's Dept Manager CANNOT approve Stage 4 (must be GPS Deputy Manager)
     await expect(
@@ -288,6 +290,11 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
       );
       expect(rejected.status).toBe('REJECTED');
       expect(rejected.currentStage).toBe(rejectAtStage);
+      if (rejectAtStage <= 3) {
+        expect(rejected.changeNo).toBeNull();
+      } else {
+        expect(rejected.changeNo).toMatch(/^GPS\d{8}$/);
+      }
 
       // Next stage (if any) cannot be approved after rejection and received no notification
       if (rejectAtStage < 5) {

@@ -73,7 +73,7 @@ export async function sendApprovalRequestPreview(
   const linkInfo = buildRequestPreviewUrl(request.id);
   const detailsSummary = formatRequestDetailsSummary(request);
 
-  const changeNo = request.changeNo ?? `DRAFT-${request.id}`;
+  const changeNo = request.changeNo ?? `Pending GPS TL/GL (${request.id})`;
   const messageBody = [
     `Request Number: ${changeNo}`,
     `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,

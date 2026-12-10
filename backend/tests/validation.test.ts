@@ -78,7 +78,7 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
     );
 
     expect(submitted.status).toBe('IN_APPROVAL');
-    expect(submitted.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(submitted.changeNo).toBeNull();
     expect(submitted.items[0].itemDescriptionSpec).toBe('SAMPLE HINGE CONNECTOR HARD [MOCK]');
     expect(submitted.items[0].proposedValue).toBe('');
     expect(submitted.items[0].remarks).toBeNull();

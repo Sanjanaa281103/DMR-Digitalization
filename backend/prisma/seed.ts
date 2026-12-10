@@ -64,22 +64,11 @@ async function main() {
   }
 
   const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const yy = String(now.getFullYear()).slice(-2);
-  const period = `${mm}${yy}`;
-  const changeNo1 = `GPS${period}0001`;
-
-  await prisma.changeNoCounter.upsert({
-    where: { periodMmYy: period },
-    update: {},
-    create: { periodMmYy: period, lastSerial: 1 }
-  });
-
-  const existing = await prisma.changeRequest.findUnique({ where: { changeNo: changeNo1 } });
-  if (!existing) {
+  const existingCount = await prisma.changeRequest.count();
+  if (existingCount === 0) {
     await prisma.changeRequest.create({
       data: {
-        changeNo: changeNo1,
+        changeNo: null,
         status: 'IN_APPROVAL',
         currentStage: 1,
         requestType: 'Change',

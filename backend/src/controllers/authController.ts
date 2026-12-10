@@ -4,7 +4,11 @@ import { env } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
-import { isUserAuthorizedApprover } from '../services/requestService';
+import {
+  canUserCreateRequests,
+  isGpsPrivilegedUser,
+  isUserAuthorizedApprover
+} from '../services/requestService';
 import { AppError } from '../utils/errors';
 import { zodErrorsToFieldMap } from '../validators/requestSchemas';
 
@@ -73,7 +77,12 @@ export class AuthController {
         );
         res.json({
           ...result,
-          user: { ...result.user, isApprover }
+          user: {
+            ...result.user,
+            isApprover,
+            canCreateRequest: canUserCreateRequests(result.user),
+            isGpsUser: isGpsPrivilegedUser(result.user)
+          }
         });
         return;
       }
@@ -103,7 +112,12 @@ export class AuthController {
       );
       res.json({
         ...result,
-        user: { ...result.user, isApprover }
+        user: {
+          ...result.user,
+          isApprover,
+          canCreateRequest: canUserCreateRequests(result.user),
+          isGpsUser: isGpsPrivilegedUser(result.user)
+        }
       });
     } catch (err) {
       next(err);
@@ -191,7 +205,12 @@ export class AuthController {
       res.json({
         authMode: this.integrations.auth.mode,
         isDevelopmentOnly: this.integrations.auth.mode === 'mock-dev',
-        user: { ...user, isApprover }
+        user: {
+          ...user,
+          isApprover,
+          canCreateRequest: canUserCreateRequests(user),
+          isGpsUser: isGpsPrivilegedUser(user)
+        }
       });
     } catch (err) {
       next(err);

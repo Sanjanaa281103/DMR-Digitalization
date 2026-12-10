@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search, Edit3, Eye, FolderKanban, RotateCcw, Download } from 'lucide-react';
-import { RequestStatusBadge } from '../components/StatusBadge';
+import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusBadge';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch, downloadRequestPdf } from '../services/apiClient';
 import { ChangeRequest } from '../types';
 
-export const MyRequestsPage: React.FC = () => {
+export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => {
+  const { currentUser, canCreateRequest, isGpsUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialStatus = searchParams.get('status') || 'ALL';
-  const initialScope = searchParams.get('scope') === 'all' ? 'all' : 'mine';
+  const rawStatus = searchParams.get('status') || 'ALL';
+  const initialStatus = isGpsUser && rawStatus === 'DRAFT' ? 'ALL' : rawStatus;
+  const forcedAll = listMode === 'all' || !canCreateRequest;
+  const initialScope = forcedAll || searchParams.get('scope') === 'all' ? 'all' : 'mine';
 
   const [requests, setRequests] = useState<ChangeRequest[]>([]);
   const [search, setSearch] = useState('');
@@ -19,11 +23,12 @@ export const MyRequestsPage: React.FC = () => {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   useEffect(() => {
-    const paramStatus = searchParams.get('status') || 'ALL';
-    const paramScope = searchParams.get('scope') === 'all' ? 'all' : 'mine';
+    const paramRaw = searchParams.get('status') || 'ALL';
+    const paramStatus = isGpsUser && paramRaw === 'DRAFT' ? 'ALL' : paramRaw;
+    const paramScope = forcedAll || searchParams.get('scope') === 'all' ? 'all' : 'mine';
     setStatusFilter(paramStatus);
     setScope(paramScope);
-  }, [searchParams]);
+  }, [searchParams, forcedAll, isGpsUser]);
 
   const fetchRequests = useCallback(async () => {
     setLoading(true);
@@ -47,7 +52,7 @@ export const MyRequestsPage: React.FC = () => {
 
   const updateFilters = (nextScope: 'mine' | 'all', nextStatus: string) => {
     const next = new URLSearchParams();
-    if (nextScope === 'all') next.set('scope', 'all');
+    if (!forcedAll && nextScope === 'all') next.set('scope', 'all');
     if (nextStatus !== 'ALL') next.set('status', nextStatus);
     setSearchParams(next, { replace: true });
   };
@@ -89,35 +94,37 @@ export const MyRequestsPage: React.FC = () => {
           <p className="text-sm text-slate-600 mt-0.5">{pageSubtitle}</p>
         </div>
 
-        {/* Scope Toggle */}
-        <div
-          className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-semibold"
-          role="group"
-          aria-label="Request list scope"
-        >
-          <button
-            type="button"
-            onClick={() => updateFilters('mine', statusFilter)}
-            className={`px-3 py-1.5 rounded-md transition-colors ${
-              scope === 'mine'
-                ? 'bg-white text-navy-900 shadow-sm'
-                : 'text-slate-600 hover:text-navy-900'
-            }`}
+        {/* Scope Toggle (only for requesters on /my-requests) */}
+        {!forcedAll && canCreateRequest && (
+          <div
+            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-semibold"
+            role="group"
+            aria-label="Request list scope"
           >
-            My Requests
-          </button>
-          <button
-            type="button"
-            onClick={() => updateFilters('all', statusFilter)}
-            className={`px-3 py-1.5 rounded-md transition-colors ${
-              scope === 'all'
-                ? 'bg-white text-navy-900 shadow-sm'
-                : 'text-slate-600 hover:text-navy-900'
-            }`}
-          >
-            All Visible
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => updateFilters('mine', statusFilter)}
+              className={`px-3 py-1.5 rounded-md transition-colors ${
+                scope === 'mine'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-slate-600 hover:text-navy-900'
+              }`}
+            >
+              My Requests
+            </button>
+            <button
+              type="button"
+              onClick={() => updateFilters('all', statusFilter)}
+              className={`px-3 py-1.5 rounded-md transition-colors ${
+                scope === 'all'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-slate-600 hover:text-navy-900'
+              }`}
+            >
+              All Visible
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
@@ -154,7 +161,7 @@ export const MyRequestsPage: React.FC = () => {
           className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
         >
           <option value="ALL">All Statuses</option>
-          <option value="DRAFT">Draft</option>
+          {!isGpsUser && <option value="DRAFT">Draft</option>}
           <option value="IN_APPROVAL">In Approval</option>
           <option value="FINAL_APPROVED">Final Approved</option>
           <option value="REJECTED">Rejected</option>
@@ -203,7 +210,9 @@ export const MyRequestsPage: React.FC = () => {
             <p className="text-xs text-slate-500">
               {statusFilter !== 'ALL'
                 ? 'Try switching the status filter or scope above to view other records.'
-                : 'Create a new GPS Part Specification Change Request to get started.'}
+                : canCreateRequest
+                ? 'Create a new GPS Part Specification Change Request to get started.'
+                : 'No submitted change requests are available in your visibility scope yet.'}
             </p>
           </div>
         ) : (
@@ -232,7 +241,7 @@ export const MyRequestsPage: React.FC = () => {
                     <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
                       {req.changeNo || (
                         <span className="font-sans text-xs font-medium text-slate-500">
-                          Auto-generated upon submission
+                          {formatChangeNoDisplay(req.status, req.changeNo)}
                         </span>
                       )}
                     </td>
@@ -256,21 +265,27 @@ export const MyRequestsPage: React.FC = () => {
                       {req.items.length}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <RequestStatusBadge status={req.status} currentStage={req.currentStage} />
+                      <RequestStatusBadge
+                        status={req.status}
+                        currentStage={req.currentStage}
+                        approvalStages={req.approvalStages}
+                      />
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                       {new Date(req.updatedAt).toLocaleString()}
                     </td>
                     <td className="px-5 py-3.5 text-right space-x-2 whitespace-nowrap">
-                      {(req.status === 'DRAFT' || req.status === 'RETURNED_FOR_CORRECTION') && (
-                        <Link
-                          to={`/requests/${req.id}/edit`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-navy-700 text-navy-800 hover:bg-navy-50 text-xs font-semibold transition-colors"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          Edit Draft
-                        </Link>
-                      )}
+                      {canCreateRequest &&
+                        req.requesterId === currentUser?.id &&
+                        (req.status === 'DRAFT' || req.status === 'RETURNED_FOR_CORRECTION') && (
+                          <Link
+                            to={`/requests/${req.id}/edit`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-navy-700 text-navy-800 hover:bg-navy-50 text-xs font-semibold transition-colors"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit Draft
+                          </Link>
+                        )}
                       <button
                         type="button"
                         onClick={() => handleDownloadRowPdf(req)}

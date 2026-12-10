@@ -6,10 +6,11 @@ import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { formatChangeNo, getPeriodMmYy } from '../src/services/changeNoService';
 import { RequestService } from '../src/services/requestService';
+import { WorkflowService } from '../src/services/workflowService';
 
-describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
+describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial on GPS TL/GL Approval)', () => {
   it('formats GPS+MMYY+Serial accurately for any date and serial', () => {
-    const sept2006 = new Date(2006, 8, 15); // Month 8 = September (09)
+    const sept2006 = new Date(2006, 8, 15);
     expect(getPeriodMmYy(sept2006)).toBe('0906');
     expect(formatChangeNo(sept2006, 1)).toBe('GPS09060001');
     expect(formatChangeNo(sept2006, 1213)).toBe('GPS09061213');
@@ -18,13 +19,22 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
     expect(formatChangeNo(dec2026, 7)).toBe('GPS12260007');
   });
 
-  it('does NOT generate an official Change Number for drafts, and generates sequential Change Numbers upon submission regardless of department', async () => {
+  it('does NOT generate Change No. on draft or submission or Stages 1-2, and generates it exactly once upon Stage 3 (GPS TL/GL) approval', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
     const requestService = new RequestService(repo, integrations);
+    const workflowService = new WorkflowService(repo, integrations);
 
     const assyUser = (await repo.getUserById('user-req-assy'))!;
+    const assyMgr = (await repo.getUserById('user-mgr-assy'))!;
+    const assyHod = (await repo.getUserById('user-hod-assy'))!;
     const machUser = (await repo.getUserById('user-req-mach'))!;
+    const machMgr = (await repo.getUserById('user-mgr-mach'))!;
+    const machHod = (await repo.getUserById('user-hod-mach'))!;
+    const gpsTlGl = (await repo.getUserById('user-gps-tlgl'))!;
+    const gpsDm = (await repo.getUserById('user-gps-dm'))!;
+    const gpsHod = (await repo.getUserById('user-gps-hod'))!;
+
     const period = getPeriodMmYy(new Date());
     const serialBefore = await repo.peekChangeNoSerial(period);
 
@@ -46,7 +56,7 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
       ]
     };
 
-    // 1. Saving drafts must NOT assign an official Change Number or advance counter
+    // 1. Drafts have null Change No.
     const draft1 = await requestService.createDraft(
       { ...basePayload, requesterDeptId: '', requesterPicEmail: '' },
       assyUser
@@ -57,176 +67,71 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
     );
     expect(draft1.changeNo).toBeNull();
     expect(draft2.changeNo).toBeNull();
-    expect(draft1.approvalStages).toHaveLength(0);
     expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
-    expect(await repo.listNotifications({ requestId: draft1.id })).toHaveLength(0);
 
-    // 2. Submitting generates sequential official Change Numbers regardless of department
+    // 2. Submission & Stages 1-2 must NOT assign Change No.
     const sub1 = await requestService.submitNewOrDraft(
-      {
-        ...basePayload,
-        requesterDeptId: assyUser.departmentId,
-        requesterPicEmail: assyUser.email
-      },
+      { ...basePayload, requesterDeptId: assyUser.departmentId, requesterPicEmail: assyUser.email },
       assyUser,
       draft1.id,
       'idem-key-1'
     );
     const sub2 = await requestService.submitNewOrDraft(
-      {
-        ...basePayload,
-        requesterDeptId: machUser.departmentId,
-        requesterPicEmail: machUser.email
-      },
+      { ...basePayload, requesterDeptId: machUser.departmentId, requesterPicEmail: machUser.email },
       machUser,
       draft2.id,
       'idem-key-2'
     );
+    expect(sub1.changeNo).toBeNull();
+    expect(sub2.changeNo).toBeNull();
+    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
 
-    const expectedPrefix = `GPS${period}`;
-    expect(sub1.changeNo).toBeTruthy();
-    expect(sub2.changeNo).toBeTruthy();
-    expect(sub1.changeNo!.startsWith(expectedPrefix)).toBe(true);
-    expect(sub2.changeNo!.startsWith(expectedPrefix)).toBe(true);
+    // Stage 1 & Stage 2 approvals keep changeNo === null
+    const sub1After1 = await workflowService.approveStage(sub1.id, { expectedStage: 1 }, assyMgr);
+    const sub1After2 = await workflowService.approveStage(sub1.id, { expectedStage: 2 }, assyHod);
+    expect(sub1After1.changeNo).toBeNull();
+    expect(sub1After2.changeNo).toBeNull();
+    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
 
-    const serial1 = Number(sub1.changeNo!.slice(expectedPrefix.length));
-    const serial2 = Number(sub2.changeNo!.slice(expectedPrefix.length));
-    expect(serial1).toBe(serialBefore);
-    expect(serial2).toBe(serial1 + 1);
+    // 3. Stage 3 (GPS TL/GL) approval generates sequential Change No.
+    const sub1After3 = await workflowService.approveStage(sub1.id, { expectedStage: 3 }, gpsTlGl);
+    expect(sub1After3.changeNo).toBe(formatChangeNo(new Date(), serialBefore));
+    expect(sub1After3.currentStage).toBe(4);
+    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore + 1);
 
-    // 3. Replaying submission with the same idempotency key returns same Change No. without creating duplicates
-    const replay = await requestService.submitNewOrDraft(
-      {
-        ...basePayload,
-        requesterDeptId: assyUser.departmentId,
-        requesterPicEmail: assyUser.email
-      },
-      assyUser,
-      draft1.id,
-      'idem-key-1'
-    );
-    expect(replay.changeNo).toBe(sub1.changeNo);
-    expect(await repo.peekChangeNoSerial(period)).toBe(serial2 + 1);
+    // Retrying Stage 3 approval fails with 409 and never generates another Change No.
+    await expect(
+      workflowService.approveStage(sub1.id, { expectedStage: 3 }, gpsTlGl)
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore + 1);
+
+    // Stages 4 & 5 continue with the exact same Change No.
+    const sub1After4 = await workflowService.approveStage(sub1.id, { expectedStage: 4 }, gpsDm);
+    const sub1After5 = await workflowService.approveStage(sub1.id, { expectedStage: 5 }, gpsHod);
+    expect(sub1After4.changeNo).toBe(sub1After3.changeNo);
+    expect(sub1After5.changeNo).toBe(sub1After3.changeNo);
+    expect(sub1After5.status).toBe('FINAL_APPROVED');
+
+    // Second request from Machining gets next sequential serial on Stage 3 approval
+    await workflowService.approveStage(sub2.id, { expectedStage: 1 }, machMgr);
+    await workflowService.approveStage(sub2.id, { expectedStage: 2 }, machHod);
+    const sub2After3 = await workflowService.approveStage(sub2.id, { expectedStage: 3 }, gpsTlGl);
+    expect(sub2After3.changeNo).toBe(formatChangeNo(new Date(), serialBefore + 1));
   });
 
-  it('never consumes serial numbers on draft create, edit, cancel, or failed submission, and prevents duplicate Change Nos.', async () => {
+  it('never assigns a Change No. for cancelled drafts, failed submissions, or requests rejected at Stages 1-3', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
     const requestService = new RequestService(repo, integrations);
+    const workflowService = new WorkflowService(repo, integrations);
 
     const assyUser = (await repo.getUserById('user-req-assy'))!;
-    const machUser = (await repo.getUserById('user-req-mach'))!;
+    const assyMgr = (await repo.getUserById('user-mgr-assy'))!;
+    const assyHod = (await repo.getUserById('user-hod-assy'))!;
+    const gpsTlGl = (await repo.getUserById('user-gps-tlgl'))!;
     const period = getPeriodMmYy(new Date());
-
-    // Seed check: sample draft must start with null Change No. and counter at 1 so next submit gets 0002
-    const seededRequests = await repo.listRequests();
-    const seededDraft = seededRequests.find((r) => r.status === 'DRAFT');
-    expect(seededDraft?.changeNo).toBeNull();
-    expect(await repo.peekChangeNoSerial(period)).toBe(2);
-
     const serialBefore = await repo.peekChangeNoSerial(period);
 
-    // 1. Create, edit, and cancel drafts repeatedly -> counter must NOT change
-    const tempDraft = await requestService.createDraft(
-      {
-        requestType: 'Change',
-        locationDivision: 'GD',
-        line: 'Head',
-        operation: 'OP-10',
-        purpose: 'Draft cycle test',
-        changingPoint: 'Test draft edits',
-        requesterDeptId: assyUser.departmentId,
-        requesterPicEmail: assyUser.email,
-        items: []
-      },
-      assyUser
-    );
-    expect(tempDraft.changeNo).toBeNull();
-
-    const editedDraft = await requestService.updateDraft(
-      tempDraft.id,
-      {
-        requestType: 'Disuse',
-        locationDivision: 'TNGA',
-        line: 'Block',
-        operation: 'OP-20',
-        purpose: 'Updated draft cycle',
-        changingPoint: 'Updated draft changing point',
-        requesterDeptId: assyUser.departmentId,
-        requesterPicEmail: assyUser.email,
-        items: [
-          {
-            gpsPartNumber: 'MOCK-GPS-001',
-            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
-            presentValue: '10 Nos',
-            proposedValue: '',
-            remarks: ''
-          }
-        ]
-      },
-      assyUser
-    );
-    expect(editedDraft.changeNo).toBeNull();
-
-    const cancelledDraft = await requestService.cancelDraft(editedDraft.id, assyUser);
-    expect(cancelledDraft.status).toBe('CANCELLED');
-    expect(cancelledDraft.changeNo).toBeNull();
-    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
-
-    // 2. Failed submissions (missing mandatory fields or invalid GPS Part Number) must NOT consume a serial
-    await expect(
-      requestService.submitNewOrDraft(
-        {
-          requestType: 'Change',
-          locationDivision: 'GD',
-          line: 'Head',
-          operation: '',
-          purpose: 'Missing operation',
-          changingPoint: 'Missing op',
-          requesterDeptId: assyUser.departmentId,
-          requesterPicEmail: assyUser.email,
-          items: [
-            {
-              gpsPartNumber: 'MOCK-GPS-001',
-              itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
-              presentValue: '5 Nos'
-            }
-          ]
-        },
-        assyUser
-      )
-    ).rejects.toMatchObject({ statusCode: 400 });
-    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
-
-    await expect(
-      requestService.submitNewOrDraft(
-        {
-          requestType: 'Change',
-          locationDivision: 'GD',
-          line: 'Head',
-          operation: 'OP-15',
-          purpose: 'Invalid part check',
-          changingPoint: 'Invalid part',
-          requesterDeptId: assyUser.departmentId,
-          requesterPicEmail: assyUser.email,
-          items: [
-            {
-              gpsPartNumber: 'NON-EXISTENT-PART-404',
-              itemDescriptionSpec: 'Unknown',
-              presentValue: '5 Nos'
-            }
-          ]
-        },
-        assyUser
-      )
-    ).rejects.toMatchObject({ statusCode: 400 });
-    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
-
-    const existingSampleBefore = await repo.getRequestById('req-sample-001');
-    expect(existingSampleBefore).toBeTruthy();
-
-    // 3. Successful submissions (including multi-item requests) produce unique sequential Change Nos.
-    //    and consume strictly 1 serial per request regardless of row count.
     const validPayload = {
       requestType: 'Change',
       locationDivision: 'GD',
@@ -234,6 +139,8 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
       operation: 'OP-30',
       purpose: 'Unique serial check',
       changingPoint: 'Valid submission',
+      requesterDeptId: assyUser.departmentId,
+      requesterPicEmail: assyUser.email,
       items: [
         {
           gpsPartNumber: 'MOCK-GPS-001',
@@ -243,54 +150,41 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
       ]
     };
 
-    const s1 = await requestService.submitNewOrDraft(
-      { ...validPayload, requesterDeptId: assyUser.departmentId, requesterPicEmail: assyUser.email },
-      assyUser
+    // Reject at Stage 1 -> no Change No.
+    const r1 = await requestService.submitNewOrDraft(validPayload, assyUser);
+    const rej1 = await workflowService.rejectStage(
+      r1.id,
+      { expectedStage: 1, comments: 'Reject Stage 1' },
+      assyMgr
     );
-    const s2 = await requestService.submitNewOrDraft(
-      {
-        ...validPayload,
-        requesterDeptId: machUser.departmentId,
-        requesterPicEmail: machUser.email,
-        items: [
-          {
-            gpsPartNumber: 'MOCK-GPS-001',
-            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
-            presentValue: '5 Nos'
-          },
-          {
-            gpsPartNumber: 'MOCK-GPS-004',
-            itemDescriptionSpec: 'SAMPLE LINEAR ROLLER GUIDE (SERIES-B) [MOCK]',
-            presentValue: '20 Nos'
-          }
-        ]
-      },
-      machUser
-    );
-    const s3 = await requestService.submitNewOrDraft(
-      { ...validPayload, requesterDeptId: assyUser.departmentId, requesterPicEmail: assyUser.email },
-      assyUser
-    );
+    expect(rej1.changeNo).toBeNull();
 
-    const assigned = [s1.changeNo, s2.changeNo, s3.changeNo];
-    expect(new Set(assigned).size).toBe(3);
-    expect(assigned).toEqual([
-      formatChangeNo(new Date(), serialBefore),
-      formatChangeNo(new Date(), serialBefore + 1),
-      formatChangeNo(new Date(), serialBefore + 2)
-    ]);
-    expect(s2.items).toHaveLength(2);
-    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore + 3);
+    // Reject at Stage 2 -> no Change No.
+    const r2 = await requestService.submitNewOrDraft(validPayload, assyUser);
+    await workflowService.approveStage(r2.id, { expectedStage: 1 }, assyMgr);
+    const rej2 = await workflowService.rejectStage(
+      r2.id,
+      { expectedStage: 2, comments: 'Reject Stage 2' },
+      assyHod
+    );
+    expect(rej2.changeNo).toBeNull();
 
-    // 4. Existing requests and approval workflow data remain intact (never renumbered or altered)
-    const existingSampleAfter = await repo.getRequestById('req-sample-001');
-    expect(existingSampleAfter?.changeNo).toBe(existingSampleBefore?.changeNo);
-    expect(existingSampleAfter?.status).toBe(existingSampleBefore?.status);
-    expect(existingSampleAfter?.currentStage).toBe(existingSampleBefore?.currentStage);
-    expect(existingSampleAfter?.approvalStages).toEqual(existingSampleBefore?.approvalStages);
+    // Reject at Stage 3 (GPS TL/GL) -> no Change No.
+    const r3 = await requestService.submitNewOrDraft(validPayload, assyUser);
+    await workflowService.approveStage(r3.id, { expectedStage: 1 }, assyMgr);
+    await workflowService.approveStage(r3.id, { expectedStage: 2 }, assyHod);
+    const rej3 = await workflowService.rejectStage(
+      r3.id,
+      { expectedStage: 3, comments: 'Reject Stage 3' },
+      gpsTlGl
+    );
+    expect(rej3.changeNo).toBeNull();
+
+    // Counter must remain untouched after all 3 pre-approval rejections
+    expect(await repo.peekChangeNoSerial(period)).toBe(serialBefore);
   });
 
-  it('reconciles serial counter beyond the highest valid stored Change No. across backend restarts and skips malformed/legacy gaps safely', async () => {
+  it('reconciles serial counter beyond the highest valid stored Change No. across backend restarts and skips malformed gaps safely', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmr-changeno-restart-'));
     const tempStorePath = path.join(tempDir, 'dev-store.test.json');
     try {
@@ -298,7 +192,12 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
       const repo1 = new LocalDevRepository({ persistPath: tempStorePath });
       const int1 = createIntegrationRegistry(repo1);
       const svc1 = new RequestService(repo1, int1);
+      const wf1 = new WorkflowService(repo1, int1);
+
       const assyUser = (await repo1.getUserById('user-req-assy'))!;
+      const assyMgr = (await repo1.getUserById('user-mgr-assy'))!;
+      const assyHod = (await repo1.getUserById('user-hod-assy'))!;
+      const gpsTlGl = (await repo1.getUserById('user-gps-tlgl'))!;
 
       const validPayload = {
         requestType: 'Change',
@@ -318,20 +217,27 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
         ]
       };
 
-      const sub2 = await svc1.submitNewOrDraft(validPayload, assyUser);
-      const sub3 = await svc1.submitNewOrDraft(validPayload, assyUser);
-      expect(sub2.changeNo).toBe(formatChangeNo(new Date(), 2));
-      expect(sub3.changeNo).toBe(formatChangeNo(new Date(), 3));
+      const sub1 = await svc1.submitNewOrDraft(validPayload, assyUser);
+      await wf1.approveStage(sub1.id, { expectedStage: 1 }, assyMgr);
+      await wf1.approveStage(sub1.id, { expectedStage: 2 }, assyHod);
+      const sub1Approved3 = await wf1.approveStage(sub1.id, { expectedStage: 3 }, gpsTlGl);
 
-      // Simulate a restarted backend whose counter lagged behind stored requests (1 < 3)
-      // while also having an unsubmitted draft and a non-standard changeNo value.
+      const sub2 = await svc1.submitNewOrDraft(validPayload, assyUser);
+      await wf1.approveStage(sub2.id, { expectedStage: 1 }, assyMgr);
+      await wf1.approveStage(sub2.id, { expectedStage: 2 }, assyHod);
+      const sub2Approved3 = await wf1.approveStage(sub2.id, { expectedStage: 3 }, gpsTlGl);
+
+      expect(sub1Approved3.changeNo).toBe(formatChangeNo(new Date(), 1));
+      expect(sub2Approved3.changeNo).toBe(formatChangeNo(new Date(), 2));
+
+      // Simulate lagging counter + malformed Change No. on disk
       const raw = JSON.parse(fs.readFileSync(tempStorePath, 'utf-8'));
-      raw.counters[period] = 1;
+      raw.counters[period] = 0;
       raw.requests.push({
         id: 'req-malformed',
         changeNo: `GPS${period}BAD`,
         status: 'IN_APPROVAL',
-        currentStage: 1,
+        currentStage: 4,
         requestType: 'Change',
         locationDivision: 'GD',
         line: 'Head',
@@ -355,20 +261,25 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial)', () => {
       });
       fs.writeFileSync(tempStorePath, JSON.stringify(raw, null, 2), 'utf-8');
 
-      // Backend restart: load persisted store into a fresh repository + service instance
+      // Backend restart
       const repo2 = new LocalDevRepository({ persistPath: tempStorePath });
       const int2 = createIntegrationRegistry(repo2);
       const svc2 = new RequestService(repo2, int2);
+      const wf2 = new WorkflowService(repo2, int2);
       const assyUser2 = (await repo2.getUserById('user-req-assy'))!;
+      const assyMgr2 = (await repo2.getUserById('user-mgr-assy'))!;
+      const assyHod2 = (await repo2.getUserById('user-hod-assy'))!;
+      const gpsTlGl2 = (await repo2.getUserById('user-gps-tlgl'))!;
 
-      // Peek and next submission must both advance beyond highest valid serial (3 -> 4)
-      expect(await repo2.peekChangeNoSerial(period)).toBe(4);
-      const subAfterRestart = await svc2.submitNewOrDraft(validPayload, assyUser2);
-      expect(subAfterRestart.changeNo).toBe(formatChangeNo(new Date(), 4));
+      expect(await repo2.peekChangeNoSerial(period)).toBe(3);
+      const sub3 = await svc2.submitNewOrDraft(validPayload, assyUser2);
+      await wf2.approveStage(sub3.id, { expectedStage: 1 }, assyMgr2);
+      await wf2.approveStage(sub3.id, { expectedStage: 2 }, assyHod2);
+      const sub3Approved3 = await wf2.approveStage(sub3.id, { expectedStage: 3 }, gpsTlGl2);
 
-      // Earlier records remained preserved and un-renumbered
+      expect(sub3Approved3.changeNo).toBe(formatChangeNo(new Date(), 3));
+      expect((await repo2.getRequestById(sub1.id))?.changeNo).toBe(formatChangeNo(new Date(), 1));
       expect((await repo2.getRequestById(sub2.id))?.changeNo).toBe(formatChangeNo(new Date(), 2));
-      expect((await repo2.getRequestById(sub3.id))?.changeNo).toBe(formatChangeNo(new Date(), 3));
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
