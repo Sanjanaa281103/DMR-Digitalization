@@ -1,0 +1,356 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PrismaRepository } from '../src/repositories/prismaRepository';
+
+function createMockPrisma() {
+  const state = {
+    users: [
+      {
+        id: 'user-gps-tlgl',
+        employeeCode: 'EMP3001',
+        displayName: 'Hana Sato',
+        email: 'hana.sato@gps-demo.invalid',
+        roleTitle: 'GPS Dept TL / GL'
+      },
+      {
+        id: 'user-gps-tlgl-2',
+        employeeCode: 'EMP3004',
+        displayName: 'Vikram Rao',
+        email: 'vikram.rao@gps-demo.invalid',
+        roleTitle: 'GPS Dept TL / GL'
+      }
+    ],
+    credentials: new Map<string, any>(),
+    sessions: new Map<string, any>(),
+    resetTokens: new Map<string, any>(),
+    mappings: new Map<string, any>(),
+    counters: new Map<string, number>(),
+    requests: [] as any[]
+  };
+
+  const prisma: any = {
+    user: {
+      findMany: vi.fn(async ({ where }: any) => {
+        const ids: string[] = where?.id?.in ?? [];
+        return state.users.filter((u) => ids.includes(u.id));
+      })
+    },
+    authCredential: {
+      findUnique: vi.fn(async ({ where }: any) => state.credentials.get(where.userId) ?? null),
+      findFirst: vi.fn(async ({ where }: any) => {
+        const target = where?.employeeCode?.equals?.trim().toUpperCase();
+        for (const cred of state.credentials.values()) {
+          if (cred.employeeCode.toUpperCase() === target) return cred;
+        }
+        return null;
+      }),
+      upsert: vi.fn(async ({ where, update, create }: any) => {
+        const now = new Date();
+        const existing = state.credentials.get(where.userId);
+        const saved = existing
+          ? { ...existing, ...update, updatedAt: now }
+          : { id: `cred-${create.userId}`, ...create, updatedAt: now };
+        state.credentials.set(where.userId, saved);
+        return saved;
+      })
+    },
+    authSession: {
+      create: vi.fn(async ({ data }: any) => {
+        const saved = { id: `sess-${state.sessions.size + 1}`, ...data };
+        state.sessions.set(saved.tokenHash, saved);
+        return saved;
+      }),
+      findFirst: vi.fn(async ({ where }: any) => {
+        const found = state.sessions.get(where.tokenHash);
+        if (!found) return null;
+        if (where.expiresAt?.gt && !(found.expiresAt > where.expiresAt.gt)) return null;
+        return found;
+      }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        if (where.tokenHash) {
+          state.sessions.delete(where.tokenHash);
+          return { count: 1 };
+        }
+        let count = 0;
+        for (const [k, v] of state.sessions.entries()) {
+          if (v.userId === where.userId && (!where.purpose || v.purpose === where.purpose)) {
+            state.sessions.delete(k);
+            count += 1;
+          }
+        }
+        return { count };
+      })
+    },
+    passwordResetToken: {
+      create: vi.fn(async ({ data }: any) => {
+        state.resetTokens.set(data.id, data);
+        return data;
+      }),
+      findFirst: vi.fn(async ({ where }: any) => {
+        for (const t of state.resetTokens.values()) {
+          if (
+            t.userId === where.userId &&
+            t.tokenHash === where.tokenHash &&
+            t.usedAt === null &&
+            t.expiresAt > where.expiresAt.gt
+          ) {
+            return t;
+          }
+        }
+        return null;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const t = state.resetTokens.get(where.id);
+        if (t) t.usedAt = data.usedAt;
+        return { count: t ? 1 : 0 };
+      })
+    },
+    approvalMapping: {
+      upsert: vi.fn(async ({ where, update, create }: any) => {
+        const now = new Date();
+        const existing = state.mappings.get(where.departmentId);
+        const saved = existing
+          ? { ...existing, ...update, updatedAt: now }
+          : { id: `map-${create.departmentId}`, ...create, updatedAt: now };
+        state.mappings.set(where.departmentId, saved);
+        return saved;
+      }),
+      findUnique: vi.fn(async ({ where }: any) => state.mappings.get(where.departmentId) ?? null),
+      findMany: vi.fn(async () => Array.from(state.mappings.values()))
+    },
+    changeNoCounter: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        state.counters.has(where.periodMmYy)
+          ? { periodMmYy: where.periodMmYy, lastSerial: state.counters.get(where.periodMmYy) }
+          : null
+      ),
+      upsert: vi.fn(async ({ where, update, create }: any) => {
+        const serial = state.counters.has(where.periodMmYy) ? update.lastSerial : create.lastSerial;
+        state.counters.set(where.periodMmYy, serial);
+        return { periodMmYy: where.periodMmYy, lastSerial: serial };
+      })
+    },
+    changeRequest: {
+      findMany: vi.fn(async ({ where, select }: any) => {
+        let rows = state.requests.slice();
+        if (where?.changeNo?.startsWith) {
+          rows = rows.filter((r) => (r.changeNo ?? '').startsWith(where.changeNo.startsWith));
+        }
+        if (where?.status) {
+          rows = rows.filter((r) => r.status === where.status);
+        }
+        if (select?.changeNo) {
+          return rows.map((r) => ({ changeNo: r.changeNo }));
+        }
+        return rows;
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const now = new Date();
+        const id = `req-${state.requests.length + 1}`;
+        const created = {
+          id,
+          ...data,
+          requester: { displayName: 'Alex Carter' },
+          items: (data.items?.create ?? []).map((item: any, idx: number) => ({
+            id: `item-${idx + 1}`,
+            requestId: id,
+            ...item
+          })),
+          approvalStages: (data.approvalStages?.create ?? []).map((s: any, idx: number) => ({
+            id: `stage-${idx + 1}`,
+            requestId: id,
+            ...s,
+            assignedApprover: state.users.find((u) => u.id === s.assignedApproverId) ?? null,
+            actedBy: null
+          })),
+          finalApprovedAt: null,
+          rejectedAt: null,
+          createdAt: now,
+          updatedAt: now
+        };
+        state.requests.push(created);
+        return created;
+      })
+    },
+    approvalStageRecord: {
+      update: vi.fn(async ({ where, data }: any) => {
+        const req = state.requests.find((r) => r.id === where.requestId_stageNumber.requestId);
+        const stage = req.approvalStages.find(
+          (s: any) => s.stageNumber === where.requestId_stageNumber.stageNumber
+        );
+        Object.assign(stage, data);
+        return stage;
+      })
+    },
+    $transaction: vi.fn(async (fn: any) => fn(prisma))
+  };
+
+  return { prisma, state };
+}
+
+describe('PrismaRepository PostgreSQL readiness behavior', () => {
+  it('persists auth credentials, sessions, and password reset tokens via Prisma models', async () => {
+    const { prisma } = createMockPrisma();
+    const repo = new PrismaRepository(prisma);
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+
+    const savedCred = await repo.upsertAuthCredential({
+      userId: 'user-gps-tlgl',
+      employeeCode: 'EMP3001',
+      passwordHash: 'hash-1',
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+    expect(savedCred.isActivated).toBe(true);
+
+    const byCode = await repo.getAuthCredentialByEmployeeCode('emp3001');
+    expect(byCode?.userId).toBe('user-gps-tlgl');
+
+    await repo.createAuthSession({
+      tokenHash: 'tok-abc',
+      userId: 'user-gps-tlgl',
+      authMode: 'mock-dev',
+      purpose: 'SESSION',
+      createdAt: new Date().toISOString(),
+      expiresAt: futureIso
+    });
+    expect((await repo.getAuthSessionByTokenHash('tok-abc'))?.userId).toBe('user-gps-tlgl');
+
+    await repo.deleteAuthSessionsForUser('user-gps-tlgl', 'SESSION');
+    expect(await repo.getAuthSessionByTokenHash('tok-abc')).toBeNull();
+
+    await repo.createPasswordResetToken({
+      id: 'rst-1',
+      userId: 'user-gps-tlgl',
+      employeeCode: 'EMP3001',
+      tokenHash: 'rst-hash',
+      expiresAt: futureIso,
+      usedAt: null,
+      createdAt: new Date().toISOString()
+    });
+    expect((await repo.findValidPasswordResetToken('user-gps-tlgl', 'rst-hash'))?.id).toBe('rst-1');
+    await repo.markPasswordResetTokenUsed('rst-1');
+    expect(await repo.findValidPasswordResetToken('user-gps-tlgl', 'rst-hash')).toBeNull();
+  });
+
+  it('persists multi-approver mappings, hydrated stage approvers, and inbox matching', async () => {
+    const { prisma } = createMockPrisma();
+    const repo = new PrismaRepository(prisma);
+
+    const mapping = await repo.upsertApprovalMapping('dept-assy', {
+      deptManagerId: 'user-mgr-assy',
+      deptHodId: 'user-hod-assy',
+      gpsTlGlId: 'user-gps-tlgl',
+      gpsTlGlIds: ['user-gps-tlgl', 'user-gps-tlgl-2', 'user-gps-tlgl'],
+      gpsDmId: 'user-gps-dm',
+      gpsHodId: 'user-gps-hod',
+      gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
+      stage3ApprovalPolicy: 'ALL_REQUIRED',
+      stage5ApprovalPolicy: 'ANY_ONE'
+    });
+    expect(mapping.gpsTlGlIds).toEqual(['user-gps-tlgl', 'user-gps-tlgl-2']);
+    expect(mapping.stage3ApprovalPolicy).toBe('ALL_REQUIRED');
+
+    const created = await repo.createRequest({
+      changeNo: null,
+      status: 'IN_APPROVAL',
+      currentStage: 3,
+      requestType: 'Change',
+      locationDivision: 'GD',
+      line: 'Block',
+      operation: 'OP-10',
+      purpose: 'Spec update',
+      purposeOtherDetail: null,
+      changingPoint: 'Stock min qty',
+      requesterId: 'user-req-assy',
+      requesterDeptId: 'dept-assy',
+      requesterDepartmentName: 'Engine Assembly',
+      requesterPicEmail: 'alex.carter@gps-demo.invalid',
+      rejectionBehavior: 'stop',
+      submittedAt: new Date().toISOString(),
+      items: [],
+      approvalStages: [
+        {
+          stageNumber: 3,
+          stageName: 'GPS Department TL/GL',
+          expectedRoleLabel: 'GPS Department TL/GL',
+          assignedApproverId: 'user-gps-tlgl',
+          assignedApproverIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
+          approvalPolicy: 'ALL_REQUIRED',
+          stageApprovals: [],
+          status: 'PENDING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        }
+      ]
+    });
+    expect(created.approvalStages[0].assignedApprovers).toHaveLength(2);
+
+    // Both Stage 3 approvers see it before acting
+    expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl-2' })).toHaveLength(1);
+
+    // After approver 1 records an ALL_REQUIRED partial approval, approver 1 leaves inbox while approver 2 stays
+    await repo.updateApprovalStage(created.id, 3, {
+      actedById: 'user-gps-tlgl',
+      actedByEmployeeCode: 'EMP3001',
+      actedByRole: 'GPS Dept TL / GL',
+      stageApprovals: [
+        {
+          actorId: 'user-gps-tlgl',
+          actorName: 'Hana Sato',
+          actorEmployeeCode: 'EMP3001',
+          actorRole: 'GPS Dept TL / GL',
+          decision: 'APPROVE',
+          comments: 'Checked',
+          actedAt: new Date().toISOString()
+        }
+      ]
+    });
+    expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl' })).toHaveLength(0);
+    expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl-2' })).toHaveLength(1);
+  });
+
+  it('computes transactional Change No. serials from both counter and existing ChangeRequest rows', async () => {
+    const { prisma, state } = createMockPrisma();
+    const repo = new PrismaRepository(prisma);
+    state.requests.push({ changeNo: 'GPS12260005', status: 'IN_APPROVAL', approvalStages: [], items: [] });
+
+    const serial1 = await repo.nextChangeNoSerial('1226');
+    const serial2 = await repo.nextChangeNoSerial('1226');
+    expect(serial1).toBe(6);
+    expect(serial2).toBe(7);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses silent fallback when DATA_STORE is prisma and DATABASE_URL is missing', async () => {
+    const { env } = await import('../src/config/env');
+    const { createDataRepository } = await import('../src/repositories/storeFactory');
+    const prevStore = env.DATA_STORE;
+    const prevUrl = env.DATABASE_URL;
+    try {
+      (env as any).DATA_STORE = 'prisma';
+      (env as any).DATABASE_URL = '';
+      await expect(createDataRepository()).rejects.toThrow(/DATABASE_URL is missing/);
+    } finally {
+      (env as any).DATA_STORE = prevStore;
+      (env as any).DATABASE_URL = prevUrl;
+    }
+  });
+
+  it('blocks local-json storage when NODE_ENV is production', async () => {
+    const { env } = await import('../src/config/env');
+    const { createDataRepository } = await import('../src/repositories/storeFactory');
+    const prevNodeEnv = env.NODE_ENV;
+    const prevStore = env.DATA_STORE;
+    try {
+      (env as any).NODE_ENV = 'production';
+      (env as any).DATA_STORE = 'local-json';
+      await expect(createDataRepository()).rejects.toThrow(/NODE_ENV="production"/);
+    } finally {
+      (env as any).NODE_ENV = prevNodeEnv;
+      (env as any).DATA_STORE = prevStore;
+    }
+  });
+});

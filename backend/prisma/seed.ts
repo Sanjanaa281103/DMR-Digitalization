@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { env } from '../src/config/env';
 import {
   SEED_APPROVAL_MAPPINGS,
   SEED_DEPARTMENTS,
@@ -6,6 +7,7 @@ import {
   SEED_USERS
 } from '../src/repositories/seedData';
 import { WORKFLOW_STAGES } from '../src/types/domain';
+import { hashPasswordSync } from '../src/utils/passwordHash';
 
 const prisma = new PrismaClient();
 
@@ -19,6 +21,8 @@ async function main() {
       create: dept
     });
   }
+
+  const tempPasswordHash = hashPasswordSync(env.DEV_TEMP_PASSWORD);
 
   for (const user of SEED_USERS) {
     await prisma.user.upsert({
@@ -34,19 +38,52 @@ async function main() {
       },
       create: user
     });
+
+    await prisma.authCredential.upsert({
+      where: { userId: user.id },
+      update: {},
+      create: {
+        userId: user.id,
+        employeeCode: user.employeeCode,
+        passwordHash: tempPasswordHash,
+        isActivated: false,
+        activatedAt: null
+      }
+    });
   }
 
   for (const mapping of SEED_APPROVAL_MAPPINGS) {
+    const gpsTlGlIds = mapping.gpsTlGlIds ?? [mapping.gpsTlGlId];
+    const gpsHodIds = mapping.gpsHodIds ?? [mapping.gpsHodId];
+    const stage3ApprovalPolicy = mapping.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+    const stage5ApprovalPolicy = mapping.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
+
     await prisma.approvalMapping.upsert({
       where: { departmentId: mapping.departmentId },
       update: {
         deptManagerId: mapping.deptManagerId,
         deptHodId: mapping.deptHodId,
         gpsTlGlId: mapping.gpsTlGlId,
+        gpsTlGlIds,
         gpsDmId: mapping.gpsDmId,
-        gpsHodId: mapping.gpsHodId
+        gpsHodId: mapping.gpsHodId,
+        gpsHodIds,
+        stage3ApprovalPolicy,
+        stage5ApprovalPolicy
       },
-      create: mapping
+      create: {
+        id: mapping.id,
+        departmentId: mapping.departmentId,
+        deptManagerId: mapping.deptManagerId,
+        deptHodId: mapping.deptHodId,
+        gpsTlGlId: mapping.gpsTlGlId,
+        gpsTlGlIds,
+        gpsDmId: mapping.gpsDmId,
+        gpsHodId: mapping.gpsHodId,
+        gpsHodIds,
+        stage3ApprovalPolicy,
+        stage5ApprovalPolicy
+      }
     });
   }
 
@@ -79,8 +116,8 @@ async function main() {
         changingPoint: 'Standard stock need to revise',
         requesterId: 'user-req-assy',
         requesterDeptId: 'dept-assy',
-        requesterDepartmentName: 'Engine Assembly (Mock Dept)',
-        requesterPicEmail: 'mock.requester.assy@example.invalid',
+        requesterDepartmentName: 'Engine Assembly',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
         rejectionBehavior: 'stop',
         submittedAt: now,
         items: {
@@ -102,6 +139,7 @@ async function main() {
               stageName: WORKFLOW_STAGES[0].stageName,
               expectedRoleLabel: WORKFLOW_STAGES[0].expectedRoleLabel,
               assignedApproverId: 'user-mgr-assy',
+              assignedApproverIds: ['user-mgr-assy'],
               status: 'PENDING'
             },
             {
@@ -109,6 +147,7 @@ async function main() {
               stageName: WORKFLOW_STAGES[1].stageName,
               expectedRoleLabel: WORKFLOW_STAGES[1].expectedRoleLabel,
               assignedApproverId: 'user-hod-assy',
+              assignedApproverIds: ['user-hod-assy'],
               status: 'WAITING'
             },
             {
@@ -116,6 +155,8 @@ async function main() {
               stageName: WORKFLOW_STAGES[2].stageName,
               expectedRoleLabel: WORKFLOW_STAGES[2].expectedRoleLabel,
               assignedApproverId: 'user-gps-tlgl',
+              assignedApproverIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
+              approvalPolicy: env.STAGE3_APPROVAL_POLICY,
               status: 'WAITING'
             },
             {
@@ -123,6 +164,7 @@ async function main() {
               stageName: WORKFLOW_STAGES[3].stageName,
               expectedRoleLabel: WORKFLOW_STAGES[3].expectedRoleLabel,
               assignedApproverId: 'user-gps-dm',
+              assignedApproverIds: ['user-gps-dm'],
               status: 'WAITING'
             },
             {
@@ -130,6 +172,8 @@ async function main() {
               stageName: WORKFLOW_STAGES[4].stageName,
               expectedRoleLabel: WORKFLOW_STAGES[4].expectedRoleLabel,
               assignedApproverId: 'user-gps-hod',
+              assignedApproverIds: ['user-gps-hod', 'user-gps-mgr'],
+              approvalPolicy: env.STAGE5_APPROVAL_POLICY,
               status: 'WAITING'
             }
           ]

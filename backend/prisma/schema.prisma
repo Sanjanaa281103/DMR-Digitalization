@@ -46,23 +46,30 @@ model User {
   gpsDmMappings     ApprovalMapping[]     @relation("GpsDmMapping")
   gpsHodMappings    ApprovalMapping[]     @relation("GpsHodMapping")
   auditEvents       AuditEvent[]
+  authCredential    AuthCredential?
+  authSessions      AuthSession[]
+  passwordResetTokens PasswordResetToken[]
 }
 
 model ApprovalMapping {
-  id            String     @id @default(cuid())
-  departmentId  String     @unique
-  department    Department @relation(fields: [departmentId], references: [id])
-  deptManagerId String
-  deptManager   User       @relation("DeptManagerMapping", fields: [deptManagerId], references: [id])
-  deptHodId     String
-  deptHod       User       @relation("DeptHodMapping", fields: [deptHodId], references: [id])
-  gpsTlGlId     String
-  gpsTlGl       User       @relation("GpsTlGlMapping", fields: [gpsTlGlId], references: [id])
-  gpsDmId       String
-  gpsDm         User       @relation("GpsDmMapping", fields: [gpsDmId], references: [id])
-  gpsHodId      String
-  gpsHod        User       @relation("GpsHodMapping", fields: [gpsHodId], references: [id])
-  updatedAt     DateTime   @updatedAt
+  id                   String     @id @default(cuid())
+  departmentId         String     @unique
+  department           Department @relation(fields: [departmentId], references: [id])
+  deptManagerId        String
+  deptManager          User       @relation("DeptManagerMapping", fields: [deptManagerId], references: [id])
+  deptHodId            String
+  deptHod              User       @relation("DeptHodMapping", fields: [deptHodId], references: [id])
+  gpsTlGlId            String
+  gpsTlGl              User       @relation("GpsTlGlMapping", fields: [gpsTlGlId], references: [id])
+  gpsTlGlIds           String[]   @default([])
+  gpsDmId              String
+  gpsDm                User       @relation("GpsDmMapping", fields: [gpsDmId], references: [id])
+  gpsHodId             String
+  gpsHod               User       @relation("GpsHodMapping", fields: [gpsHodId], references: [id])
+  gpsHodIds            String[]   @default([])
+  stage3ApprovalPolicy String     @default("ANY_ONE")
+  stage5ApprovalPolicy String     @default("ANY_ONE")
+  updatedAt            DateTime   @updatedAt
 }
 
 model MockPart {
@@ -136,12 +143,17 @@ model ApprovalStageRecord {
   stageNumber        Int           // 1..7
   stageName          String
   expectedRoleLabel  String
-  assignedApproverId String?
-  assignedApprover   User?         @relation("AssignedApprover", fields: [assignedApproverId], references: [id])
-  status             String        // COMPLETED | PENDING | WAITING | APPROVED | REJECTED | SKIPPED
-  actedById          String?
-  actedBy            User?         @relation("ActedApprover", fields: [actedById], references: [id])
-  decision           String?       // SUBMIT | APPROVE | REJECT | FINAL_APPROVED
+  assignedApproverId  String?
+  assignedApprover    User?         @relation("AssignedApprover", fields: [assignedApproverId], references: [id])
+  assignedApproverIds String[]      @default([])
+  approvalPolicy      String?
+  stageApprovals      Json?
+  status              String        // COMPLETED | PENDING | WAITING | APPROVED | REJECTED | SKIPPED
+  actedById           String?
+  actedBy             User?         @relation("ActedApprover", fields: [actedById], references: [id])
+  actedByEmployeeCode String?
+  actedByRole         String?
+  decision            String?       // SUBMIT | APPROVE | REJECT | FINAL_APPROVED
   comments           String?
   actedAt            DateTime?
   createdAt          DateTime      @default(now())
@@ -179,4 +191,41 @@ model AuditEvent {
   summary      String
   metadataJson String?
   createdAt    DateTime       @default(now())
+}
+
+model AuthCredential {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeCode String    @unique
+  passwordHash String
+  isActivated  Boolean   @default(false)
+  activatedAt  DateTime?
+  updatedAt    DateTime  @updatedAt
+}
+
+model AuthSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  authMode  String   @default("mock-dev")
+  purpose   String   // SESSION | ACTIVATION
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId, purpose])
+}
+
+model PasswordResetToken {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeCode String
+  tokenHash    String
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, tokenHash])
 }

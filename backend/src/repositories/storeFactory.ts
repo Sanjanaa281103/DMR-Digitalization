@@ -6,7 +6,21 @@ import { PrismaRepository } from './prismaRepository';
 import { IDataRepository } from './types';
 
 export async function createDataRepository(): Promise<IDataRepository> {
-  if (env.DATA_STORE === 'prisma' && env.DATABASE_URL) {
+  if (env.NODE_ENV === 'production' && env.DATA_STORE !== 'prisma') {
+    const msg =
+      '[DB] SECURITY/CONFIG ERROR: NODE_ENV="production" cannot run with DATA_STORE="local-json". Set DATA_STORE="prisma" and configure DATABASE_URL.';
+    console.error(msg);
+    throw new Error(msg);
+  }
+
+  if (env.DATA_STORE === 'prisma') {
+    if (!env.DATABASE_URL) {
+      const msg =
+        '[DB] DATA_STORE="prisma" is configured, but DATABASE_URL is missing. Set DATABASE_URL in backend/.env or use DATA_STORE="local-json" for local development.';
+      console.error(msg);
+      throw new Error(msg);
+    }
+
     const prisma = new PrismaClient();
     try {
       await prisma.$connect();
@@ -14,10 +28,10 @@ export async function createDataRepository(): Promise<IDataRepository> {
       return new PrismaRepository(prisma);
     } catch (error) {
       await prisma.$disconnect().catch(() => undefined);
-      console.warn(
-        '[DB] PostgreSQL via Prisma unavailable in this local environment; falling back to seeded local-json store for development.',
-        error instanceof Error ? error.message : error
-      );
+      const detail = error instanceof Error ? error.message : String(error);
+      const msg = `[DB] Failed to connect to PostgreSQL via Prisma (${detail}). Refusing to fall back silently to local-json while DATA_STORE="prisma".`;
+      console.error(msg);
+      throw new Error(msg);
     }
   }
 

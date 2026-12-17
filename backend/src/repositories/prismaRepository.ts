@@ -1,8 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { env } from '../config/env';
 import {
   ApprovalMappingRecord,
   ApprovalPolicy,
   ApprovalStageRecordDto,
+  AssignedApproverSummary,
   AuditEventRecord,
   AuthCredentialRecord,
   AuthSessionRecord,
@@ -13,6 +15,8 @@ import {
   PasswordResetTokenRecord,
   RejectionBehavior,
   RequestStatus,
+  resolveStageApproverIds,
+  StageApprovalDecision,
   StageStatus,
   SystemRole,
   UserRecord,
@@ -25,7 +29,80 @@ import {
   UpdateRequestInput
 } from './types';
 
-function mapRequest(raw: any): ChangeRequestRecord {
+function mapApprovalMapping(m: any): ApprovalMappingRecord {
+  const gpsTlGlIds = Array.from(
+    new Set(
+      ((Array.isArray(m.gpsTlGlIds) && m.gpsTlGlIds.length > 0 ? m.gpsTlGlIds : [m.gpsTlGlId]) as string[])
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+  const gpsHodIds = Array.from(
+    new Set(
+      ((Array.isArray(m.gpsHodIds) && m.gpsHodIds.length > 0 ? m.gpsHodIds : [m.gpsHodId]) as string[])
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+  return {
+    id: m.id,
+    departmentId: m.departmentId,
+    deptManagerId: m.deptManagerId,
+    deptHodId: m.deptHodId,
+    gpsTlGlId: gpsTlGlIds[0] ?? m.gpsTlGlId,
+    gpsTlGlIds,
+    gpsDmId: m.gpsDmId,
+    gpsHodId: gpsHodIds[0] ?? m.gpsHodId,
+    gpsHodIds,
+    stage3ApprovalPolicy: (m.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY) as ApprovalPolicy,
+    stage5ApprovalPolicy: (m.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY) as ApprovalPolicy,
+    updatedAt: m.updatedAt.toISOString()
+  };
+}
+
+function mapStage(
+  s: any,
+  approverDirectory: Map<string, AssignedApproverSummary>
+): ApprovalStageRecordDto {
+  const eligibleIds = resolveStageApproverIds({
+    assignedApproverId: s.assignedApproverId,
+    assignedApproverIds: Array.isArray(s.assignedApproverIds) ? s.assignedApproverIds : undefined
+  });
+  const assignedApprovers: AssignedApproverSummary[] = eligibleIds
+    .map((id) => approverDirectory.get(id))
+    .filter((u): u is AssignedApproverSummary => Boolean(u));
+  const primary = assignedApprovers[0];
+
+  return {
+    id: s.id,
+    requestId: s.requestId,
+    stageNumber: s.stageNumber,
+    stageName: s.stageName,
+    expectedRoleLabel: s.expectedRoleLabel,
+    assignedApproverId: primary?.id ?? s.assignedApproverId ?? null,
+    assignedApproverIds: eligibleIds,
+    assignedApprovers,
+    assignedApproverName: primary?.displayName ?? s.assignedApprover?.displayName ?? null,
+    assignedApproverEmail: primary?.email ?? s.assignedApprover?.email ?? null,
+    approvalPolicy: (s.approvalPolicy ?? undefined) as ApprovalPolicy | undefined,
+    stageApprovals: Array.isArray(s.stageApprovals)
+      ? (s.stageApprovals as StageApprovalDecision[])
+      : undefined,
+    status: s.status as StageStatus,
+    actedById: s.actedById,
+    actedByName: s.actedBy?.displayName ?? null,
+    actedByEmployeeCode: s.actedByEmployeeCode ?? s.actedBy?.employeeCode ?? null,
+    actedByRole: s.actedByRole ?? s.actedBy?.roleTitle ?? null,
+    decision: s.decision,
+    comments: s.comments,
+    actedAt: s.actedAt ? s.actedAt.toISOString() : null
+  };
+}
+
+function mapRequest(
+  raw: any,
+  approverDirectory: Map<string, AssignedApproverSummary> = new Map()
+): ChangeRequestRecord {
   return {
     id: raw.id,
     changeNo: raw.changeNo,
@@ -65,22 +142,7 @@ function mapRequest(raw: any): ChangeRequestRecord {
     approvalStages: (raw.approvalStages ?? [])
       .slice()
       .sort((a: any, b: any) => a.stageNumber - b.stageNumber)
-      .map((s: any) => ({
-        id: s.id,
-        requestId: s.requestId,
-        stageNumber: s.stageNumber,
-        stageName: s.stageName,
-        expectedRoleLabel: s.expectedRoleLabel,
-        assignedApproverId: s.assignedApproverId,
-        assignedApproverName: s.assignedApprover?.displayName ?? null,
-        assignedApproverEmail: s.assignedApprover?.email ?? null,
-        status: s.status as StageStatus,
-        actedById: s.actedById,
-        actedByName: s.actedBy?.displayName ?? null,
-        decision: s.decision,
-        comments: s.comments,
-        actedAt: s.actedAt ? s.actedAt.toISOString() : null
-      }))
+      .map((s: any) => mapStage(s, approverDirectory))
   };
 }
 
@@ -137,72 +199,196 @@ export class PrismaRepository implements IDataRepository {
     return { ...u, systemRole: u.systemRole as SystemRole };
   }
 
-  // Note: Production Prisma deployments use IT-approved SSO/IdP rather than local mock credentials.
-  private readonly devCredentialStore = new Map<string, AuthCredentialRecord>();
-  private readonly devSessionStore = new Map<string, AuthSessionRecord>();
-  private readonly devResetStore = new Map<string, PasswordResetTokenRecord>();
+  private async loadApproverDirectory(rawRequests: any[]): Promise<Map<string, AssignedApproverSummary>> {
+    const ids = new Set<string>();
+    for (const req of rawRequests) {
+      for (const s of req?.approvalStages ?? []) {
+        if (s.assignedApproverId) ids.add(s.assignedApproverId);
+        if (Array.isArray(s.assignedApproverIds)) {
+          for (const id of s.assignedApproverIds) {
+            if (id) ids.add(id);
+          }
+        }
+      }
+    }
+    const directory = new Map<string, AssignedApproverSummary>();
+    if (ids.size === 0) return directory;
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: Array.from(ids) } },
+      select: {
+        id: true,
+        employeeCode: true,
+        displayName: true,
+        email: true,
+        roleTitle: true
+      }
+    });
+    for (const u of users) {
+      directory.set(u.id, u);
+    }
+    return directory;
+  }
 
   async getAuthCredentialByUserId(userId: string): Promise<AuthCredentialRecord | null> {
-    return this.devCredentialStore.get(userId) ?? null;
+    const c = await this.prisma.authCredential.findUnique({ where: { userId } });
+    if (!c) return null;
+    return {
+      userId: c.userId,
+      employeeCode: c.employeeCode,
+      passwordHash: c.passwordHash,
+      isActivated: c.isActivated,
+      activatedAt: c.activatedAt ? c.activatedAt.toISOString() : null,
+      updatedAt: c.updatedAt.toISOString()
+    };
   }
 
   async getAuthCredentialByEmployeeCode(employeeCode: string): Promise<AuthCredentialRecord | null> {
-    const upper = employeeCode.trim().toUpperCase();
-    for (const cred of this.devCredentialStore.values()) {
-      if (cred.employeeCode.toUpperCase() === upper) return cred;
-    }
-    return null;
+    const c = await this.prisma.authCredential.findFirst({
+      where: { employeeCode: { equals: employeeCode.trim(), mode: 'insensitive' } }
+    });
+    if (!c) return null;
+    return {
+      userId: c.userId,
+      employeeCode: c.employeeCode,
+      passwordHash: c.passwordHash,
+      isActivated: c.isActivated,
+      activatedAt: c.activatedAt ? c.activatedAt.toISOString() : null,
+      updatedAt: c.updatedAt.toISOString()
+    };
   }
 
   async upsertAuthCredential(input: AuthCredentialRecord): Promise<AuthCredentialRecord> {
-    this.devCredentialStore.set(input.userId, input);
-    return input;
+    const c = await this.prisma.authCredential.upsert({
+      where: { userId: input.userId },
+      update: {
+        employeeCode: input.employeeCode,
+        passwordHash: input.passwordHash,
+        isActivated: input.isActivated,
+        activatedAt: input.activatedAt ? new Date(input.activatedAt) : null
+      },
+      create: {
+        userId: input.userId,
+        employeeCode: input.employeeCode,
+        passwordHash: input.passwordHash,
+        isActivated: input.isActivated,
+        activatedAt: input.activatedAt ? new Date(input.activatedAt) : null
+      }
+    });
+    return {
+      userId: c.userId,
+      employeeCode: c.employeeCode,
+      passwordHash: c.passwordHash,
+      isActivated: c.isActivated,
+      activatedAt: c.activatedAt ? c.activatedAt.toISOString() : null,
+      updatedAt: c.updatedAt.toISOString()
+    };
   }
 
   async createAuthSession(session: AuthSessionRecord): Promise<AuthSessionRecord> {
-    this.devSessionStore.set(session.tokenHash, session);
-    return session;
+    const s = await this.prisma.authSession.create({
+      data: {
+        tokenHash: session.tokenHash,
+        userId: session.userId,
+        authMode: session.authMode,
+        purpose: session.purpose,
+        expiresAt: new Date(session.expiresAt),
+        createdAt: session.createdAt ? new Date(session.createdAt) : new Date()
+      }
+    });
+    return {
+      tokenHash: s.tokenHash,
+      userId: s.userId,
+      authMode: s.authMode as AuthSessionRecord['authMode'],
+      purpose: s.purpose as AuthSessionRecord['purpose'],
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString()
+    };
   }
 
   async getAuthSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null> {
-    const s = this.devSessionStore.get(tokenHash);
-    if (!s || s.expiresAt <= new Date().toISOString()) return null;
-    return s;
+    const s = await this.prisma.authSession.findFirst({
+      where: {
+        tokenHash,
+        expiresAt: { gt: new Date() }
+      }
+    });
+    if (!s) return null;
+    return {
+      tokenHash: s.tokenHash,
+      userId: s.userId,
+      authMode: s.authMode as AuthSessionRecord['authMode'],
+      purpose: s.purpose as AuthSessionRecord['purpose'],
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString()
+    };
   }
 
   async deleteAuthSessionByTokenHash(tokenHash: string): Promise<void> {
-    this.devSessionStore.delete(tokenHash);
+    await this.prisma.authSession.deleteMany({ where: { tokenHash } });
   }
 
   async deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION' | 'ACTIVATION'): Promise<void> {
-    for (const [key, val] of this.devSessionStore.entries()) {
-      if (val.userId === userId && (!purpose || val.purpose === purpose)) {
-        this.devSessionStore.delete(key);
+    await this.prisma.authSession.deleteMany({
+      where: {
+        userId,
+        ...(purpose ? { purpose } : {})
       }
-    }
+    });
   }
 
   async createPasswordResetToken(token: PasswordResetTokenRecord): Promise<PasswordResetTokenRecord> {
-    this.devResetStore.set(token.id, token);
-    return token;
+    const t = await this.prisma.passwordResetToken.create({
+      data: {
+        id: token.id,
+        userId: token.userId,
+        employeeCode: token.employeeCode,
+        tokenHash: token.tokenHash,
+        expiresAt: new Date(token.expiresAt),
+        usedAt: token.usedAt ? new Date(token.usedAt) : null,
+        createdAt: token.createdAt ? new Date(token.createdAt) : new Date()
+      }
+    });
+    return {
+      id: t.id,
+      userId: t.userId,
+      employeeCode: t.employeeCode,
+      tokenHash: t.tokenHash,
+      expiresAt: t.expiresAt.toISOString(),
+      usedAt: t.usedAt ? t.usedAt.toISOString() : null,
+      createdAt: t.createdAt.toISOString()
+    };
   }
 
   async findValidPasswordResetToken(
     userId: string,
     tokenHash: string
   ): Promise<PasswordResetTokenRecord | null> {
-    const nowIso = new Date().toISOString();
-    for (const t of this.devResetStore.values()) {
-      if (t.userId === userId && t.tokenHash === tokenHash && !t.usedAt && t.expiresAt > nowIso) {
-        return t;
-      }
-    }
-    return null;
+    const t = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        userId,
+        tokenHash,
+        usedAt: null,
+        expiresAt: { gt: new Date() }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (!t) return null;
+    return {
+      id: t.id,
+      userId: t.userId,
+      employeeCode: t.employeeCode,
+      tokenHash: t.tokenHash,
+      expiresAt: t.expiresAt.toISOString(),
+      usedAt: t.usedAt ? t.usedAt.toISOString() : null,
+      createdAt: t.createdAt.toISOString()
+    };
   }
 
   async markPasswordResetTokenUsed(id: string): Promise<void> {
-    const t = this.devResetStore.get(id);
-    if (t) t.usedAt = new Date().toISOString();
+    await this.prisma.passwordResetToken.updateMany({
+      where: { id },
+      data: { usedAt: new Date() }
+    });
   }
 
   async createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment> {
@@ -215,12 +401,12 @@ export class PrismaRepository implements IDataRepository {
 
   async listApprovalMappings(): Promise<ApprovalMappingRecord[]> {
     const rows = await this.prisma.approvalMapping.findMany();
-    return rows.map((m) => ({ ...m, updatedAt: m.updatedAt.toISOString() }));
+    return rows.map(mapApprovalMapping);
   }
 
   async getApprovalMappingByDepartmentId(departmentId: string): Promise<ApprovalMappingRecord | null> {
     const m = await this.prisma.approvalMapping.findUnique({ where: { departmentId } });
-    return m ? { ...m, updatedAt: m.updatedAt.toISOString() } : null;
+    return m ? mapApprovalMapping(m) : null;
   }
 
   async upsertApprovalMapping(
@@ -237,19 +423,43 @@ export class PrismaRepository implements IDataRepository {
       stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord> {
+    const normalizedTlGlIds = Array.from(
+      new Set(
+        (mapping.gpsTlGlIds && mapping.gpsTlGlIds.length > 0
+          ? mapping.gpsTlGlIds
+          : [mapping.gpsTlGlId]
+        )
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    const normalizedHodIds = Array.from(
+      new Set(
+        (mapping.gpsHodIds && mapping.gpsHodIds.length > 0
+          ? mapping.gpsHodIds
+          : [mapping.gpsHodId]
+        )
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
     const data = {
       deptManagerId: mapping.deptManagerId,
       deptHodId: mapping.deptHodId,
-      gpsTlGlId: mapping.gpsTlGlIds?.[0] ?? mapping.gpsTlGlId,
+      gpsTlGlId: normalizedTlGlIds[0] ?? mapping.gpsTlGlId,
+      gpsTlGlIds: normalizedTlGlIds,
       gpsDmId: mapping.gpsDmId,
-      gpsHodId: mapping.gpsHodIds?.[0] ?? mapping.gpsHodId
+      gpsHodId: normalizedHodIds[0] ?? mapping.gpsHodId,
+      gpsHodIds: normalizedHodIds,
+      stage3ApprovalPolicy: mapping.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY,
+      stage5ApprovalPolicy: mapping.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY
     };
     const m = await this.prisma.approvalMapping.upsert({
       where: { departmentId },
       update: data,
       create: { departmentId, ...data }
     });
-    return { ...m, updatedAt: m.updatedAt.toISOString() };
+    return mapApprovalMapping(m);
   }
 
   async listMockParts(search?: string): Promise<MockPartRecord[]> {
@@ -354,7 +564,10 @@ export class PrismaRepository implements IDataRepository {
       where.approvalStages = {
         some: {
           status: 'PENDING',
-          assignedApproverId: filter.assignedApproverId
+          OR: [
+            { assignedApproverId: filter.assignedApproverId },
+            { assignedApproverIds: { has: filter.assignedApproverId } }
+          ]
         }
       };
     }
@@ -384,15 +597,24 @@ export class PrismaRepository implements IDataRepository {
       orderBy: { updatedAt: 'desc' }
     });
 
-    const mapped = rows.map(mapRequest);
+    const directory = await this.loadApproverDirectory(rows);
+    const mapped = rows.map((r) => mapRequest(r, directory));
     if (filter?.assignedApproverId) {
-      return mapped.filter((r) =>
-        r.approvalStages.some(
-          (s) =>
-            s.stageNumber === r.currentStage &&
-            s.status === 'PENDING' &&
-            s.assignedApproverId === filter.assignedApproverId
-        )
+      const targetApproverId = filter.assignedApproverId;
+      return mapped.filter(
+        (r) =>
+          r.status === 'IN_APPROVAL' &&
+          r.approvalStages.some((s) => {
+            if (s.stageNumber !== r.currentStage || s.status !== 'PENDING') return false;
+            if (!resolveStageApproverIds(s).includes(targetApproverId)) return false;
+            if (
+              s.approvalPolicy === 'ALL_REQUIRED' &&
+              s.stageApprovals?.some((a) => a.actorId === targetApproverId)
+            ) {
+              return false;
+            }
+            return true;
+          })
       );
     }
     return mapped;
@@ -403,7 +625,9 @@ export class PrismaRepository implements IDataRepository {
       where: { id },
       include: REQUEST_INCLUDE
     });
-    return row ? mapRequest(row) : null;
+    if (!row) return null;
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
   }
 
   async getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null> {
@@ -411,7 +635,9 @@ export class PrismaRepository implements IDataRepository {
       where: { changeNo },
       include: REQUEST_INCLUDE
     });
-    return row ? mapRequest(row) : null;
+    if (!row) return null;
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
   }
 
   async createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord> {
@@ -438,25 +664,40 @@ export class PrismaRepository implements IDataRepository {
         },
         approvalStages: {
           create: input.approvalStages.map((s) => ({
-            ...s,
+            stageNumber: s.stageNumber,
+            stageName: s.stageName,
+            expectedRoleLabel: s.expectedRoleLabel,
+            assignedApproverId: s.assignedApproverId,
+            assignedApproverIds: resolveStageApproverIds(s),
+            approvalPolicy: s.approvalPolicy ?? null,
+            ...(s.stageApprovals !== undefined
+              ? { stageApprovals: s.stageApprovals as unknown as Prisma.InputJsonValue }
+              : {}),
+            status: s.status,
+            actedById: s.actedById,
+            actedByEmployeeCode: s.actedByEmployeeCode ?? null,
+            actedByRole: s.actedByRole ?? null,
+            decision: s.decision,
+            comments: s.comments,
             actedAt: s.actedAt ? new Date(s.actedAt) : null
           }))
         }
       },
       include: REQUEST_INCLUDE
     });
-    return mapRequest(row);
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
   }
 
   async updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord> {
-    return this.prisma.$transaction(async (tx) => {
+    const row = await this.prisma.$transaction(async (tx) => {
       if (input.items) {
         await tx.changePointItem.deleteMany({ where: { requestId: id } });
       }
       if (input.approvalStages) {
         await tx.approvalStageRecord.deleteMany({ where: { requestId: id } });
       }
-      const row = await tx.changeRequest.update({
+      return tx.changeRequest.update({
         where: { id },
         data: {
           ...(input.changeNo !== undefined ? { changeNo: input.changeNo } : {}),
@@ -495,7 +736,21 @@ export class PrismaRepository implements IDataRepository {
             ? {
                 approvalStages: {
                   create: input.approvalStages.map((s) => ({
-                    ...s,
+                    stageNumber: s.stageNumber,
+                    stageName: s.stageName,
+                    expectedRoleLabel: s.expectedRoleLabel,
+                    assignedApproverId: s.assignedApproverId,
+                    assignedApproverIds: resolveStageApproverIds(s),
+                    approvalPolicy: s.approvalPolicy ?? null,
+                    ...(s.stageApprovals !== undefined
+                      ? { stageApprovals: s.stageApprovals as unknown as Prisma.InputJsonValue }
+                      : {}),
+                    status: s.status,
+                    actedById: s.actedById,
+                    actedByEmployeeCode: s.actedByEmployeeCode ?? null,
+                    actedByRole: s.actedByRole ?? null,
+                    decision: s.decision,
+                    comments: s.comments,
                     actedAt: s.actedAt ? new Date(s.actedAt) : null
                   }))
                 }
@@ -504,8 +759,9 @@ export class PrismaRepository implements IDataRepository {
         },
         include: REQUEST_INCLUDE
       });
-      return mapRequest(row);
     });
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
   }
 
   async updateApprovalStage(
@@ -534,10 +790,20 @@ export class PrismaRepository implements IDataRepository {
       data: {
         ...(patch.status !== undefined ? { status: patch.status } : {}),
         ...(patch.actedById !== undefined ? { actedById: patch.actedById } : {}),
+        ...(patch.actedByEmployeeCode !== undefined
+          ? { actedByEmployeeCode: patch.actedByEmployeeCode }
+          : {}),
+        ...(patch.actedByRole !== undefined ? { actedByRole: patch.actedByRole } : {}),
         ...(patch.decision !== undefined ? { decision: patch.decision } : {}),
         ...(patch.comments !== undefined ? { comments: patch.comments } : {}),
         ...(patch.assignedApproverId !== undefined
           ? { assignedApproverId: patch.assignedApproverId }
+          : {}),
+        ...(patch.assignedApproverIds !== undefined
+          ? { assignedApproverIds: patch.assignedApproverIds }
+          : {}),
+        ...(patch.stageApprovals !== undefined
+          ? { stageApprovals: patch.stageApprovals as unknown as Prisma.InputJsonValue }
           : {}),
         ...(patch.actedAt !== undefined
           ? { actedAt: patch.actedAt ? new Date(patch.actedAt) : null }
@@ -545,22 +811,8 @@ export class PrismaRepository implements IDataRepository {
       },
       include: { assignedApprover: true, actedBy: true }
     });
-    return {
-      id: s.id,
-      requestId: s.requestId,
-      stageNumber: s.stageNumber,
-      stageName: s.stageName,
-      expectedRoleLabel: s.expectedRoleLabel,
-      assignedApproverId: s.assignedApproverId,
-      assignedApproverName: s.assignedApprover?.displayName ?? null,
-      assignedApproverEmail: s.assignedApprover?.email ?? null,
-      status: s.status as StageStatus,
-      actedById: s.actedById,
-      actedByName: s.actedBy?.displayName ?? null,
-      decision: s.decision,
-      comments: s.comments,
-      actedAt: s.actedAt ? s.actedAt.toISOString() : null
-    };
+    const directory = await this.loadApproverDirectory([{ approvalStages: [s] }]);
+    return mapStage(s, directory);
   }
 
   async listNotifications(filter?: {

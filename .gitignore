@@ -13,10 +13,13 @@ build/
 .env.local
 .env.*.local
 backend/.env
+backend/.env.*
+!backend/.env.example
 frontend/.env
 
 # Local dev fallback data & logs
 backend/.dev-data/
+*.backup.json
 *.log
 
 # OS / IDE
