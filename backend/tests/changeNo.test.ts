@@ -145,7 +145,8 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial on GPS TL/GL 
         {
           gpsPartNumber: 'MOCK-GPS-001',
           itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
-          presentValue: '5 Nos'
+          presentValue: '5 Nos',
+          proposedValue: '10 Nos'
         }
       ]
     };
@@ -212,7 +213,8 @@ describe('Change No. Generation (DMR1213.pdf Rule: GPS+MMYY+Serial on GPS TL/GL 
           {
             gpsPartNumber: 'MOCK-GPS-001',
             itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
-            presentValue: '10 Nos'
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
           }
         ]
       };

@@ -20,7 +20,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     const verifySessionOnHistoryNavigation = () => {
       if (!getStoredSessionToken()) {
         logout();
-        navigate('/login', { replace: true, state: { signedOut: true } });
+        navigate('/login', { replace: true });
       }
     };
     window.addEventListener('popstate', verifySessionOnHistoryNavigation);
@@ -40,7 +40,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     );
   }
   if (!currentUser || !getStoredSessionToken()) {
-    return <Navigate to="/login" replace state={{ signedOut: true }} />;
+    return <Navigate to="/login" replace />;
   }
   return <Layout>{children}</Layout>;
 };

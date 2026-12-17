@@ -44,11 +44,11 @@ const COLORS = {
 } as const;
 
 const DMR_STAGE_BOX_TITLES: Record<number, string> = {
-  1: 'User Manager Approval',
-  2: 'User HOD Approval',
-  3: 'GPS TL/GL Approval',
-  4: 'GPS DM Approval',
-  5: 'GPS Mgr/HOD Approval'
+  1: 'Dept Manager',
+  2: 'Dept HOD',
+  3: 'GPS TL/GL',
+  4: 'GPS Deputy Mgr',
+  5: 'GPS Mgr/HOD'
 };
 
 /**
@@ -85,7 +85,70 @@ function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return sanitizePdfText(iso);
-  return date.toISOString().replace('T', ' ').slice(0, 16) + 'Z';
+  return date.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+}
+
+function resolveActiveStageNumber(request: ChangeRequestRecord): number {
+  const sorted = [...(request.approvalStages ?? [])].sort(
+    (a, b) => a.stageNumber - b.stageNumber
+  );
+  const pendingStage = sorted.find((s) => s.status === 'PENDING');
+  if (pendingStage) return pendingStage.stageNumber;
+  if (sorted.length > 0) {
+    const approvedCount = sorted.filter(
+      (s) => s.status === 'APPROVED' || s.status === 'COMPLETED'
+    ).length;
+    if (approvedCount < 5) return approvedCount + 1;
+    return 5;
+  }
+  return request.currentStage >= 1 && request.currentStage <= 5 ? request.currentStage : 1;
+}
+
+function getStageStatusDisplay(status: StageStatus): {
+  shortLabel: string;
+  bg: string;
+  text: string;
+  border: string;
+} {
+  switch (status) {
+    case 'APPROVED':
+    case 'COMPLETED':
+      return {
+        shortLabel: 'APPROVED',
+        bg: COLORS.emeraldBg,
+        text: COLORS.emeraldText,
+        border: COLORS.emeraldBorder
+      };
+    case 'PENDING':
+      return {
+        shortLabel: 'PENDING',
+        bg: COLORS.blueBg,
+        text: COLORS.blueText,
+        border: COLORS.blueBorder
+      };
+    case 'REJECTED':
+      return {
+        shortLabel: 'REJECTED',
+        bg: COLORS.redBg,
+        text: COLORS.redText,
+        border: COLORS.redBorder
+      };
+    case 'SKIPPED':
+      return {
+        shortLabel: 'HALTED',
+        bg: COLORS.slate100,
+        text: COLORS.slate500,
+        border: COLORS.slate300
+      };
+    case 'WAITING':
+    default:
+      return {
+        shortLabel: 'WAITING',
+        bg: COLORS.slate50,
+        text: COLORS.slate600,
+        border: COLORS.slate300
+      };
+  }
 }
 
 function getRequestStatusDisplay(request: ChangeRequestRecord): {
@@ -102,20 +165,26 @@ function getRequestStatusDisplay(request: ChangeRequestRecord): {
         text: COLORS.emeraldText,
         border: COLORS.emeraldBorder
       };
-    case 'IN_APPROVAL':
+    case 'IN_APPROVAL': {
+      const stageNum = resolveActiveStageNumber(request);
       return {
-        label: `IN APPROVAL (STAGE ${request.currentStage}/5)`,
+        label: `IN APPROVAL (STAGE ${stageNum}/5)`,
         bg: COLORS.blueBg,
         text: COLORS.blueText,
         border: COLORS.blueBorder
       };
-    case 'REJECTED':
+    }
+    case 'REJECTED': {
+      const rejectedStage = (request.approvalStages ?? []).find(
+        (s) => s.status === 'REJECTED'
+      );
       return {
-        label: 'REJECTED',
+        label: rejectedStage ? `REJECTED (STAGE ${rejectedStage.stageNumber})` : 'REJECTED',
         bg: COLORS.redBg,
         text: COLORS.redText,
         border: COLORS.redBorder
       };
+    }
     case 'RETURNED_FOR_CORRECTION':
       return {
         label: 'RETURNED FOR CORRECTION',
@@ -141,65 +210,6 @@ function getRequestStatusDisplay(request: ChangeRequestRecord): {
   }
 }
 
-function getStageStatusDisplay(status: StageStatus): {
-  shortLabel: string;
-  fullLabel: string;
-  bg: string;
-  text: string;
-  border: string;
-  isCompleted: boolean;
-} {
-  switch (status) {
-    case 'APPROVED':
-    case 'COMPLETED':
-      return {
-        shortLabel: 'APPROVED',
-        fullLabel: 'Completed (Approved)',
-        bg: COLORS.emeraldBg,
-        text: COLORS.emeraldText,
-        border: COLORS.emeraldBorder,
-        isCompleted: true
-      };
-    case 'PENDING':
-      return {
-        shortLabel: 'PENDING',
-        fullLabel: 'Pending Approval',
-        bg: COLORS.blueBg,
-        text: COLORS.blueText,
-        border: COLORS.blueBorder,
-        isCompleted: false
-      };
-    case 'REJECTED':
-      return {
-        shortLabel: 'REJECTED',
-        fullLabel: 'Rejected',
-        bg: COLORS.redBg,
-        text: COLORS.redText,
-        border: COLORS.redBorder,
-        isCompleted: true
-      };
-    case 'SKIPPED':
-      return {
-        shortLabel: 'HALTED',
-        fullLabel: 'Halted / Skipped',
-        bg: COLORS.slate100,
-        text: COLORS.slate500,
-        border: COLORS.slate300,
-        isCompleted: false
-      };
-    case 'WAITING':
-    default:
-      return {
-        shortLabel: 'WAITING',
-        fullLabel: 'Waiting (Queued)',
-        bg: COLORS.slate50,
-        text: COLORS.slate600,
-        border: COLORS.slate300,
-        isCompleted: false
-      };
-  }
-}
-
 export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
   if (request.changeNo) return request.changeNo;
   switch (request.status) {
@@ -215,12 +225,19 @@ export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
   }
 }
 
+export function formatPdfDownloadFilename(changeNo: string | null | undefined): string {
+  const trimmed = changeNo?.trim();
+  if (!trimmed) {
+    return 'DMR.pdf';
+  }
+  const match = /^GPS\d{4}(.+)$/i.exec(trimmed);
+  const rawSerial = (match ? match[1] : trimmed.replace(/^GPS1226/i, '')).trim();
+  const safeSerial = rawSerial.replace(/[^A-Za-z0-9_-]/g, '');
+  return safeSerial ? `DMR${safeSerial}.pdf` : 'DMR.pdf';
+}
+
 export function buildPdfFilename(request: ChangeRequestRecord): string {
-  const rawToken =
-    request.changeNo ||
-    (request.status === 'DRAFT' ? `Draft_${request.id}` : request.id);
-  const safeToken = rawToken.replace(/[^A-Za-z0-9_-]/g, '_');
-  return `DMR1213_${safeToken}.pdf`;
+  return formatPdfDownloadFilename(request.changeNo);
 }
 
 export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promise<Buffer> {
@@ -235,8 +252,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       bufferPages: true,
       info: {
         Title: `DMR1213 - ${
-          request.changeNo ||
-          (request.status === 'DRAFT' ? `Draft ${request.id}` : `Ref ${request.id}`)
+          request.changeNo || (request.status === 'DRAFT' ? 'Draft' : 'Pending Change Request')
         }`,
         Author: 'GPS Part Spec Change Management System',
         Subject: 'GPS Part Spec Change & Change Point Information Sheet (DMR1213)'
@@ -312,9 +328,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       y = MARGIN_TOP;
       const requestRefLabel =
         request.changeNo ||
-        (request.status === 'DRAFT'
-          ? `Draft (${request.id})`
-          : `Pending TL/GL (${request.id})`);
+        (request.status === 'DRAFT' ? 'Draft (Not Submitted)' : 'Pending GPS TL/GL Approval');
       const statusInfo = getRequestStatusDisplay(request);
 
       if (isContinuation) {
@@ -473,7 +487,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
     const drawSpecificationAndRequesterPanels = () => {
       const gap = 8;
-      const leftW = 472;
+      const leftW = 532;
       const rightW = CONTENT_WIDTH - leftW - gap;
       const leftX = MARGIN_X;
       const rightX = MARGIN_X + leftW + gap;
@@ -490,7 +504,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       const operationText = sanitizePdfText(request.operation || '—');
 
       const locGridW = leftW - 22;
-      const opColW = locGridW - 240;
+      const locCol1W = 132;
+      const locCol2W = 132;
+      const opColW = locGridW - locCol1W - locCol2W;
       const purposeH = Math.max(
         18,
         doc.font('Helvetica').fontSize(8.2).heightOfString(purposeText, { width: leftW - 102 }) + 6
@@ -512,40 +528,17 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         `${request.requesterName || '—'}${requesterEmployeeCode ? ` (${requesterEmployeeCode})` : ''}`
       );
       const deptDisplay = sanitizePdfText(request.requesterDepartmentName || '—');
-      const emailDisplay = sanitizePdfText(request.requesterPicEmail || '—');
-      const outcomeLabel =
-        request.status === 'FINAL_APPROVED' && request.finalApprovedAt
-          ? 'Final Approved'
-          : (request.status === 'REJECTED' || request.status === 'RETURNED_FOR_CORRECTION') &&
-            request.rejectedAt
-          ? 'Rejected / Halted'
-          : 'Last Updated';
-      const outcomeValue =
-        request.status === 'FINAL_APPROVED' && request.finalApprovedAt
-          ? formatDateTime(request.finalApprovedAt)
-          : (request.status === 'REJECTED' || request.status === 'RETURNED_FOR_CORRECTION') &&
-            request.rejectedAt
-          ? formatDateTime(request.rejectedAt)
-          : formatDateTime(request.updatedAt);
 
-      const rightRows: Array<{ label: string; value: string; mono?: boolean }> = [
-        { label: 'Requester', value: requesterDisplay },
-        { label: 'Department', value: deptDisplay },
-        { label: 'PIC Email ID', value: emailDisplay, mono: true },
-        { label: 'Request ID', value: sanitizePdfText(request.id), mono: true },
-        {
-          label: 'Submitted',
-          value: request.submittedAt ? formatDateTime(request.submittedAt) : 'Not yet submitted'
-        },
-        { label: outcomeLabel, value: outcomeValue }
-      ];
+      const cardInnerW = rightW - 30;
+      const reqTextH = doc.font('Helvetica-Bold').fontSize(8.8).heightOfString(requesterDisplay, {
+        width: cardInnerW
+      });
+      const deptTextH = doc.font('Helvetica-Bold').fontSize(8.8).heightOfString(deptDisplay, {
+        width: cardInnerW
+      });
+      const rightMinBodyH = 6 + Math.max(34, reqTextH + 20) + 6 + Math.max(34, deptTextH + 20) + 6;
 
-      const noteText =
-        'Note: User has to raise the request for old part and stock should be zero from GPS.';
-      const noteH = 22;
-      const rightBodyH = rightRows.length * 16 + noteH + 10;
-
-      const bodyH = Math.max(leftBodyH, rightBodyH);
+      const bodyH = Math.max(leftBodyH, rightMinBodyH);
 
       // Left Panel: Specification Change Information
       drawRect(leftX, y, leftW, panelHeaderH, COLORS.navyDark, COLORS.navyDark);
@@ -581,9 +574,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       const locGridX = leftX + 14;
       const locCols = [
-        { title: 'Location / Division', val: sanitizePdfText(request.locationDivision || '—'), w: 120 },
-        { title: 'Line', val: sanitizePdfText(request.line || '—'), w: 120 },
-        { title: 'Operation / Machine', val: operationText, w: locGridW - 240 }
+        { title: 'Location / Division', val: sanitizePdfText(request.locationDivision || '—'), w: locCol1W },
+        { title: 'Line', val: sanitizePdfText(request.line || '—'), w: locCol2W },
+        { title: 'Operation / Machine', val: operationText, w: opColW }
       ];
       let lx = locGridX;
       for (const lc of locCols) {
@@ -628,43 +621,43 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .fillColor(COLORS.navyDark)
         .text(changingPointText, leftX + 108, ly, { width: leftW - 116 });
 
-      // Right Panel: Requester & Document Metadata
+      // Right Panel: Requester & Department (evenly fills body height with zero wasted whitespace)
       drawRect(rightX, y, rightW, panelHeaderH, COLORS.navyMid, COLORS.navyMid);
       doc
         .font('Helvetica-Bold')
         .fontSize(8.5)
         .fillColor(COLORS.white)
-        .text('Requester & Workflow Metadata', rightX + 8, y + 5, { lineBreak: false });
+        .text('Requester Information', rightX + 8, y + 5, { lineBreak: false });
 
       drawRect(rightX, y + panelHeaderH, rightW, bodyH, COLORS.white, COLORS.slate300, 0.75);
 
-      let ry = y + panelHeaderH + 6;
-      for (const r of rightRows) {
+      const cardGap = 6;
+      const cardPad = 6;
+      const cardH = (bodyH - cardPad * 2 - cardGap) / 2;
+      const rightFields = [
+        { label: 'Requester', value: requesterDisplay },
+        { label: 'Department', value: deptDisplay }
+      ];
+
+      rightFields.forEach((field, idx) => {
+        const cy = y + panelHeaderH + cardPad + idx * (cardH + cardGap);
+        drawRect(rightX + 8, cy, rightW - 16, cardH, COLORS.slate50, COLORS.slate300, 0.6);
         doc
           .font('Helvetica-Bold')
-          .fontSize(7.6)
-          .fillColor(COLORS.slate600)
-          .text(`${r.label}:`, rightX + 8, ry, { width: 82, lineBreak: false });
-        doc
-          .font(r.mono ? 'Courier' : 'Helvetica')
-          .fontSize(r.mono ? 7.5 : 8)
-          .fillColor(COLORS.slate900)
-          .text(r.value, rightX + 90, ry, {
-            width: rightW - 98,
-            height: 12,
-            ellipsis: true
+          .fontSize(6.8)
+          .fillColor(COLORS.slate500)
+          .text(field.label.toUpperCase(), rightX + 15, cy + 7, {
+            width: cardInnerW,
+            lineBreak: false
           });
-        ry += 16;
-      }
-
-      // DMR1213 Note box at bottom of right panel
-      const noteY = y + panelHeaderH + bodyH - noteH - 6;
-      drawRect(rightX + 8, noteY, rightW - 16, noteH, COLORS.slate50, COLORS.slate300, 0.6);
-      doc
-        .font('Helvetica-Oblique')
-        .fontSize(7)
-        .fillColor(COLORS.slate700)
-        .text(noteText, rightX + 13, noteY + 4, { width: rightW - 26 });
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(8.8)
+          .fillColor(COLORS.navyDark)
+          .text(field.value, rightX + 15, cy + 19, {
+            width: cardInnerW
+          });
+      });
 
       y += panelHeaderH + bodyH + 8;
     };
@@ -812,15 +805,35 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       y += 9;
     };
 
-    const drawApprovalSections = () => {
+    const drawApprovalSummaryStrip = () => {
       const stagesByNumber = new Map(
-        request.approvalStages.map((s) => [s.stageNumber, s])
+        (request.approvalStages ?? []).map((s) => [s.stageNumber, s])
       );
+      const activeStageNumber =
+        request.status === 'IN_APPROVAL' ? resolveActiveStageNumber(request) : 0;
 
-      // Part 1: DMR1213 6-Box Authorization Strip
-      const stripHeaderH = 17;
-      const stripBoxH = 72;
-      const totalStripH = stripHeaderH + stripBoxH + 7;
+      const stripHeaderH = 18;
+      const stripBoxH = 74;
+      const rejectedStageWithComment = (request.approvalStages ?? []).find(
+        (s) => s.status === 'REJECTED' && s.comments?.trim()
+      );
+      const rejectionNoteText = rejectedStageWithComment
+        ? sanitizePdfText(
+            `Rejection Reason (Stage ${rejectedStageWithComment.stageNumber} — ${rejectedStageWithComment.stageName}): ${rejectedStageWithComment.comments!.trim()}`
+          )
+        : '';
+      const rejectionNoteH = rejectionNoteText
+        ? Math.max(
+            20,
+            Math.ceil(
+              doc.font('Helvetica').fontSize(7.4).heightOfString(rejectionNoteText, {
+                width: CONTENT_WIDTH - 18
+              }) + 10
+            )
+          )
+        : 0;
+      const totalStripH =
+        stripHeaderH + stripBoxH + (rejectionNoteH > 0 ? rejectionNoteH + 4 : 0) + 6;
 
       if (y + totalStripH > CONTENT_BOTTOM_Y) {
         doc.addPage();
@@ -842,7 +855,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       const boxW = CONTENT_WIDTH / 6;
 
-      // Box 0: Requestor Submission
+      // Box 0: Requester
       {
         const bx = MARGIN_X;
         const submitted = Boolean(request.submittedAt);
@@ -853,10 +866,14 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           .font('Helvetica-Bold')
           .fontSize(7.2)
           .fillColor(COLORS.navyDark)
-          .text('Requestor', bx + 4, y + 4, { width: boxW - 8, align: 'center', lineBreak: false });
+          .text('Requester', bx + 4, y + 4, {
+            width: boxW - 8,
+            align: 'center',
+            lineBreak: false
+          });
         doc
           .font('Helvetica')
-          .fontSize(6.5)
+          .fontSize(6.4)
           .fillColor(COLORS.slate600)
           .text('Originator / User', bx + 4, y + 12.5, {
             width: boxW - 8,
@@ -864,26 +881,30 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
             lineBreak: false
           });
 
-        const badgeBg = submitted ? COLORS.emeraldBg : COLORS.slate100;
-        const badgeBorder = submitted ? COLORS.emeraldBorder : COLORS.slate300;
-        const badgeText = submitted ? COLORS.emeraldText : COLORS.slate600;
-        drawRect(bx + 12, y + 26, boxW - 24, 13, badgeBg, badgeBorder, 0.6);
+        drawRect(
+          bx + 12,
+          y + 26,
+          boxW - 24,
+          13,
+          submitted ? COLORS.emeraldBg : COLORS.slate100,
+          submitted ? COLORS.emeraldBorder : COLORS.slate300,
+          0.6
+        );
         doc
           .font('Helvetica-Bold')
-          .fontSize(6.6)
-          .fillColor(badgeText)
+          .fontSize(6.5)
+          .fillColor(submitted ? COLORS.emeraldText : COLORS.slate600)
           .text(submitted ? 'SUBMITTED' : 'DRAFT', bx + 14, y + 29.5, {
             width: boxW - 28,
             align: 'center',
             lineBreak: false
           });
 
-        const reqName = sanitizePdfText(request.requesterName || '—');
         doc
           .font('Helvetica-Bold')
-          .fontSize(7.4)
+          .fontSize(7.3)
           .fillColor(COLORS.slate900)
-          .text(reqName, bx + 5, y + 41, {
+          .text(sanitizePdfText(request.requesterName || '—'), bx + 5, y + 42, {
             width: boxW - 10,
             height: 10,
             ellipsis: true,
@@ -892,41 +913,37 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
         doc
           .font('Helvetica')
-          .fontSize(6.4)
+          .fontSize(6.3)
           .fillColor(COLORS.slate600)
           .text(
-            requesterEmployeeCode
-              ? `ID: ${sanitizePdfText(requesterEmployeeCode)}`
-              : sanitizePdfText(request.requesterDepartmentName),
+            sanitizePdfText(request.requesterDepartmentName || '—'),
             bx + 5,
-            y + 51,
+            y + 52,
             { width: boxW - 10, height: 10, ellipsis: true, align: 'center' }
           );
 
         doc
           .font('Helvetica')
-          .fontSize(6.1)
+          .fontSize(6.0)
           .fillColor(COLORS.slate500)
           .text(
             submitted ? formatShortDateTime(request.submittedAt) : 'Not submitted',
             bx + 4,
-            y + 60,
+            y + 62,
             { width: boxW - 8, align: 'center', lineBreak: false }
           );
       }
 
-      // Boxes 1..5: Approval Stages 1..5
+      // Boxes 1..5: Sequential Approval Stages 1..5
       for (const stageDef of WORKFLOW_STAGES) {
         const bx = MARGIN_X + stageDef.stageNumber * boxW;
         const stage = stagesByNumber.get(stageDef.stageNumber);
         const boxTitle = DMR_STAGE_BOX_TITLES[stageDef.stageNumber] ?? stageDef.stageName;
-
-        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.slate300, 0.75);
         const isCurrentPending =
           request.status === 'IN_APPROVAL' &&
-          stage?.stageNumber === request.currentStage &&
-          stage?.status === 'PENDING';
+          (stage?.status === 'PENDING' || stageDef.stageNumber === activeStageNumber);
 
+        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.slate300, 0.75);
         drawRect(
           bx,
           y,
@@ -949,7 +966,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           });
         doc
           .font('Helvetica')
-          .fontSize(6.2)
+          .fontSize(6.1)
           .fillColor(COLORS.slate600)
           .text(sanitizePdfText(stageDef.expectedRoleLabel), bx + 3, y + 12.5, {
             width: boxW - 6,
@@ -971,9 +988,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
             });
           doc
             .font('Helvetica')
-            .fontSize(6.8)
+            .fontSize(6.6)
             .fillColor(COLORS.slate500)
-            .text('Awaiting submission', bx + 5, y + 46, {
+            .text('Awaiting submission', bx + 5, y + 47, {
               width: boxW - 10,
               align: 'center',
               lineBreak: false
@@ -993,36 +1010,42 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
             lineBreak: false
           });
 
+        const multiEligibleLabel =
+          stage.assignedApprovers && stage.assignedApprovers.length > 1
+            ? `${stage.assignedApprovers.length} Eligible (${
+                stage.approvalPolicy === 'ALL_REQUIRED' ? 'All' : 'Any 1'
+              })`
+            : stage.assignedApproverName;
         const personName = sanitizePdfText(
-          stage.actedByName || stage.assignedApproverName || 'Unassigned'
+          stage.actedByName || multiEligibleLabel || 'Unassigned'
         );
         doc
           .font('Helvetica-Bold')
           .fontSize(7.2)
           .fillColor(COLORS.slate900)
-          .text(personName, bx + 4, y + 41, {
+          .text(personName, bx + 4, y + 42, {
             width: boxW - 8,
             height: 10,
             ellipsis: true,
             align: 'center'
           });
 
+        const subLine = stage.actedAt
+          ? `Decided: ${stage.decision ?? stInfo.shortLabel}`
+          : stage.status === 'PENDING'
+          ? 'Action Required'
+          : stage.status === 'SKIPPED'
+          ? 'Workflow Halted'
+          : 'Waiting';
         doc
           .font('Helvetica')
           .fontSize(6.2)
           .fillColor(COLORS.slate600)
-          .text(
-            stage.actedAt
-              ? `Decided: ${stage.decision ?? stInfo.shortLabel}`
-              : stage.status === 'PENDING'
-              ? 'Action Required'
-              : stage.status === 'SKIPPED'
-              ? 'Workflow Stopped'
-              : 'Queued',
-            bx + 4,
-            y + 51,
-            { width: boxW - 8, align: 'center', lineBreak: false }
-          );
+          .text(subLine, bx + 4, y + 52, {
+            width: boxW - 8,
+            align: 'center',
+            lineBreak: false
+          });
 
         doc
           .font('Helvetica')
@@ -1031,167 +1054,27 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           .text(
             stage.actedAt ? formatShortDateTime(stage.actedAt) : '—',
             bx + 4,
-            y + 60,
+            y + 62,
             { width: boxW - 8, align: 'center', lineBreak: false }
           );
       }
 
-      y += stripBoxH + 7;
+      y += stripBoxH;
 
-      // Part 2: Detailed Approval History & Comments Table
-      const hCols = [
-        { key: 'stage', label: 'Stage', width: 42, align: 'center' as const },
-        { key: 'role', label: 'Approver Role', width: 138, align: 'left' as const },
-        { key: 'person', label: 'Assigned / Acted By', width: 168, align: 'left' as const },
-        { key: 'status', label: 'Approval Status', width: 96, align: 'left' as const },
-        { key: 'decision', label: 'Decision', width: 56, align: 'center' as const },
-        { key: 'timestamp', label: 'Timestamp', width: 100, align: 'left' as const },
-        {
-          key: 'comments',
-          label: 'Comments / Rejection Reason',
-          width: CONTENT_WIDTH - 600,
-          align: 'left' as const
-        }
-      ];
-
-      const drawHistoryTableHeader = (continued: boolean) => {
-        const secH = 18;
-        drawRect(MARGIN_X, y, CONTENT_WIDTH, secH, COLORS.navyMid, COLORS.navyMid);
+      if (rejectionNoteText) {
+        y += 4;
+        drawRect(MARGIN_X, y, CONTENT_WIDTH, rejectionNoteH, COLORS.redBg, COLORS.redBorder, 0.7);
         doc
-          .font('Helvetica-Bold')
-          .fontSize(8.3)
-          .fillColor(COLORS.white)
-          .text(
-            continued
-              ? 'Approval History, Decisions & Comments (Continued)'
-              : 'Approval History, Decisions & Comments',
-            MARGIN_X + 8,
-            y + 5,
-            { lineBreak: false }
-          );
-        y += secH;
-
-        const thH = 18;
-        let cx = MARGIN_X;
-        for (const col of hCols) {
-          drawRect(cx, y, col.width, thH, COLORS.slate200, COLORS.slate300, 0.75);
-          doc
-            .font('Helvetica-Bold')
-            .fontSize(7.4)
-            .fillColor(COLORS.navyDark)
-            .text(col.label, cx + 4, y + 5.5, {
-              width: col.width - 8,
-              align: col.align,
-              lineBreak: false
-            });
-          cx += col.width;
-        }
-        y += thH;
-      };
-
-      // Avoid stranding a single row at the bottom of a page when the entire history table
-      // is short and fits cleanly on the next page.
-      if (y + 36 + Math.min(request.approvalStages.length, 5) * 20 > CONTENT_BOTTOM_Y && y > 350) {
-        doc.addPage();
-        drawDmrHeader(true);
-      } else if (y + 60 > CONTENT_BOTTOM_Y) {
-        doc.addPage();
-        drawDmrHeader(true);
-      }
-
-      drawHistoryTableHeader(false);
-
-      if (request.approvalStages.length === 0) {
-        const msgH = 26;
-        drawRect(MARGIN_X, y, CONTENT_WIDTH, msgH, COLORS.white, COLORS.slate300, 0.75);
-        doc
-          .font('Helvetica-Oblique')
-          .fontSize(8)
-          .fillColor(COLORS.slate600)
-          .text(
-            'This request is in Draft status. The 5-stage sequential approval history will be created upon submission.',
-            MARGIN_X + 10,
-            y + 8.5,
-            { width: CONTENT_WIDTH - 20, align: 'center' }
-          );
-        y += msgH;
-        return;
-      }
-
-      const sortedStages = [...request.approvalStages].sort(
-        (a, b) => a.stageNumber - b.stageNumber
-      );
-
-      for (let i = 0; i < sortedStages.length; i += 1) {
-        const st = sortedStages[i];
-        const stInfo = getStageStatusDisplay(st.status);
-
-        const personText = st.actedByName
-          ? st.assignedApproverName && st.actedByName !== st.assignedApproverName
-            ? `${st.actedByName} (for ${st.assignedApproverName})`
-            : st.actedByName
-          : st.assignedApproverName
-          ? `${st.assignedApproverName}${st.assignedApproverEmail ? ` (${st.assignedApproverEmail})` : ''}`
-          : 'Unassigned';
-
-        const rowValues: Record<string, string> = {
-          stage: `Stage ${st.stageNumber}`,
-          role: sanitizePdfText(st.stageName || st.expectedRoleLabel),
-          person: sanitizePdfText(personText),
-          status: stInfo.fullLabel,
-          decision: sanitizePdfText(
-            st.decision ?? (st.status === 'PENDING' ? 'Pending' : '—')
-          ),
-          timestamp: st.actedAt ? formatDateTime(st.actedAt) : '—',
-          comments: sanitizePdfText(st.comments?.trim() ? st.comments : '—')
-        };
-
-        let maxH = 10;
-        for (const col of hCols) {
-          doc.font(col.key === 'status' ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5);
-          const h = doc.heightOfString(rowValues[col.key], {
-            width: col.width - 10,
-            lineGap: 1.2
+          .font('Helvetica')
+          .fontSize(7.4)
+          .fillColor(COLORS.redText)
+          .text(rejectionNoteText, MARGIN_X + 9, y + 5, {
+            width: CONTENT_WIDTH - 18
           });
-          if (h > maxH) maxH = h;
-        }
-        const rowH = Math.max(20, Math.ceil(maxH + 9));
-
-        if (y + rowH > CONTENT_BOTTOM_Y) {
-          doc.addPage();
-          drawDmrHeader(true);
-          drawHistoryTableHeader(true);
-        }
-
-        const rowBg =
-          st.status === 'REJECTED'
-            ? COLORS.redBg
-            : st.status === 'PENDING'
-            ? COLORS.navySoft
-            : i % 2 === 1
-            ? COLORS.slate50
-            : COLORS.white;
-
-        let cx = MARGIN_X;
-        for (const col of hCols) {
-          drawRect(cx, y, col.width, rowH, rowBg, COLORS.slate300, 0.65);
-          const textColor =
-            col.key === 'status' || (col.key === 'comments' && st.status === 'REJECTED')
-              ? stInfo.text
-              : COLORS.slate900;
-          doc
-            .font(col.key === 'status' || col.key === 'stage' ? 'Helvetica-Bold' : 'Helvetica')
-            .fontSize(7.5)
-            .fillColor(textColor)
-            .text(rowValues[col.key], cx + 5, y + 4.5, {
-              width: col.width - 10,
-              align: col.align,
-              lineGap: 1.2
-            });
-          cx += col.width;
-        }
-        y += rowH;
+        y += rejectionNoteH;
       }
+
+      y += 6;
     };
 
     const stampPageFooters = () => {
@@ -1199,7 +1082,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       const totalPages = range.count;
       const reqLabel = sanitizePdfText(
         request.changeNo ||
-          (request.status === 'DRAFT' ? `Draft (${request.id})` : `Ref: ${request.id} (Pending TL/GL)`)
+          (request.status === 'DRAFT' ? 'Draft (Not Submitted)' : 'Pending GPS TL/GL Approval')
       );
 
       for (let i = 0; i < totalPages; i += 1) {
@@ -1241,7 +1124,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       drawDmrHeader(false);
       drawSpecificationAndRequesterPanels();
       drawChangePointTable();
-      drawApprovalSections();
+      drawApprovalSummaryStrip();
       stampPageFooters();
       doc.end();
     } catch (err) {

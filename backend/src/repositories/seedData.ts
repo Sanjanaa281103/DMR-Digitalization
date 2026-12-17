@@ -112,6 +112,17 @@ export const SEED_USERS: UserRecord[] = [
     isMockUser: true
   },
   {
+    id: 'user-gps-tlgl-2',
+    employeeCode: 'EMP3004',
+    displayName: 'Vikram Rao',
+    email: 'vikram.rao@gps-demo.invalid',
+    roleTitle: 'GPS Dept TL / GL',
+    systemRole: 'GPS_TL_GL',
+    departmentId: 'dept-gps',
+    isActive: true,
+    isMockUser: true
+  },
+  {
     id: 'user-gps-dm',
     employeeCode: 'EMP3002',
     displayName: 'Ravi Verma',
@@ -128,6 +139,17 @@ export const SEED_USERS: UserRecord[] = [
     displayName: 'Meera Kapoor',
     email: 'meera.kapoor@gps-demo.invalid',
     roleTitle: 'GPS Manager / HOD',
+    systemRole: 'GPS_HOD',
+    departmentId: 'dept-gps',
+    isActive: true,
+    isMockUser: true
+  },
+  {
+    id: 'user-gps-mgr',
+    employeeCode: 'EMP3005',
+    displayName: 'Ananya Iyer',
+    email: 'ananya.iyer@gps-demo.invalid',
+    roleTitle: 'GPS Manager',
     systemRole: 'GPS_HOD',
     departmentId: 'dept-gps',
     isActive: true,
@@ -153,8 +175,12 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     deptManagerId: 'user-mgr-assy',
     deptHodId: 'user-hod-assy',
     gpsTlGlId: 'user-gps-tlgl',
+    gpsTlGlIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
     gpsDmId: 'user-gps-dm',
-    gpsHodId: 'user-gps-hod'
+    gpsHodId: 'user-gps-hod',
+    gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
+    stage3ApprovalPolicy: 'ANY_ONE',
+    stage5ApprovalPolicy: 'ANY_ONE'
   },
   {
     id: 'map-mach',
@@ -162,8 +188,12 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     deptManagerId: 'user-mgr-mach',
     deptHodId: 'user-hod-mach',
     gpsTlGlId: 'user-gps-tlgl',
+    gpsTlGlIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
     gpsDmId: 'user-gps-dm',
-    gpsHodId: 'user-gps-hod'
+    gpsHodId: 'user-gps-hod',
+    gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
+    stage3ApprovalPolicy: 'ANY_ONE',
+    stage5ApprovalPolicy: 'ANY_ONE'
   },
   {
     id: 'map-gps',
@@ -171,8 +201,12 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     deptManagerId: 'user-gps-dm',
     deptHodId: 'user-gps-hod',
     gpsTlGlId: 'user-gps-tlgl',
+    gpsTlGlIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
     gpsDmId: 'user-gps-dm',
-    gpsHodId: 'user-gps-hod'
+    gpsHodId: 'user-gps-hod',
+    gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
+    stage3ApprovalPolicy: 'ANY_ONE',
+    stage5ApprovalPolicy: 'ANY_ONE'
   }
 ];
 

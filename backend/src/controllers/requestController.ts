@@ -5,7 +5,23 @@ import {
   isGpsPrivilegedUser,
   RequestService
 } from '../services/requestService';
+import { UserWithDepartment } from '../types/domain';
 import { AppError } from '../utils/errors';
+
+function withAuthenticatedRequesterProfile(
+  rawBody: unknown,
+  actor: UserWithDepartment
+): Record<string, unknown> {
+  const base =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? { ...(rawBody as Record<string, unknown>) }
+      : {};
+  return {
+    ...base,
+    requesterDeptId: actor.departmentId?.trim() ?? '',
+    requesterPicEmail: actor.email?.trim() ?? ''
+  };
+}
 
 export class RequestController {
   constructor(private readonly requestService: RequestService) {}
@@ -161,7 +177,11 @@ export class RequestController {
 
   createDraft = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const created = await this.requestService.createDraft(req.body, req.currentUser!);
+      const actor = req.currentUser!;
+      const created = await this.requestService.createDraft(
+        withAuthenticatedRequesterProfile(req.body, actor),
+        actor
+      );
       res.status(201).json({ request: created });
     } catch (err) {
       next(err);
@@ -170,10 +190,11 @@ export class RequestController {
 
   updateDraft = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      const actor = req.currentUser!;
       const updated = await this.requestService.updateDraft(
         String(req.params.id),
-        req.body,
-        req.currentUser!
+        withAuthenticatedRequesterProfile(req.body, actor),
+        actor
       );
       res.json({ request: updated });
     } catch (err) {
@@ -195,10 +216,11 @@ export class RequestController {
 
   submitNew = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      const actor = req.currentUser!;
       const idempotencyKey = req.header('x-idempotency-key') ?? undefined;
       const submitted = await this.requestService.submitNewOrDraft(
-        req.body,
-        req.currentUser!,
+        withAuthenticatedRequesterProfile(req.body, actor),
+        actor,
         undefined,
         idempotencyKey
       );
@@ -210,10 +232,11 @@ export class RequestController {
 
   submitExistingDraft = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      const actor = req.currentUser!;
       const idempotencyKey = req.header('x-idempotency-key') ?? undefined;
       const submitted = await this.requestService.submitNewOrDraft(
-        req.body,
-        req.currentUser!,
+        withAuthenticatedRequesterProfile(req.body, actor),
+        actor,
         String(req.params.id),
         idempotencyKey
       );

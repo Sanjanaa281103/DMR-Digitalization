@@ -73,20 +73,30 @@ export async function apiFetch<T>(
   return payload as T;
 }
 
-function parseDownloadFilename(headerValue: string | null, fallbackToken: string): string {
+export function formatPdfDownloadFilename(changeNo?: string | null): string {
+  const trimmed = changeNo?.trim();
+  if (!trimmed) {
+    return 'DMR.pdf';
+  }
+  const match = /^GPS\d{4}(.+)$/i.exec(trimmed);
+  const rawSerial = (match ? match[1] : trimmed.replace(/^GPS1226/i, '')).trim();
+  const safeSerial = rawSerial.replace(/[^A-Za-z0-9_-]/g, '');
+  return safeSerial ? `DMR${safeSerial}.pdf` : 'DMR.pdf';
+}
+
+function parseDownloadFilename(headerValue: string | null, changeNo?: string | null): string {
   if (headerValue) {
     const match = /filename="?([^";]+)"?/i.exec(headerValue);
     if (match?.[1]) {
       return match[1].trim();
     }
   }
-  const safe = fallbackToken.replace(/[^A-Za-z0-9_-]/g, '_');
-  return `DMR1213_${safe}.pdf`;
+  return formatPdfDownloadFilename(changeNo);
 }
 
 export async function downloadRequestPdf(
   requestId: string,
-  changeNoOrFallback?: string | null
+  changeNo?: string | null
 ): Promise<void> {
   const token = getStoredSessionToken();
   const headers = new Headers();
@@ -115,10 +125,7 @@ export async function downloadRequestPdf(
   }
 
   const blob = await response.blob();
-  const filename = parseDownloadFilename(
-    response.headers.get('Content-Disposition'),
-    changeNoOrFallback || `Draft_${requestId}`
-  );
+  const filename = parseDownloadFilename(response.headers.get('Content-Disposition'), changeNo);
 
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');

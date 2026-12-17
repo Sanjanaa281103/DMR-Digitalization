@@ -4,6 +4,8 @@ import { IDataRepository } from '../repositories/types';
 import {
   ApprovalStageRecordDto,
   ChangeRequestRecord,
+  resolveMappingStageApproverIds,
+  resolveStageApproverIds,
   UserWithDepartment,
   WORKFLOW_STAGES
 } from '../types/domain';
@@ -83,8 +85,10 @@ export async function isUserAuthorizedApprover(
       m.deptManagerId === user.id ||
       m.deptHodId === user.id ||
       m.gpsTlGlId === user.id ||
+      (m.gpsTlGlIds ?? []).includes(user.id) ||
       m.gpsDmId === user.id ||
-      m.gpsHodId === user.id
+      m.gpsHodId === user.id ||
+      (m.gpsHodIds ?? []).includes(user.id)
   );
   if (mappedAsApprover) {
     return true;
@@ -104,7 +108,7 @@ export function canUserViewRequest(
     return req.status !== 'DRAFT';
   }
   if (req.requesterId === user.id) return true;
-  if (req.approvalStages.some((s) => s.assignedApproverId === user.id)) return true;
+  if (req.approvalStages.some((s) => resolveStageApproverIds(s).includes(user.id))) return true;
   if (req.requesterDeptId && req.requesterDeptId === user.departmentId) return true;
   return false;
 }
@@ -453,15 +457,28 @@ export class RequestService {
         );
       }
 
-      const [deptManagerUser, deptHodUser, gpsTlGlUser, gpsDmUser, gpsHodUser] = await Promise.all([
+      const stage3Ids = resolveMappingStageApproverIds(gpsMapping, 3);
+      const stage5Ids = resolveMappingStageApproverIds(gpsMapping, 5);
+      const stage3Policy = gpsMapping.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+      const stage5Policy = gpsMapping.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
+
+      const [deptManagerUser, deptHodUser, gpsTlGlUsers, gpsDmUser, gpsHodUsers] = await Promise.all([
         this.integrations.directory.getUserById(requesterMapping.deptManagerId),
         this.integrations.directory.getUserById(requesterMapping.deptHodId),
-        this.integrations.directory.getUserById(gpsMapping.gpsTlGlId),
+        Promise.all(stage3Ids.map((uid) => this.integrations.directory.getUserById(uid))),
         this.integrations.directory.getUserById(gpsMapping.gpsDmId),
-        this.integrations.directory.getUserById(gpsMapping.gpsHodId)
+        Promise.all(stage5Ids.map((uid) => this.integrations.directory.getUserById(uid)))
       ]);
 
-      if (!deptManagerUser || !deptHodUser || !gpsTlGlUser || !gpsDmUser || !gpsHodUser) {
+      if (
+        !deptManagerUser?.isActive ||
+        !deptHodUser?.isActive ||
+        !gpsDmUser?.isActive ||
+        gpsTlGlUsers.length === 0 ||
+        gpsTlGlUsers.some((u) => !u?.isActive) ||
+        gpsHodUsers.length === 0 ||
+        gpsHodUsers.some((u) => !u?.isActive)
+      ) {
         throw new AppError(
           400,
           'Department or GPS approval mapping references an inactive or missing approver.',
@@ -516,8 +533,13 @@ export class RequestService {
           stageName: WORKFLOW_STAGES[0].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[0].expectedRoleLabel,
           assignedApproverId: requesterMapping.deptManagerId,
+          assignedApproverIds: [requesterMapping.deptManagerId],
+          approvalPolicy: 'ANY_ONE',
+          stageApprovals: [],
           status: 'PENDING',
           actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
           decision: null,
           comments: null,
           actedAt: null
@@ -527,8 +549,13 @@ export class RequestService {
           stageName: WORKFLOW_STAGES[1].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[1].expectedRoleLabel,
           assignedApproverId: requesterMapping.deptHodId,
+          assignedApproverIds: [requesterMapping.deptHodId],
+          approvalPolicy: 'ANY_ONE',
+          stageApprovals: [],
           status: 'WAITING',
           actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
           decision: null,
           comments: null,
           actedAt: null
@@ -537,9 +564,14 @@ export class RequestService {
           stageNumber: 3,
           stageName: WORKFLOW_STAGES[2].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[2].expectedRoleLabel,
-          assignedApproverId: gpsMapping.gpsTlGlId,
+          assignedApproverId: stage3Ids[0],
+          assignedApproverIds: stage3Ids,
+          approvalPolicy: stage3Policy,
+          stageApprovals: [],
           status: 'WAITING',
           actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
           decision: null,
           comments: null,
           actedAt: null
@@ -549,8 +581,13 @@ export class RequestService {
           stageName: WORKFLOW_STAGES[3].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[3].expectedRoleLabel,
           assignedApproverId: gpsMapping.gpsDmId,
+          assignedApproverIds: [gpsMapping.gpsDmId],
+          approvalPolicy: 'ANY_ONE',
+          stageApprovals: [],
           status: 'WAITING',
           actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
           decision: null,
           comments: null,
           actedAt: null
@@ -559,9 +596,14 @@ export class RequestService {
           stageNumber: 5,
           stageName: WORKFLOW_STAGES[4].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[4].expectedRoleLabel,
-          assignedApproverId: gpsMapping.gpsHodId,
+          assignedApproverId: stage5Ids[0],
+          assignedApproverIds: stage5Ids,
+          approvalPolicy: stage5Policy,
+          stageApprovals: [],
           status: 'WAITING',
           actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
           decision: null,
           comments: null,
           actedAt: null

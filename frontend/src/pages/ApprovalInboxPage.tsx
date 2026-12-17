@@ -78,15 +78,15 @@ export const ApprovalInboxPage: React.FC = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-navy-900 text-white text-xs uppercase tracking-wider">
+              <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-[11.5px] uppercase tracking-[0.3px] border-b border-[#D2E4EE]">
                 <tr>
-                  <th className="px-5 py-3 text-left font-semibold">Change No.</th>
-                  <th className="px-5 py-3 text-left font-semibold">Requester</th>
-                  <th className="px-5 py-3 text-left font-semibold">Department</th>
-                  <th className="px-5 py-3 text-left font-semibold">Changing Point</th>
-                  <th className="px-5 py-3 text-left font-semibold">Pending Stage</th>
-                  <th className="px-5 py-3 text-left font-semibold">Submitted</th>
-                  <th className="px-5 py-3 text-right font-semibold">Action</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Change No.</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Requester</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Department</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Changing Point</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Pending Stage</th>
+                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Submitted</th>
+                  <th className="px-5 py-3.5 align-middle text-right font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">

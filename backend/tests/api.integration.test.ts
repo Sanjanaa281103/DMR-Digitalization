@@ -547,4 +547,134 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       .set('Authorization', `Bearer ${hodAssyToken}`);
     expect(hodAll.status).toBe(200);
   }, 15000);
+
+  it('automatically derives Requester Department and PIC Email ID from authenticated employee profile and rejects missing profile or mapping data', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyProfilePass1');
+
+    // 1. Even if client body supplies different/spoofed department or email, server binds to authenticated employee profile
+    const draftRes = await request(app)
+      .post('/api/requests/drafts')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Part specification revision',
+        requesterDeptId: 'dept-mach',
+        requesterPicEmail: 'spoofed.other@example.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(draftRes.status).toBe(201);
+    expect(draftRes.body.request.requesterDeptId).toBe('dept-assy');
+    expect(draftRes.body.request.requesterDepartmentName).toBe('Engine Assembly');
+    expect(draftRes.body.request.requesterPicEmail).toBe('alex.carter@gps-demo.invalid');
+
+    const submitRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqAssyToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Part specification revision',
+        requesterDeptId: 'dept-mach',
+        requesterPicEmail: 'spoofed.other@example.invalid',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(201);
+    expect(submitRes.body.request.requesterDeptId).toBe('dept-assy');
+    expect(submitRes.body.request.requesterPicEmail).toBe('alex.carter@gps-demo.invalid');
+    expect(submitRes.body.request.approvalStages[0].assignedApproverId).toBe('user-mgr-assy');
+    expect(submitRes.body.request.approvalStages[1].assignedApproverId).toBe('user-hod-assy');
+
+    // 2. Employee profile missing PIC email -> rejected cleanly with validation error (no fallback demo email)
+    const noEmailUser = await repo.createMockUser({
+      employeeCode: 'EMP8801',
+      displayName: 'No Email Tester',
+      email: '',
+      roleTitle: 'Production Engineer',
+      systemRole: 'REQUESTER',
+      departmentId: 'dept-assy',
+      isActive: true,
+      isMockUser: true
+    });
+    const noEmailToken = await activateAndGetToken(app, noEmailUser.employeeCode, 'NoEmailPass1');
+    const noEmailSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${noEmailToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'Test',
+        changingPoint: 'Test',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '10 Nos'
+          }
+        ]
+      });
+    expect(noEmailSubmit.status).toBe(400);
+    expect(noEmailSubmit.body.code).toBe('VALIDATION_ERROR');
+    expect(noEmailSubmit.body.fieldErrors?.requesterPicEmail).toBeTruthy();
+
+    // 3. Employee profile referencing unconfigured department -> rejected cleanly (no silent fallback)
+    const badDeptUser = await repo.createMockUser({
+      employeeCode: 'EMP8802',
+      displayName: 'Missing Dept Tester',
+      email: 'missing.dept@gps-demo.invalid',
+      roleTitle: 'Production Engineer',
+      systemRole: 'REQUESTER',
+      departmentId: 'dept-does-not-exist',
+      isActive: true,
+      isMockUser: true
+    });
+    const badDeptToken = await activateAndGetToken(app, badDeptUser.employeeCode, 'BadDeptPass1');
+    const badDeptSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${badDeptToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'Test',
+        changingPoint: 'Test',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '10 Nos'
+          }
+        ]
+      });
+    expect(badDeptSubmit.status).toBe(400);
+    expect(badDeptSubmit.body.fieldErrors?.requesterDeptId).toBeTruthy();
+  });
 });

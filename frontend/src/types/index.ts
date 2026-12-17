@@ -48,6 +48,26 @@ export type SystemRole =
   | 'GPS_HOD'
   | 'ADMIN';
 
+export type ApprovalPolicy = 'ANY_ONE' | 'ALL_REQUIRED';
+
+export interface AssignedApproverSummary {
+  id: string;
+  employeeCode: string;
+  displayName: string;
+  email: string;
+  roleTitle: string;
+}
+
+export interface StageApprovalDecision {
+  actorId: string;
+  actorEmployeeCode: string;
+  actorName: string;
+  actorRole: string;
+  decision: 'APPROVE';
+  comments: string | null;
+  actedAt: string;
+}
+
 export interface Department {
   id: string;
   code: string;
@@ -57,8 +77,12 @@ export interface Department {
     deptManagerName: string;
     deptHodName: string;
     gpsTlGlName: string;
+    gpsTlGlNames?: string[];
     gpsDmName: string;
     gpsHodName: string;
+    gpsHodNames?: string[];
+    stage3Policy?: ApprovalPolicy;
+    stage5Policy?: ApprovalPolicy;
   } | null;
 }
 
@@ -84,8 +108,12 @@ export interface ApprovalMapping {
   deptManagerId: string;
   deptHodId: string;
   gpsTlGlId: string;
+  gpsTlGlIds?: string[];
   gpsDmId: string;
   gpsHodId: string;
+  gpsHodIds?: string[];
+  stage3ApprovalPolicy?: ApprovalPolicy;
+  stage5ApprovalPolicy?: ApprovalPolicy;
   updatedAt: string;
 }
 
@@ -123,11 +151,17 @@ export interface ApprovalStage {
   stageName: string;
   expectedRoleLabel: string;
   assignedApproverId: string | null;
+  assignedApproverIds?: string[];
   assignedApproverName: string | null;
   assignedApproverEmail: string | null;
+  assignedApprovers?: AssignedApproverSummary[];
+  approvalPolicy?: ApprovalPolicy;
+  stageApprovals?: StageApprovalDecision[];
   status: StageStatus;
   actedById: string | null;
   actedByName: string | null;
+  actedByEmployeeCode?: string | null;
+  actedByRole?: string | null;
   decision: string | null;
   comments: string | null;
   actedAt: string | null;

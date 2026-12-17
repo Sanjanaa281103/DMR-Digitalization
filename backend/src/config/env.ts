@@ -18,6 +18,8 @@ const envSchema = z.object({
   DEV_TEMP_PASSWORD: z.string().default('TempPass#2026'),
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
   REJECTION_BEHAVIOR: z.enum(['stop', 'return-for-correction']).default('stop'),
+  STAGE3_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ANY_ONE'),
+  STAGE5_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ANY_ONE'),
   PART_MASTER_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   DIRECTORY_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   APPROVAL_MAPPING_ADAPTER: z.enum(['mock', 'api']).default('mock'),

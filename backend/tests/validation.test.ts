@@ -5,7 +5,7 @@ import { RequestService } from '../src/services/requestService';
 import { AppError } from '../src/utils/errors';
 
 describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sections', () => {
-  it('enforces all confirmed mandatory fields on submit (Type, Location/Division, Line, Operation, Purpose, Changing Point, GPS Part Number, Present)', async () => {
+  it('enforces all confirmed mandatory fields on submit (Type, Location/Division, Line, Operation, Purpose, Changing Point, GPS Part Number, Present, Proposed)', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
     const service = new RequestService(repo, integrations);
@@ -43,12 +43,13 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
         operation: 'Operation is required.',
         purpose: 'Purpose is required.',
         changingPoint: 'Changing Point is required.',
-        'items.0.presentValue': 'Present value is required.'
+        'items.0.presentValue': 'Present value is required.',
+        'items.0.proposedValue': 'Proposed value is required.'
       })
     });
   });
 
-  it('accepts free-text Operation, Purpose, and Changing Point and keeps Proposed and Remarks optional while auto-populating Item Description from Part Master', async () => {
+  it('accepts free-text Operation, Purpose, and Changing Point and keeps Remarks optional while auto-populating Item Description from Part Master', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
     const service = new RequestService(repo, integrations);
@@ -69,7 +70,7 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
             gpsPartNumber: 'MOCK-GPS-002',
             itemDescriptionSpec: 'Client provided value should be normalized from Part Master',
             presentValue: '6 Nos',
-            proposedValue: '',
+            proposedValue: '12 Nos',
             remarks: null
           }
         ]
@@ -80,7 +81,7 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
     expect(submitted.status).toBe('IN_APPROVAL');
     expect(submitted.changeNo).toBeNull();
     expect(submitted.items[0].itemDescriptionSpec).toBe('SAMPLE HINGE CONNECTOR HARD [MOCK]');
-    expect(submitted.items[0].proposedValue).toBe('');
+    expect(submitted.items[0].proposedValue).toBe('12 Nos');
     expect(submitted.items[0].remarks).toBeNull();
   });
 

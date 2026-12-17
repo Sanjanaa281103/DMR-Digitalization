@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import {
   ApprovalMappingRecord,
+  ApprovalPolicy,
   ApprovalStageRecordDto,
   AuditEventRecord,
   AuthCredentialRecord,
@@ -228,14 +229,25 @@ export class PrismaRepository implements IDataRepository {
       deptManagerId: string;
       deptHodId: string;
       gpsTlGlId: string;
+      gpsTlGlIds?: string[];
       gpsDmId: string;
       gpsHodId: string;
+      gpsHodIds?: string[];
+      stage3ApprovalPolicy?: ApprovalPolicy;
+      stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord> {
+    const data = {
+      deptManagerId: mapping.deptManagerId,
+      deptHodId: mapping.deptHodId,
+      gpsTlGlId: mapping.gpsTlGlIds?.[0] ?? mapping.gpsTlGlId,
+      gpsDmId: mapping.gpsDmId,
+      gpsHodId: mapping.gpsHodIds?.[0] ?? mapping.gpsHodId
+    };
     const m = await this.prisma.approvalMapping.upsert({
       where: { departmentId },
-      update: mapping,
-      create: { departmentId, ...mapping }
+      update: data,
+      create: { departmentId, ...data }
     });
     return { ...m, updatedAt: m.updatedAt.toISOString() };
   }
@@ -502,7 +514,16 @@ export class PrismaRepository implements IDataRepository {
     patch: Partial<
       Pick<
         ApprovalStageRecordDto,
-        'status' | 'actedById' | 'decision' | 'comments' | 'actedAt' | 'assignedApproverId'
+        | 'status'
+        | 'actedById'
+        | 'actedByEmployeeCode'
+        | 'actedByRole'
+        | 'decision'
+        | 'comments'
+        | 'actedAt'
+        | 'assignedApproverId'
+        | 'assignedApproverIds'
+        | 'stageApprovals'
       >
     >
   ): Promise<ApprovalStageRecordDto> {

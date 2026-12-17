@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import {
   ApprovalMapping,
+  ApprovalPolicy,
   Department,
   MockPart,
   NotificationLog,
@@ -37,8 +38,12 @@ export const AdminSetupPage: React.FC = () => {
         deptManagerId: string;
         deptHodId: string;
         gpsTlGlId: string;
+        gpsTlGlIds: string[];
         gpsDmId: string;
         gpsHodId: string;
+        gpsHodIds: string[];
+        stage3ApprovalPolicy: ApprovalPolicy;
+        stage5ApprovalPolicy: ApprovalPolicy;
       }
     >
   >({});
@@ -80,17 +85,27 @@ export const AdminSetupPage: React.FC = () => {
           deptManagerId: string;
           deptHodId: string;
           gpsTlGlId: string;
+          gpsTlGlIds: string[];
           gpsDmId: string;
           gpsHodId: string;
+          gpsHodIds: string[];
+          stage3ApprovalPolicy: ApprovalPolicy;
+          stage5ApprovalPolicy: ApprovalPolicy;
         }
       > = {};
       setupRes.approvalMappings.forEach((m) => {
+        const tlIds = m.gpsTlGlIds && m.gpsTlGlIds.length > 0 ? m.gpsTlGlIds : [m.gpsTlGlId];
+        const hodIds = m.gpsHodIds && m.gpsHodIds.length > 0 ? m.gpsHodIds : [m.gpsHodId];
         mapState[m.departmentId] = {
           deptManagerId: m.deptManagerId,
           deptHodId: m.deptHodId,
-          gpsTlGlId: m.gpsTlGlId,
+          gpsTlGlId: tlIds[0] ?? m.gpsTlGlId,
+          gpsTlGlIds: tlIds,
           gpsDmId: m.gpsDmId,
-          gpsHodId: m.gpsHodId
+          gpsHodId: hodIds[0] ?? m.gpsHodId,
+          gpsHodIds: hodIds,
+          stage3ApprovalPolicy: m.stage3ApprovalPolicy ?? 'ANY_ONE',
+          stage5ApprovalPolicy: m.stage5ApprovalPolicy ?? 'ANY_ONE'
         };
       });
       setMappingDrafts(mapState);
@@ -263,7 +278,7 @@ export const AdminSetupPage: React.FC = () => {
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+            <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-xs uppercase text-[#0F3554] border-b border-[#D2E4EE]">
               <tr>
                 <th className="px-4 py-2.5 text-left font-semibold">Department</th>
                 <th className="px-4 py-2.5 text-left font-semibold">Dept Manager (Stage 1)</th>
@@ -280,8 +295,33 @@ export const AdminSetupPage: React.FC = () => {
                   deptManagerId: '',
                   deptHodId: '',
                   gpsTlGlId: '',
+                  gpsTlGlIds: [],
                   gpsDmId: '',
-                  gpsHodId: ''
+                  gpsHodId: '',
+                  gpsHodIds: [],
+                  stage3ApprovalPolicy: 'ANY_ONE' as ApprovalPolicy,
+                  stage5ApprovalPolicy: 'ANY_ONE' as ApprovalPolicy
+                };
+                const toggleMultiApprover = (
+                  key: 'gpsTlGlIds' | 'gpsHodIds',
+                  primaryKey: 'gpsTlGlId' | 'gpsHodId',
+                  userId: string
+                ) => {
+                  const current = draft[key];
+                  const exists = current.includes(userId);
+                  const nextList = exists
+                    ? current.length > 1
+                      ? current.filter((uid) => uid !== userId)
+                      : current
+                    : [...current, userId];
+                  setMappingDrafts((prev) => ({
+                    ...prev,
+                    [dept.id]: {
+                      ...draft,
+                      [key]: nextList,
+                      [primaryKey]: nextList[0] ?? ''
+                    }
+                  }));
                 };
                 return (
                   <tr key={dept.id} className={dept.isGpsDepartment ? 'bg-blue-50/40' : ''}>
@@ -333,26 +373,52 @@ export const AdminSetupPage: React.FC = () => {
                         ))}
                       </select>
                     </td>
-                    <td className="px-4 py-2">
-                      <select
-                        disabled={!isAdmin}
-                        value={draft.gpsTlGlId}
-                        onChange={(e) =>
-                          setMappingDrafts((prev) => ({
-                            ...prev,
-                            [dept.id]: { ...draft, gpsTlGlId: e.target.value }
-                          }))
-                        }
-                        className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs disabled:bg-slate-100"
-                      >
-                        {setup.users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.displayName} ({u.systemRole})
-                          </option>
-                        ))}
-                      </select>
+                    <td className="px-4 py-2 align-top">
+                      <div className="space-y-1.5 min-w-[190px]">
+                        <div className="max-h-24 overflow-y-auto rounded border border-slate-200 bg-white p-1.5 space-y-1">
+                          {setup.users
+                            .filter(
+                              (u) =>
+                                u.systemRole === 'GPS_TL_GL' || draft.gpsTlGlIds.includes(u.id)
+                            )
+                            .map((u) => (
+                              <label
+                                key={u.id}
+                                className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!isAdmin}
+                                  checked={draft.gpsTlGlIds.includes(u.id)}
+                                  onChange={() =>
+                                    toggleMultiApprover('gpsTlGlIds', 'gpsTlGlId', u.id)
+                                  }
+                                />
+                                <span className="truncate">{u.displayName}</span>
+                              </label>
+                            ))}
+                        </div>
+                        <select
+                          disabled={!isAdmin}
+                          aria-label={`${dept.name} Stage 3 approval policy`}
+                          value={draft.stage3ApprovalPolicy}
+                          onChange={(e) =>
+                            setMappingDrafts((prev) => ({
+                              ...prev,
+                              [dept.id]: {
+                                ...draft,
+                                stage3ApprovalPolicy: e.target.value as ApprovalPolicy
+                              }
+                            }))
+                          }
+                          className="w-full rounded border border-slate-300 px-2 py-1 text-[11px] disabled:bg-slate-100"
+                        >
+                          <option value="ANY_ONE">Policy: Any 1 Eligible</option>
+                          <option value="ALL_REQUIRED">Policy: All Required</option>
+                        </select>
+                      </div>
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2 align-top">
                       <select
                         disabled={!isAdmin}
                         value={draft.gpsDmId}
@@ -371,24 +437,52 @@ export const AdminSetupPage: React.FC = () => {
                         ))}
                       </select>
                     </td>
-                    <td className="px-4 py-2">
-                      <select
-                        disabled={!isAdmin}
-                        value={draft.gpsHodId}
-                        onChange={(e) =>
-                          setMappingDrafts((prev) => ({
-                            ...prev,
-                            [dept.id]: { ...draft, gpsHodId: e.target.value }
-                          }))
-                        }
-                        className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs disabled:bg-slate-100"
-                      >
-                        {setup.users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.displayName} ({u.systemRole})
-                          </option>
-                        ))}
-                      </select>
+                    <td className="px-4 py-2 align-top">
+                      <div className="space-y-1.5 min-w-[190px]">
+                        <div className="max-h-24 overflow-y-auto rounded border border-slate-200 bg-white p-1.5 space-y-1">
+                          {setup.users
+                            .filter(
+                              (u) =>
+                                u.systemRole === 'GPS_HOD' ||
+                                u.systemRole === 'GPS_DM' ||
+                                draft.gpsHodIds.includes(u.id)
+                            )
+                            .map((u) => (
+                              <label
+                                key={u.id}
+                                className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!isAdmin}
+                                  checked={draft.gpsHodIds.includes(u.id)}
+                                  onChange={() =>
+                                    toggleMultiApprover('gpsHodIds', 'gpsHodId', u.id)
+                                  }
+                                />
+                                <span className="truncate">{u.displayName}</span>
+                              </label>
+                            ))}
+                        </div>
+                        <select
+                          disabled={!isAdmin}
+                          aria-label={`${dept.name} Stage 5 approval policy`}
+                          value={draft.stage5ApprovalPolicy}
+                          onChange={(e) =>
+                            setMappingDrafts((prev) => ({
+                              ...prev,
+                              [dept.id]: {
+                                ...draft,
+                                stage5ApprovalPolicy: e.target.value as ApprovalPolicy
+                              }
+                            }))
+                          }
+                          className="w-full rounded border border-slate-300 px-2 py-1 text-[11px] disabled:bg-slate-100"
+                        >
+                          <option value="ANY_ONE">Policy: Any 1 Eligible</option>
+                          <option value="ALL_REQUIRED">Policy: All Required</option>
+                        </select>
+                      </div>
                     </td>
                     <td className="px-4 py-2 text-right">
                       <button
@@ -419,7 +513,7 @@ export const AdminSetupPage: React.FC = () => {
           <div className="p-4 space-y-4">
             <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
               <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-50 text-slate-600">
+                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE]">
                   <tr>
                     <th className="px-3 py-2 text-left">Name</th>
                     <th className="px-3 py-2 text-left">Role</th>
@@ -523,7 +617,7 @@ export const AdminSetupPage: React.FC = () => {
           <div className="p-4 space-y-4">
             <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
               <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-50 text-slate-600">
+                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE]">
                   <tr>
                     <th className="px-3 py-2 text-left">Part No.</th>
                     <th className="px-3 py-2 text-left">Description &amp; Spec</th>
@@ -602,7 +696,7 @@ export const AdminSetupPage: React.FC = () => {
               </div>
             ) : (
               <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-50 text-slate-600 sticky top-0">
+                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE] sticky top-0">
                   <tr>
                     <th className="px-3 py-2 text-left">Change No.</th>
                     <th className="px-3 py-2 text-left">Stage</th>

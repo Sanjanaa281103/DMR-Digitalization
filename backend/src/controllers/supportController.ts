@@ -1,10 +1,12 @@
 import { NextFunction, Request, Response } from 'express';
+import { env } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
 import { canUserViewRequest } from '../services/requestService';
+import { resolveMappingStageApproverIds } from '../types/domain';
 import { AppError } from '../utils/errors';
 
 export class SupportController {
@@ -48,27 +50,44 @@ export class SupportController {
         this.integrations.directory.listUsers()
       ]);
 
+      const activeUsers = users.filter((u) => u.isActive);
       const gpsDept = departments.find((d) => d.isGpsDepartment);
       const gpsMapping = gpsDept ? mappings.find((m) => m.departmentId === gpsDept.id) : undefined;
-      const gpsTlGl = gpsMapping
-        ? users.find((u) => u.id === gpsMapping.gpsTlGlId)
-        : undefined;
-      const gpsDm = gpsMapping ? users.find((u) => u.id === gpsMapping.gpsDmId) : undefined;
-      const gpsHod = gpsMapping ? users.find((u) => u.id === gpsMapping.gpsHodId) : undefined;
+      const gpsTlGlIds = gpsMapping ? resolveMappingStageApproverIds(gpsMapping, 3) : [];
+      const gpsTlGlUsers = gpsTlGlIds
+        .map((uid) => activeUsers.find((u) => u.id === uid))
+        .filter((u): u is (typeof activeUsers)[number] => Boolean(u));
+      const gpsTlGlMissing = gpsTlGlIds.length === 0 || gpsTlGlUsers.length !== gpsTlGlIds.length;
+      const gpsDm = gpsMapping ? activeUsers.find((u) => u.id === gpsMapping.gpsDmId) : undefined;
+      const gpsHodIds = gpsMapping ? resolveMappingStageApproverIds(gpsMapping, 5) : [];
+      const gpsHodUsers = gpsHodIds
+        .map((uid) => activeUsers.find((u) => u.id === uid))
+        .filter((u): u is (typeof activeUsers)[number] => Boolean(u));
+      const gpsHodMissing = gpsHodIds.length === 0 || gpsHodUsers.length !== gpsHodIds.length;
+      const stage3Policy = gpsMapping?.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+      const stage5Policy = gpsMapping?.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
 
       const enriched = departments.map((dept) => {
         const mapping = mappings.find((m) => m.departmentId === dept.id);
-        const mgr = mapping ? users.find((u) => u.id === mapping.deptManagerId) : undefined;
-        const hod = mapping ? users.find((u) => u.id === mapping.deptHodId) : undefined;
+        const mgr = mapping ? activeUsers.find((u) => u.id === mapping.deptManagerId) : undefined;
+        const hod = mapping ? activeUsers.find((u) => u.id === mapping.deptHodId) : undefined;
         return {
           ...dept,
           approvalChainPreview: mapping
             ? {
                 deptManagerName: mgr?.displayName ?? 'Unassigned',
                 deptHodName: hod?.displayName ?? 'Unassigned',
-                gpsTlGlName: gpsTlGl?.displayName ?? 'Unassigned',
+                gpsTlGlName: gpsTlGlMissing
+                  ? 'Unassigned'
+                  : gpsTlGlUsers.map((u) => u.displayName).join(' / '),
+                gpsTlGlNames: gpsTlGlMissing ? [] : gpsTlGlUsers.map((u) => u.displayName),
                 gpsDmName: gpsDm?.displayName ?? 'Unassigned',
-                gpsHodName: gpsHod?.displayName ?? 'Unassigned'
+                gpsHodName: gpsHodMissing
+                  ? 'Unassigned'
+                  : gpsHodUsers.map((u) => u.displayName).join(' / '),
+                gpsHodNames: gpsHodMissing ? [] : gpsHodUsers.map((u) => u.displayName),
+                stage3Policy,
+                stage5Policy
               }
             : null
         };

@@ -1,5 +1,6 @@
 import {
   ApprovalMappingRecord,
+  ApprovalPolicy,
   DepartmentRecord,
   MockPartRecord,
   NotificationLogRecord,
@@ -45,8 +46,12 @@ export interface IApprovalMappingService {
       deptManagerId: string;
       deptHodId: string;
       gpsTlGlId: string;
+      gpsTlGlIds?: string[];
       gpsDmId: string;
       gpsHodId: string;
+      gpsHodIds?: string[];
+      stage3ApprovalPolicy?: ApprovalPolicy;
+      stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord>;
 }

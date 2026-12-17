@@ -1,4 +1,4 @@
-# System Architecture (`docs/ARCHITECTURE.md`)
+#+ System Architecture (`docs/ARCHITECTURE.md`)
 
 ## 1. High-Level Architecture
 

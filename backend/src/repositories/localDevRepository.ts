@@ -4,7 +4,9 @@ import path from 'path';
 import { env } from '../config/env';
 import {
   ApprovalMappingRecord,
+  ApprovalPolicy,
   ApprovalStageRecordDto,
+  AssignedApproverSummary,
   AuditEventRecord,
   AuthCredentialRecord,
   AuthSessionRecord,
@@ -14,6 +16,7 @@ import {
   MockPartRecord,
   NotificationLogRecord,
   PasswordResetTokenRecord,
+  resolveStageApproverIds,
   UserRecord,
   UserWithDepartment,
   WORKFLOW_STAGES
@@ -373,6 +376,34 @@ export class LocalDevRepository implements IDataRepository {
         mapping.gpsHodId = 'user-gps-hod';
         changed = true;
       }
+      if (!mapping.gpsTlGlIds || mapping.gpsTlGlIds.length === 0) {
+        mapping.gpsTlGlIds = Array.from(
+          new Set(
+            [mapping.gpsTlGlId || 'user-gps-tlgl', 'user-gps-tlgl-2'].filter((uid) =>
+              this.state.users.some((u) => u.id === uid && u.isActive)
+            )
+          )
+        );
+        changed = true;
+      }
+      if (!mapping.gpsHodIds || mapping.gpsHodIds.length === 0) {
+        mapping.gpsHodIds = Array.from(
+          new Set(
+            [mapping.gpsHodId || 'user-gps-hod', 'user-gps-mgr'].filter((uid) =>
+              this.state.users.some((u) => u.id === uid && u.isActive)
+            )
+          )
+        );
+        changed = true;
+      }
+      if (!mapping.stage3ApprovalPolicy) {
+        mapping.stage3ApprovalPolicy = env.STAGE3_APPROVAL_POLICY;
+        changed = true;
+      }
+      if (!mapping.stage5ApprovalPolicy) {
+        mapping.stage5ApprovalPolicy = env.STAGE5_APPROVAL_POLICY;
+        changed = true;
+      }
       if (
         mapping.departmentId === 'dept-gps' &&
         mapping.deptManagerId === 'user-mgr-assy' &&
@@ -468,17 +499,32 @@ export class LocalDevRepository implements IDataRepository {
       .slice()
       .sort((a, b) => a.stageNumber - b.stageNumber)
       .map((stage) => {
-        const assigned = stage.assignedApproverId
-          ? this.state.users.find((u) => u.id === stage.assignedApproverId)
-          : undefined;
+        const eligibleIds = resolveStageApproverIds(stage);
+        const assignedApprovers: AssignedApproverSummary[] = eligibleIds
+          .map((uid) => this.state.users.find((u) => u.id === uid))
+          .filter((u): u is UserRecord => Boolean(u))
+          .map((u) => ({
+            id: u.id,
+            employeeCode: u.employeeCode,
+            displayName: u.displayName,
+            email: u.email,
+            roleTitle: u.roleTitle
+          }));
+        const primaryAssigned = assignedApprovers[0];
         const acted = stage.actedById
           ? this.state.users.find((u) => u.id === stage.actedById)
           : undefined;
         return {
           ...stage,
-          assignedApproverName: assigned?.displayName ?? stage.assignedApproverName ?? null,
-          assignedApproverEmail: assigned?.email ?? stage.assignedApproverEmail ?? null,
-          actedByName: acted?.displayName ?? stage.actedByName ?? null
+          assignedApproverId: primaryAssigned?.id ?? stage.assignedApproverId ?? null,
+          assignedApproverIds: eligibleIds,
+          assignedApprovers,
+          assignedApproverName:
+            primaryAssigned?.displayName ?? stage.assignedApproverName ?? null,
+          assignedApproverEmail: primaryAssigned?.email ?? stage.assignedApproverEmail ?? null,
+          actedByName: acted?.displayName ?? stage.actedByName ?? null,
+          actedByEmployeeCode: acted?.employeeCode ?? stage.actedByEmployeeCode ?? null,
+          actedByRole: acted?.roleTitle ?? stage.actedByRole ?? null
         };
       });
 
@@ -650,18 +696,48 @@ export class LocalDevRepository implements IDataRepository {
       deptManagerId: string;
       deptHodId: string;
       gpsTlGlId: string;
+      gpsTlGlIds?: string[];
       gpsDmId: string;
       gpsHodId: string;
+      gpsHodIds?: string[];
+      stage3ApprovalPolicy?: ApprovalPolicy;
+      stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord> {
+    const normalizedTlGlIds = Array.from(
+      new Set(
+        (mapping.gpsTlGlIds && mapping.gpsTlGlIds.length > 0
+          ? mapping.gpsTlGlIds
+          : [mapping.gpsTlGlId]
+        )
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    const normalizedHodIds = Array.from(
+      new Set(
+        (mapping.gpsHodIds && mapping.gpsHodIds.length > 0
+          ? mapping.gpsHodIds
+          : [mapping.gpsHodId]
+        )
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
     const now = new Date().toISOString();
     const existing = this.state.approvalMappings.find((m) => m.departmentId === departmentId);
     if (existing) {
       existing.deptManagerId = mapping.deptManagerId;
       existing.deptHodId = mapping.deptHodId;
-      existing.gpsTlGlId = mapping.gpsTlGlId;
+      existing.gpsTlGlId = normalizedTlGlIds[0] ?? mapping.gpsTlGlId;
+      existing.gpsTlGlIds = normalizedTlGlIds;
       existing.gpsDmId = mapping.gpsDmId;
-      existing.gpsHodId = mapping.gpsHodId;
+      existing.gpsHodId = normalizedHodIds[0] ?? mapping.gpsHodId;
+      existing.gpsHodIds = normalizedHodIds;
+      existing.stage3ApprovalPolicy =
+        mapping.stage3ApprovalPolicy ?? existing.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+      existing.stage5ApprovalPolicy =
+        mapping.stage5ApprovalPolicy ?? existing.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
       existing.updatedAt = now;
       this.flush();
       return structuredClone(existing);
@@ -669,7 +745,15 @@ export class LocalDevRepository implements IDataRepository {
     const created: ApprovalMappingRecord = {
       id: `map-${crypto.randomUUID().slice(0, 8)}`,
       departmentId,
-      ...mapping,
+      deptManagerId: mapping.deptManagerId,
+      deptHodId: mapping.deptHodId,
+      gpsTlGlId: normalizedTlGlIds[0] ?? mapping.gpsTlGlId,
+      gpsTlGlIds: normalizedTlGlIds,
+      gpsDmId: mapping.gpsDmId,
+      gpsHodId: normalizedHodIds[0] ?? mapping.gpsHodId,
+      gpsHodIds: normalizedHodIds,
+      stage3ApprovalPolicy: mapping.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY,
+      stage5ApprovalPolicy: mapping.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY,
       updatedAt: now
     };
     this.state.approvalMappings.push(created);
@@ -763,15 +847,21 @@ export class LocalDevRepository implements IDataRepository {
       list = list.filter((r) => r.requesterDeptId === filter.requesterDeptId);
     }
     if (filter?.assignedApproverId) {
+      const targetApproverId = filter.assignedApproverId;
       list = list.filter(
         (r) =>
           r.status === 'IN_APPROVAL' &&
-          r.approvalStages.some(
-            (s) =>
-              s.stageNumber === r.currentStage &&
-              s.status === 'PENDING' &&
-              s.assignedApproverId === filter.assignedApproverId
-          )
+          r.approvalStages.some((s) => {
+            if (s.stageNumber !== r.currentStage || s.status !== 'PENDING') return false;
+            if (!resolveStageApproverIds(s).includes(targetApproverId)) return false;
+            if (
+              s.approvalPolicy === 'ALL_REQUIRED' &&
+              s.stageApprovals?.some((a) => a.actorId === targetApproverId)
+            ) {
+              return false;
+            }
+            return true;
+          })
       );
     }
     if (filter?.status) {
@@ -904,7 +994,16 @@ export class LocalDevRepository implements IDataRepository {
     patch: Partial<
       Pick<
         ApprovalStageRecordDto,
-        'status' | 'actedById' | 'decision' | 'comments' | 'actedAt' | 'assignedApproverId'
+        | 'status'
+        | 'actedById'
+        | 'actedByEmployeeCode'
+        | 'actedByRole'
+        | 'decision'
+        | 'comments'
+        | 'actedAt'
+        | 'assignedApproverId'
+        | 'assignedApproverIds'
+        | 'stageApprovals'
       >
     >
   ): Promise<ApprovalStageRecordDto> {
@@ -915,10 +1014,18 @@ export class LocalDevRepository implements IDataRepository {
 
     if (patch.status !== undefined) stage.status = patch.status;
     if (patch.actedById !== undefined) stage.actedById = patch.actedById;
+    if (patch.actedByEmployeeCode !== undefined) {
+      stage.actedByEmployeeCode = patch.actedByEmployeeCode;
+    }
+    if (patch.actedByRole !== undefined) stage.actedByRole = patch.actedByRole;
     if (patch.decision !== undefined) stage.decision = patch.decision;
     if (patch.comments !== undefined) stage.comments = patch.comments;
     if (patch.actedAt !== undefined) stage.actedAt = patch.actedAt;
     if (patch.assignedApproverId !== undefined) stage.assignedApproverId = patch.assignedApproverId;
+    if (patch.assignedApproverIds !== undefined) {
+      stage.assignedApproverIds = patch.assignedApproverIds;
+    }
+    if (patch.stageApprovals !== undefined) stage.stageApprovals = patch.stageApprovals;
 
     req.updatedAt = new Date().toISOString();
     this.flush();

@@ -30,7 +30,7 @@ export const submitChangePointItemSchema = z.object({
   gpsPartNumber: z.string().trim().min(1, 'GPS Part Number is required.'),
   itemDescriptionSpec: z.string().trim().min(1, 'Item Description & Specification is required.'),
   presentValue: z.string().trim().min(1, 'Present value is required.'),
-  proposedValue: z.string().trim().max(250).optional().default(''),
+  proposedValue: z.string().trim().min(1, 'Proposed value is required.').max(250),
   remarks: z
     .string()
     .trim()
@@ -88,8 +88,8 @@ export const draftRequestSchema = z.object({
  * Submission Validation Schema:
  * - Enforces all confirmed mandatory fields: Type, Location/Division, Line, Operation, Purpose,
  *   Changing Point, Requester's Department, Requester's PIC Email ID, and at least one Change Point row
- *   with GPS Part Number, Item Description & Specification (from Part Master), and Present value.
- * - Proposed and Remarks remain optional because DMR1213.pdf does not verify (*) on those columns.
+ *   with GPS Part Number, Item Description & Specification (from Part Master), Present, and Proposed values.
+ * - Remarks remains optional.
  */
 export const submitRequestSchema = z.object({
   requestType: z.preprocess(

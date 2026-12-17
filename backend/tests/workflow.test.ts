@@ -219,11 +219,12 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(finalNotif).toBeDefined();
     expect(finalNotif?.recipientEmail).toBe('custom.pic@gps-demo.invalid');
 
-    // Ensure no duplicate APPROVAL_REQUEST notifications exist per stage
-    const approvalReqKeys = notifs
-      .filter((n) => n.eventType === 'APPROVAL_REQUEST')
-      .map((n) => `${n.stageNumber}:${n.recipientEmail}`);
-    expect(new Set(approvalReqKeys).size).toBe(5);
+    // Ensure no duplicate APPROVAL_REQUEST notifications exist per (stage, recipient) across all 5 stages
+    const approvalReqNotifs = notifs.filter((n) => n.eventType === 'APPROVAL_REQUEST');
+    const approvalReqKeys = approvalReqNotifs.map((n) => `${n.stageNumber}:${n.recipientEmail}`);
+    expect(new Set(approvalReqKeys).size).toBe(approvalReqKeys.length);
+    expect(new Set(approvalReqNotifs.map((n) => n.stageNumber)).size).toBe(5);
+    expect(new Set(approvalReqKeys).size).toBe(7);
 
     // Audit trail captures submission + all 5 approvals with role, decision, comments, timestamp
     const audits = await repo.listAuditEvents({ requestId: submitted.id });

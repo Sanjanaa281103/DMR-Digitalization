@@ -7,11 +7,22 @@ export class AuditService {
   async record(input: {
     requestId: string | null;
     changeNo: string | null;
-    actor: Pick<UserWithDepartment, 'id' | 'displayName' | 'roleTitle'> | null;
+    actor: Pick<UserWithDepartment, 'id' | 'displayName' | 'roleTitle'> & {
+      employeeCode?: string;
+    } | null;
     action: string;
     summary: string;
     metadata?: Record<string, unknown>;
   }): Promise<AuditEventRecord> {
+    const enrichedMetadata = input.metadata
+      ? {
+          ...(input.actor?.employeeCode ? { actorEmployeeCode: input.actor.employeeCode } : {}),
+          ...input.metadata
+        }
+      : input.actor?.employeeCode
+      ? { actorEmployeeCode: input.actor.employeeCode }
+      : null;
+
     return this.repo.createAuditEvent({
       requestId: input.requestId,
       changeNo: input.changeNo,
@@ -20,7 +31,7 @@ export class AuditService {
       actorRole: input.actor?.roleTitle ?? 'System',
       action: input.action,
       summary: input.summary,
-      metadataJson: input.metadata ? JSON.stringify(input.metadata) : null
+      metadataJson: enrichedMetadata ? JSON.stringify(enrichedMetadata) : null
     });
   }
 

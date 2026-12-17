@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { env } from '../src/config/env';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
+import { formatPdfDownloadFilename, generateRequestPdfBuffer } from '../src/services/pdfService';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
@@ -160,7 +161,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
     expect(requesterPdf.status).toBe(200);
     expect(requesterPdf.headers['content-type']).toContain('application/pdf');
-    expect(requesterPdf.headers['content-disposition']).toContain(`DMR1213_${requestId}.pdf`);
+    expect(requesterPdf.headers['content-disposition']).toBe('attachment; filename="DMR.pdf"');
 
     const pdfBuf = requesterPdf.body as Buffer;
     expect(pdfBuf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
@@ -222,7 +223,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(draftPdfRes.status).toBe(200);
-    expect(draftPdfRes.headers['content-disposition']).toContain(`DMR1213_Draft_${draftId}.pdf`);
+    expect(draftPdfRes.headers['content-disposition']).toBe('attachment; filename="DMR.pdf"');
     const draftText = extractPdfText(draftPdfRes.body as Buffer);
     expect(draftText).toContain('DRAFT (NOT SUBMITTED)');
     expect(draftText).toContain('MOCK-GPS-006');
@@ -275,17 +276,24 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(pendingPdfRes.status).toBe(200);
-    expect(pendingPdfRes.headers['content-disposition']).toContain(`DMR1213_${req1Id}.pdf`);
+    expect(pendingPdfRes.headers['content-disposition']).toBe('attachment; filename="DMR.pdf"');
     const pendingText = extractPdfText(pendingPdfRes.body as Buffer);
     expect(pendingText).toContain('Pending GPS TL/GL Approval (Stage 3)');
     expect(pendingText).toContain('IN APPROVAL (STAGE 2/5)');
     expect(pendingText).toContain('Other — Line rebalance safety stock');
     expect(pendingText).toContain('OP-55 Crank Finish');
     expect(pendingText).toContain('MOCK-GPS-002');
-    expect(pendingText).toContain('Completed (Approved)');
-    expect(pendingText).toContain('Pending Approval');
-    expect(pendingText).toContain('Waiting (Queued)');
-    expect(pendingText).toContain('Approved by Assembly Manager');
+    expect(pendingText).toContain('Alex Carter (EMP1001)');
+    expect(pendingText).toContain('Engine Assembly');
+    expect(pendingText).toContain('Authorization & Approval Sign-Off Summary (DMR1213 Workflow)');
+    expect(pendingText).toContain('SUBMITTED');
+    expect(pendingText).toContain('APPROVED');
+    expect(pendingText).toContain('PENDING');
+    expect(pendingText).toContain('WAITING');
+    expect(pendingText).toContain('Action Required');
+    expect(pendingText).not.toContain('alex.carter@gps-demo.invalid');
+    expect(pendingText).not.toContain(req1Id);
+    expect(pendingText).not.toContain('stock should be zero from GPS');
     expect(pendingText).not.toContain('TempPass');
 
     // C) Approve Stage 2 -> Stage 3 (GPS TL/GL) assigns Change No. -> verify PDF before Stage 4 & after Stage 5
@@ -300,6 +308,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(approve3.status).toBe(200);
     const assignedChangeNo = approve3.body.request.changeNo as string;
     expect(assignedChangeNo).toMatch(/^GPS\d{8}$/);
+    const expectedSerialFilename = formatPdfDownloadFilename(assignedChangeNo);
+    expect(expectedSerialFilename).toMatch(/^DMR\d{4}\.pdf$/);
+    expect(expectedSerialFilename).not.toContain('GPS1226');
 
     const postTlPdfRes = await request(app)
       .get(`/api/requests/${req1Id}/pdf`)
@@ -307,7 +318,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(postTlPdfRes.status).toBe(200);
-    expect(postTlPdfRes.headers['content-disposition']).toContain(`DMR1213_${assignedChangeNo}.pdf`);
+    expect(postTlPdfRes.headers['content-disposition']).toBe(
+      `attachment; filename="${expectedSerialFilename}"`
+    );
     const postTlText = extractPdfText(postTlPdfRes.body as Buffer);
     expect(postTlText).toContain(assignedChangeNo);
 
@@ -328,12 +341,17 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(approvedPdfRes.status).toBe(200);
-    expect(approvedPdfRes.headers['content-disposition']).toContain(`DMR1213_${assignedChangeNo}.pdf`);
+    expect(approvedPdfRes.headers['content-disposition']).toBe(
+      `attachment; filename="${expectedSerialFilename}"`
+    );
     const approvedText = extractPdfText(approvedPdfRes.body as Buffer);
     expect(approvedText).toContain(assignedChangeNo);
     expect(approvedText).toContain('FINAL APPROVED');
-    expect(approvedText).toContain('Final GPS sign-off complete');
+    expect(approvedText).toContain('Alex Carter (EMP1001)');
+    expect(approvedText).toContain('Engine Assembly');
+    expect(approvedText).toContain('Authorization & Approval Sign-Off Summary');
     expect(approvedText).toContain('Meera Kapoor');
+    expect(approvedText).toContain('Decided: APPROVE');
 
     // D) Rejected request PDF with rejection comment
     const submitRejRes = await request(app)
@@ -377,10 +395,10 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .parse(binaryParser);
     expect(rejectedPdfRes.status).toBe(200);
     const rejectedText = extractPdfText(rejectedPdfRes.body as Buffer);
-    expect(rejectedText).toContain('REJECTED');
+    expect(rejectedText).toContain('REJECTED (STAGE 1)');
     expect(rejectedText).toContain('Not Assigned (Rejected before GPS TL/GL Approval)');
+    expect(rejectedText).toContain('Workflow Halted');
     expect(rejectedText).toContain('Cannot disuse while active spare consumption remains.');
-    expect(rejectedText).toContain('Halted / Skipped');
   }, 15000);
 
   it('renders long multi-page tables with continuation headers and page numbers', async () => {
@@ -496,7 +514,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
             gpsPartNumber: 'MOCK-GPS-001',
             itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
             presentValue: '10 Nos',
-            proposedValue: '',
+            proposedValue: '20 Nos',
             remarks: null
           },
           {
@@ -536,6 +554,148 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(longText).toContain('Extended engineering justification for line balancing');
     expect(longText).toContain('Detailed engineering remarks covering supplier lead-time');
     expect(longText).toContain('Detailed Stage 1 rejection explanation');
-    expect(longText).toContain('reconcile inventory counts and attach revised consumption data');
+  });
+
+  it('resolves the active stage from approvalStages even if currentStage is out of sync (never shows Stage 1/5 when pending at Stage 3)', async () => {
+    const now = '2026-12-17T06:00:00.000Z';
+    const buf = await generateRequestPdfBuffer({
+      request: {
+        id: 'req-stage3-sync',
+        changeNo: null,
+        status: 'IN_APPROVAL',
+        currentStage: 1, // deliberately stale value to prove PDF resolves Stage 3 from approvalStages
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-30',
+        purpose: 'Quality improvement',
+        purposeOtherDetail: null,
+        changingPoint: 'Torque calibration revision',
+        requesterId: 'user-req-assy',
+        requesterName: 'Alex Carter',
+        requesterDeptId: 'dept-assy',
+        requesterDepartmentName: 'Engine Assembly',
+        requesterPicEmail: 'alex.carter@gps-demo.invalid',
+        rejectionBehavior: 'stop',
+        submittedAt: now,
+        finalApprovedAt: null,
+        rejectedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        items: [
+          {
+            id: 'item-s3',
+            requestId: 'req-stage3-sync',
+            slNo: 1,
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '25 Nos',
+            remarks: null
+          }
+        ],
+        approvalStages: [
+          {
+            id: 's1',
+            requestId: 'req-stage3-sync',
+            stageNumber: 1,
+            stageName: "Requester's Department Manager",
+            expectedRoleLabel: 'Department Manager',
+            assignedApproverId: 'user-mgr-assy',
+            assignedApproverName: 'Priya Nair',
+            assignedApproverEmail: 'priya@gps-demo.invalid',
+            status: 'APPROVED',
+            decision: 'APPROVED',
+            actedById: 'user-mgr-assy',
+            actedByName: 'Priya Nair',
+            actedByEmployeeCode: 'EMP1002',
+            actedByRole: 'MANAGER',
+            actedAt: now,
+            comments: null
+          },
+          {
+            id: 's2',
+            requestId: 'req-stage3-sync',
+            stageNumber: 2,
+            stageName: "Requester's Department HOD",
+            expectedRoleLabel: 'Department HOD',
+            assignedApproverId: 'user-hod-assy',
+            assignedApproverName: 'Vikram Rao',
+            assignedApproverEmail: 'vikram@gps-demo.invalid',
+            status: 'APPROVED',
+            decision: 'APPROVED',
+            actedById: 'user-hod-assy',
+            actedByName: 'Vikram Rao',
+            actedByEmployeeCode: 'EMP1003',
+            actedByRole: 'HOD',
+            actedAt: now,
+            comments: null
+          },
+          {
+            id: 's3',
+            requestId: 'req-stage3-sync',
+            stageNumber: 3,
+            stageName: 'GPS Department TL/GL',
+            expectedRoleLabel: 'GPS TL/GL',
+            assignedApproverId: 'user-gps-tl',
+            assignedApproverName: 'Suresh Menon',
+            assignedApproverEmail: 'suresh@gps-demo.invalid',
+            status: 'PENDING',
+            decision: null,
+            actedById: null,
+            actedAt: null,
+            comments: null
+          },
+          {
+            id: 's4',
+            requestId: 'req-stage3-sync',
+            stageNumber: 4,
+            stageName: 'GPS Department Deputy Manager (DM)',
+            expectedRoleLabel: 'GPS Deputy Manager',
+            assignedApproverId: 'user-gps-dm',
+            assignedApproverName: 'Ananya Verma',
+            assignedApproverEmail: 'ananya@gps-demo.invalid',
+            status: 'WAITING',
+            decision: null,
+            actedById: null,
+            actedAt: null,
+            comments: null
+          },
+          {
+            id: 's5',
+            requestId: 'req-stage3-sync',
+            stageNumber: 5,
+            stageName: 'GPS Manager/HOD — Final Approval',
+            expectedRoleLabel: 'GPS Manager/HOD',
+            assignedApproverId: 'user-gps-hod',
+            assignedApproverName: 'Meera Kapoor',
+            assignedApproverEmail: 'meera@gps-demo.invalid',
+            status: 'WAITING',
+            decision: null,
+            actedById: null,
+            actedAt: null,
+            comments: null
+          }
+        ]
+      },
+      requesterEmployeeCode: 'EMP1001'
+    });
+
+    const text = extractPdfText(buf);
+    expect(text).toContain('IN APPROVAL (STAGE 3/5)');
+    expect(text).not.toContain('IN APPROVAL (STAGE 1/5)');
+    expect(text).toContain('Priya Nair');
+    expect(text).toContain('Vikram Rao');
+    expect(text).toContain('Suresh Menon');
+    expect(text).toContain('Action Required');
+  });
+
+  it('formats PDF filenames as DMR<serial>.pdf when assigned and DMR.pdf when unassigned', () => {
+    expect(formatPdfDownloadFilename('GPS12260005')).toBe('DMR0005.pdf');
+    expect(formatPdfDownloadFilename('GPS12260012')).toBe('DMR0012.pdf');
+    expect(formatPdfDownloadFilename('GPS01270001')).toBe('DMR0001.pdf');
+    expect(formatPdfDownloadFilename(null)).toBe('DMR.pdf');
+    expect(formatPdfDownloadFilename(undefined)).toBe('DMR.pdf');
+    expect(formatPdfDownloadFilename('   ')).toBe('DMR.pdf');
   });
 });

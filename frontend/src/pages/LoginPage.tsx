@@ -2,15 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
-  BadgeCheck,
   Building2,
   Eye,
   EyeOff,
-  FileText,
   KeyRound,
   Lock,
   Mail,
   ShieldCheck,
+  User,
   UserCheck
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +29,12 @@ interface AuthStatusResponse {
   ssoProvider: string;
   mockEmployeeAuthEnabled: boolean;
 }
+
+const INPUT_BASE =
+  'w-full h-[42px] rounded-lg border text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white';
+
+const PRIMARY_BTN =
+  'w-full h-[46px] inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-[#185fa8] hover:bg-[#134e8b] active:bg-[#0f4074] text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const LoginPage: React.FC = () => {
   const { currentUser, loginWithCredentials, activateAccount } = useAuth();
@@ -93,12 +98,16 @@ export const LoginPage: React.FC = () => {
     setView('signin');
     setError(null);
     setFieldErrors({});
-    setInfoMessage(signedOut ? 'You have signed out safely.' : null);
+    if (signedOut) {
+      setInfoMessage('You have signed out safely.');
+      // Clear React Router location state so a refresh or revisit never re-shows the sign-out banner
+      navigate(location.pathname, { replace: true, state: null });
+    }
 
     apiFetch<AuthStatusResponse>('/auth/status')
       .then((res) => setAuthStatus(res))
       .catch(() => undefined);
-  }, [currentUser, navigate, signedOut]);
+  }, [currentUser, location.pathname, navigate, signedOut]);
 
   useEffect(() => {
     const onPageShow = () => {
@@ -171,11 +180,11 @@ export const LoginPage: React.FC = () => {
         view === 'activate-challenge'
           ? { activationToken, newPassword, confirmPassword }
           : {
-              employeeId: employeeId.trim(),
-              temporaryPassword,
-              newPassword,
-              confirmPassword
-            }
+            employeeId: employeeId.trim(),
+            temporaryPassword,
+            newPassword,
+            confirmPassword
+          }
       );
       navigate('/dashboard', { replace: true });
     } catch (err) {
@@ -258,30 +267,65 @@ export const LoginPage: React.FC = () => {
   const isSsoMode = authStatus?.authMode === 'sso-oidc';
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-slate-900 flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="max-w-md w-full bg-white rounded-xl shadow-2xl border border-slate-200/80 overflow-hidden">
-        {/* Corporate Deep Navy Header */}
-        <div className="bg-navy-900 px-6 py-6 text-white border-b border-navy-800">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-lg bg-white/10 ring-1 ring-white/15 flex items-center justify-center shrink-0">
-              <FileText className="w-5 h-5 text-blue-200" />
+    <div className="relative min-h-screen bg-gradient-to-br from-[#f6fafe] via-[#edf4fc] to-[#e2eefb] flex flex-col items-center justify-center px-4 py-6 sm:px-6 overflow-hidden">
+      {/* Subtle Light-Blue Wave Accents */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 320"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute bottom-0 left-0 w-full h-44 sm:h-56 text-[#cfe2f8]/60"
+      >
+        <path
+          fill="currentColor"
+          d="M0,192L60,181.3C120,171,240,149,360,160C480,171,600,213,720,218.7C840,224,960,192,1080,170.7C1200,149,1320,139,1380,133.3L1440,128L1440,320L1380,320C1320,320,1200,320,1080,320C960,320,840,320,720,320C600,320,480,320,360,320C240,320,120,320,60,320L0,320Z"
+        />
+      </svg>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 320"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute bottom-0 left-0 w-full h-32 sm:h-40 text-[#bdd7f5]/45"
+      >
+        <path
+          fill="currentColor"
+          d="M0,256L80,240C160,224,320,192,480,197.3C640,203,800,245,960,250.7C1120,256,1280,224,1360,208L1440,192L1440,320L1360,320C1280,320,1120,320,960,320C800,320,640,320,480,320C320,320,160,320,80,320L0,320Z"
+        />
+      </svg>
+
+      <main className="relative z-10 w-full max-w-[515px] bg-white rounded-2xl border border-[#c7ddf5] shadow-[0_12px_36px_-10px_rgba(15,39,68,0.12)] overflow-hidden">
+        {/* Subtle Corporate Accent Line */}
+        <div
+          className="h-1 w-full bg-gradient-to-r from-[#0f4c81] via-[#1b6bb5] to-[#60a5fa]"
+          aria-hidden="true"
+        />
+
+        {/* Compact TIEI Corporate Header */}
+        <header className="px-6 py-3.5 sm:px-7 sm:py-4 bg-white border-b border-blue-100">
+          <div className="flex items-center gap-4">
+            <div className="w-[144px] sm:w-[164px] h-[36px] sm:h-[40px] overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/TIEI_Logo.png"
+                alt="TIEI India Logo"
+                className="w-[216px] sm:w-[246px] max-w-none h-auto object-contain select-none"
+              />
             </div>
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-200">
-                Standard Form Ref: DMR1213
-              </div>
-              <h1 className="text-lg font-bold tracking-tight leading-snug mt-0.5 text-white">
-                GPS Part Spec Change &amp; Change Point Information Sheet
+            <div className="h-9 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold tracking-tight text-navy-900 leading-tight">
+                DMR Portal
               </h1>
+              <p className="text-xs font-medium tracking-wide text-slate-500 mt-0.5">
+                General Part Store
+              </p>
             </div>
           </div>
-        </div>
+        </header>
 
-        <div className="p-6 sm:p-7 space-y-5">
+        <div className="px-6 py-3.5 sm:px-7 sm:py-4 space-y-3">
           {error && (
             <div
               role="alert"
-              className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 leading-snug"
+              className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 leading-snug"
             >
               {error}
             </div>
@@ -290,7 +334,7 @@ export const LoginPage: React.FC = () => {
           {infoMessage && (
             <div
               role="status"
-              className="p-3.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-navy-900 leading-relaxed"
+              className="p-3 rounded-lg bg-blue-50/80 border border-blue-200 text-xs text-navy-900 leading-relaxed"
             >
               {infoMessage}
             </div>
@@ -300,15 +344,15 @@ export const LoginPage: React.FC = () => {
           {isSsoMode ? (
             <div className="space-y-4">
               <div>
-                <h2 className="text-base font-bold text-navy-900 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-navy-700" />
+                <h2 className="text-[15px] font-bold text-navy-900 flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-[#185fa8]" />
                   Enterprise Single Sign-On
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-0.5">
                   Sign in with your organization&apos;s approved identity provider.
                 </p>
               </div>
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
                 <div className="font-semibold text-navy-900">{authStatus?.ssoProvider}</div>
                 <p>
                   {authStatus?.productionAuthConnected
@@ -319,7 +363,7 @@ export const LoginPage: React.FC = () => {
               <button
                 type="button"
                 disabled={!authStatus?.productionAuthConnected}
-                className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className={PRIMARY_BTN}
               >
                 <ShieldCheck className="w-4 h-4" />
                 Sign In with Company SSO
@@ -331,60 +375,70 @@ export const LoginPage: React.FC = () => {
               {view === 'signin' && (
                 <form
                   onSubmit={handleSignIn}
-                  className="space-y-4"
+                  className="space-y-3"
                   autoComplete="off"
                   noValidate
                 >
                   <div>
-                    <h2 className="text-base font-bold text-navy-900">Employee Sign In</h2>
+                    <h2 className="text-base font-bold text-navy-900 tracking-tight">
+                      Employee Sign In
+                    </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Enter your Employee ID and password to access the portal.
-                    </p>
+                      Enter your Employee ID and password to access the portal.                   </p>
                   </div>
 
                   <div>
                     <label
                       htmlFor="login-employee-id"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold tracking-wide text-slate-700 mb-1"
                     >
                       Employee ID <span className="text-red-600">*</span>
                     </label>
-                    <input
-                      id="login-employee-id"
-                      name="employeeId"
-                      type="text"
-                      autoComplete="off"
-                      value={employeeId}
-                      onChange={(e) => setEmployeeId(e.target.value)}
-                      placeholder="Enter Employee ID"
-                      className={`w-full h-10 rounded-lg border px-3.5 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                        fieldErrors.employeeId
-                          ? 'border-red-500 bg-red-50/50'
-                          : 'border-slate-300 bg-white'
-                      }`}
-                    />
+                    <div className="relative">
+                      <User
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="login-employee-id"
+                        name="employeeId"
+                        type="text"
+                        autoComplete="off"
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="Enter Employee ID"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 ${fieldErrors.employeeId
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
+                      />
+                    </div>
                     {fieldErrors.employeeId && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors.employeeId}</p>
                     )}
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center justify-between mb-1">
                       <label
                         htmlFor="login-password"
-                        className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                        className="block text-xs font-semibold tracking-wide text-slate-700"
                       >
                         Password <span className="text-red-600">*</span>
                       </label>
                       <button
                         type="button"
                         onClick={() => switchView('forgot-password')}
-                        className="text-xs font-semibold text-navy-700 hover:text-navy-900 hover:underline"
+                        className="text-xs font-semibold text-[#185fa8] hover:text-navy-900 hover:underline focus:outline-none focus:underline"
                       >
                         Forgot Password?
                       </button>
                     </div>
                     <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         id="login-password"
                         name="password"
@@ -393,17 +447,16 @@ export const LoginPage: React.FC = () => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter your password"
-                        className={`w-full h-10 rounded-lg border pl-3.5 pr-10 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                          fieldErrors.password
-                            ? 'border-red-500 bg-red-50/50'
-                            : 'border-slate-300 bg-white'
-                        }`}
+                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors.password
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5 rounded"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       >
                         {showPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -417,17 +470,12 @@ export const LoginPage: React.FC = () => {
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-                  >
-                    <Lock className="w-4 h-4" />
+                  <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
                     {submitting ? 'Signing In...' : 'Sign In'}
                   </button>
 
-                  <div className="pt-3.5 border-t border-slate-200 flex items-center justify-between text-xs">
-                    <span className="text-slate-600">First time signing in?</span>
+                  <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-500">First time signing in?</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -436,10 +484,10 @@ export const LoginPage: React.FC = () => {
                         setConfirmPassword('');
                         switchView('activate-direct');
                       }}
-                      className="font-semibold text-navy-700 hover:text-navy-900 hover:underline inline-flex items-center gap-1"
+                      className="font-semibold text-[#185fa8] hover:text-navy-900 hover:underline inline-flex items-center gap-1 focus:outline-none focus:underline"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
-                      First-time account activation
+                      First-time Account Activation
                     </button>
                   </div>
                 </form>
@@ -454,7 +502,7 @@ export const LoginPage: React.FC = () => {
                   noValidate
                 >
                   <div>
-                    <h2 className="text-base font-bold text-navy-900">
+                    <h2 className="text-[15px] font-bold text-navy-900">
                       First-Time Account Activation
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -469,29 +517,39 @@ export const LoginPage: React.FC = () => {
                       <div>
                         <label
                           htmlFor="act-employee-id"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
                           Employee ID
                         </label>
-                        <input
-                          id="act-employee-id"
-                          type="text"
-                          autoComplete="off"
-                          value={employeeId}
-                          onChange={(e) => setEmployeeId(e.target.value)}
-                          placeholder="Enter Employee ID"
-                          className="w-full h-10 rounded-lg border border-slate-300 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
-                        />
+                        <div className="relative">
+                          <User
+                            className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="act-employee-id"
+                            type="text"
+                            autoComplete="off"
+                            value={employeeId}
+                            onChange={(e) => setEmployeeId(e.target.value)}
+                            placeholder="Enter Employee ID"
+                            className={`${INPUT_BASE} pl-10 pr-3.5 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                          />
+                        </div>
                       </div>
 
                       <div>
                         <label
                           htmlFor="act-temp-password"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
                           Temporary Password
                         </label>
                         <div className="relative">
+                          <Lock
+                            className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                            aria-hidden="true"
+                          />
                           <input
                             id="act-temp-password"
                             type={showTempPassword ? 'text' : 'password'}
@@ -499,7 +557,7 @@ export const LoginPage: React.FC = () => {
                             value={temporaryPassword}
                             onChange={(e) => setTemporaryPassword(e.target.value)}
                             placeholder="Enter your temporary password"
-                            className="w-full h-10 rounded-lg border border-slate-300 pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
+                            className={`${INPUT_BASE} pl-10 pr-10 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
                           />
                           <button
                             type="button"
@@ -507,7 +565,7 @@ export const LoginPage: React.FC = () => {
                             aria-label={
                               showTempPassword ? 'Hide temporary password' : 'Show temporary password'
                             }
-                            className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
                           >
                             {showTempPassword ? (
                               <EyeOff className="w-4 h-4" />
@@ -523,11 +581,15 @@ export const LoginPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="act-new-password"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       New Individual Password
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         id="act-new-password"
                         type={showNewPassword ? 'text' : 'password'}
@@ -535,15 +597,16 @@ export const LoginPage: React.FC = () => {
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="At least 8 chars, letters & numbers"
-                        className={`w-full h-10 rounded-lg border pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                          fieldErrors['newPassword'] ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                        }`}
+                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['newPassword']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowNewPassword((p) => !p)}
                         aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
                       >
                         {showNewPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -560,11 +623,15 @@ export const LoginPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="act-confirm-password"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Confirm New Password
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         id="act-confirm-password"
                         type={showConfirmPassword ? 'text' : 'password'}
@@ -572,11 +639,10 @@ export const LoginPage: React.FC = () => {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
-                        className={`w-full h-10 rounded-lg border pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                          fieldErrors['confirmPassword']
-                            ? 'border-red-500 bg-red-50'
-                            : 'border-slate-300'
-                        }`}
+                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['confirmPassword']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
                       />
                       <button
                         type="button"
@@ -584,7 +650,7 @@ export const LoginPage: React.FC = () => {
                         aria-label={
                           showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
                         }
-                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
                       >
                         {showConfirmPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -598,11 +664,7 @@ export const LoginPage: React.FC = () => {
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
-                  >
+                  <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
                     <ShieldCheck className="w-4 h-4" />
                     {submitting ? 'Activating Account...' : 'Activate Account & Sign In'}
                   </button>
@@ -610,7 +672,7 @@ export const LoginPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => switchView('signin')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-900"
+                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-900 pt-1"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     Back to Sign In
@@ -627,7 +689,7 @@ export const LoginPage: React.FC = () => {
                   noValidate
                 >
                   <div>
-                    <h2 className="text-base font-bold text-navy-900">Forgot Password</h2>
+                    <h2 className="text-[15px] font-bold text-navy-900">Forgot Password</h2>
                     <p className="text-xs text-slate-500 mt-0.5">
                       Enter your Employee ID to generate a password reset verification code.
                     </p>
@@ -636,31 +698,33 @@ export const LoginPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="fp-employee-id"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Employee ID
                     </label>
-                    <input
-                      id="fp-employee-id"
-                      type="text"
-                      autoComplete="off"
-                      value={employeeId}
-                      onChange={(e) => setEmployeeId(e.target.value)}
-                      placeholder="Enter Employee ID"
-                      className="w-full h-10 rounded-lg border border-slate-300 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
-                    />
+                    <div className="relative">
+                      <User
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="fp-employee-id"
+                        type="text"
+                        autoComplete="off"
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="Enter Employee ID"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                      />
+                    </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
-                  >
+                  <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
                     <Mail className="w-4 h-4" />
                     {submitting ? 'Generating...' : 'Send Reset Verification'}
                   </button>
 
-                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between text-xs pt-3 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => switchView('signin')}
@@ -671,7 +735,7 @@ export const LoginPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => switchView('reset-password')}
-                      className="font-semibold text-navy-700 hover:underline"
+                      className="font-semibold text-[#185fa8] hover:text-navy-900 hover:underline"
                     >
                       Already have a code?
                     </button>
@@ -688,7 +752,7 @@ export const LoginPage: React.FC = () => {
                   noValidate
                 >
                   <div>
-                    <h2 className="text-base font-bold text-navy-900">Reset Password</h2>
+                    <h2 className="text-[15px] font-bold text-navy-900">Reset Password</h2>
                     <p className="text-xs text-slate-500 mt-0.5">
                       Enter your verification code and set a new individual password.
                     </p>
@@ -703,13 +767,13 @@ export const LoginPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={handleLoadDevPreviews}
-                          className="font-semibold text-navy-700 hover:underline"
+                          className="font-semibold text-[#185fa8] hover:underline"
                         >
                           View Reset Log
                         </button>
                       </div>
                       {showDevPreviews && (
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto border-t border-slate-200 pt-2">
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto border-t border-slate-200 pt-2">
                           {devResetPreviews.length === 0 ? (
                             <p className="text-slate-500">No password reset logs yet.</p>
                           ) : (
@@ -731,46 +795,62 @@ export const LoginPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="rp-employee-id"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Employee ID
                     </label>
-                    <input
-                      id="rp-employee-id"
-                      type="text"
-                      autoComplete="off"
-                      value={employeeId}
-                      onChange={(e) => setEmployeeId(e.target.value)}
-                      className="w-full h-10 rounded-lg border border-slate-300 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
-                    />
+                    <div className="relative">
+                      <User
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="rp-employee-id"
+                        type="text"
+                        autoComplete="off"
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        className={`${INPUT_BASE} pl-10 pr-3.5 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label
                       htmlFor="rp-code"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Verification Code
                     </label>
-                    <input
-                      id="rp-code"
-                      type="text"
-                      autoComplete="off"
-                      value={verificationCode}
-                      onChange={(e) => setVerificationCode(e.target.value)}
-                      placeholder="Enter 8-character code"
-                      className="w-full h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
-                    />
+                    <div className="relative">
+                      <KeyRound
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="rp-code"
+                        type="text"
+                        autoComplete="off"
+                        value={verificationCode}
+                        onChange={(e) => setVerificationCode(e.target.value)}
+                        placeholder="Enter 8-character code"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 font-mono uppercase border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                      />
+                    </div>
                   </div>
 
                   <div>
                     <label
                       htmlFor="rp-new-password"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       New Password
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         id="rp-new-password"
                         type={showNewPassword ? 'text' : 'password'}
@@ -778,15 +858,16 @@ export const LoginPage: React.FC = () => {
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="At least 8 chars, letters & numbers"
-                        className={`w-full h-10 rounded-lg border pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                          fieldErrors['newPassword'] ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                        }`}
+                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['newPassword']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowNewPassword((p) => !p)}
                         aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
                       >
                         {showNewPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -803,11 +884,15 @@ export const LoginPage: React.FC = () => {
                   <div>
                     <label
                       htmlFor="rp-confirm-password"
-                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Confirm New Password
                     </label>
                     <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
                       <input
                         id="rp-confirm-password"
                         type={showConfirmPassword ? 'text' : 'password'}
@@ -815,11 +900,10 @@ export const LoginPage: React.FC = () => {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
-                        className={`w-full h-10 rounded-lg border pl-3.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600 ${
-                          fieldErrors['confirmPassword']
-                            ? 'border-red-500 bg-red-50'
-                            : 'border-slate-300'
-                        }`}
+                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['confirmPassword']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
                       />
                       <button
                         type="button"
@@ -827,7 +911,7 @@ export const LoginPage: React.FC = () => {
                         aria-label={
                           showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
                         }
-                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-navy-800 p-0.5"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
                       >
                         {showConfirmPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -841,11 +925,7 @@ export const LoginPage: React.FC = () => {
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold transition-colors disabled:opacity-50"
-                  >
+                  <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
                     <KeyRound className="w-4 h-4" />
                     {submitting ? 'Resetting Password...' : 'Reset Password'}
                   </button>
@@ -853,7 +933,7 @@ export const LoginPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => switchView('signin')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-900"
+                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-900 pt-1"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
                   </button>
@@ -863,17 +943,11 @@ export const LoginPage: React.FC = () => {
           )}
         </div>
 
-        {/* Clean Development / Auth Separation Footer */}
-        <div className="bg-slate-50 border-t border-slate-200 px-6 py-3 flex items-center justify-between text-[11px] text-slate-500">
-          <span className="inline-flex items-center gap-1.5">
-            <BadgeCheck className="w-3.5 h-3.5 text-navy-600" />
-            {authStatus?.productionAuthConnected
-              ? 'Enterprise SSO Connected'
-              : 'Local Development Authentication'}
-          </span>
-          <span>DMR1213 Portal</span>
-        </div>
-      </div>
+        {/* Compact Footer Strip */}
+        <footer className="bg-slate-50 border-t border-blue-100/90 px-6 py-2.5 sm:px-7 text-center text-[11px] font-medium tracking-wide text-slate-500">
+          GPS Design Modification Request
+        </footer>
+      </main>
     </div>
   );
 };

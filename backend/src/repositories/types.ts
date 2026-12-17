@@ -1,5 +1,6 @@
 import {
   ApprovalMappingRecord,
+  ApprovalPolicy,
   ApprovalStageRecordDto,
   AuditEventRecord,
   AuthCredentialRecord,
@@ -100,8 +101,12 @@ export interface IDataRepository {
       deptManagerId: string;
       deptHodId: string;
       gpsTlGlId: string;
+      gpsTlGlIds?: string[];
       gpsDmId: string;
       gpsHodId: string;
+      gpsHodIds?: string[];
+      stage3ApprovalPolicy?: ApprovalPolicy;
+      stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord>;
 
@@ -125,7 +130,21 @@ export interface IDataRepository {
   updateApprovalStage(
     requestId: string,
     stageNumber: number,
-    patch: Partial<Pick<ApprovalStageRecordDto, 'status' | 'actedById' | 'decision' | 'comments' | 'actedAt' | 'assignedApproverId'>>
+    patch: Partial<
+      Pick<
+        ApprovalStageRecordDto,
+        | 'status'
+        | 'actedById'
+        | 'actedByEmployeeCode'
+        | 'actedByRole'
+        | 'decision'
+        | 'comments'
+        | 'actedAt'
+        | 'assignedApproverId'
+        | 'assignedApproverIds'
+        | 'stageApprovals'
+      >
+    >
   ): Promise<ApprovalStageRecordDto>;
 
   // Notifications

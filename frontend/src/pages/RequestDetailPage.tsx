@@ -6,21 +6,42 @@ import {
   XCircle,
   Clock,
   History,
-  Mail,
   FileText,
   Edit3,
   AlertCircle,
   MinusCircle,
-  Download
+  Download,
+  Table2
 } from 'lucide-react';
-import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { formatChangeNoDisplay, RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
+import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, downloadRequestPdf } from '../services/apiClient';
-import { AuditEvent, ChangeRequest, NotificationLog } from '../types';
+import { AuditEvent, ChangeRequest } from '../types';
 
-type DetailTab = 'details' | 'timeline' | 'audit' | 'notifications';
+type DetailTab = 'details' | 'timeline' | 'audit';
+
+function getRequestTypeBadge(type: string | null | undefined): {
+  pillClasses: string;
+  dotClasses: string;
+} {
+  if (type === 'Change') {
+    return {
+      pillClasses: 'bg-blue-50 text-[#0f4c81] border-blue-200/90',
+      dotClasses: 'bg-[#185fa8]'
+    };
+  }
+  if (type === 'Disuse') {
+    return {
+      pillClasses: 'bg-amber-50 text-amber-800 border-amber-200/90',
+      dotClasses: 'bg-amber-600'
+    };
+  }
+  return {
+    pillClasses: 'bg-slate-100 text-slate-600 border-slate-200',
+    dotClasses: 'bg-slate-400'
+  };
+}
 
 export const RequestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -31,7 +52,6 @@ export const RequestDetailPage: React.FC = () => {
 
   const [request, setRequest] = useState<ChangeRequest | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
-  const [notifications, setNotifications] = useState<NotificationLog[]>([]);
   const [activeTab, setActiveTab] = useState<DetailTab>('details');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,16 +69,12 @@ export const RequestDetailPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [reqRes, auditRes, notifRes] = await Promise.all([
+      const [reqRes, auditRes] = await Promise.all([
         apiFetch<{ request: ChangeRequest }>(`/requests/${id}`),
-        apiFetch<{ events: AuditEvent[] }>(`/audit-events?requestId=${encodeURIComponent(id)}`),
-        apiFetch<{ notifications: NotificationLog[] }>(
-          `/notifications?requestId=${encodeURIComponent(id)}`
-        )
+        apiFetch<{ events: AuditEvent[] }>(`/audit-events?requestId=${encodeURIComponent(id)}`)
       ]);
       setRequest(reqRes.request);
       setAuditEvents(auditRes.events);
-      setNotifications(notifRes.notifications);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request details');
     } finally {
@@ -73,10 +89,23 @@ export const RequestDetailPage: React.FC = () => {
   const activeStage = request?.approvalStages.find(
     (s) => s.stageNumber === request.currentStage && s.status === 'PENDING'
   );
+  const activeStageEligibleIds = activeStage
+    ? activeStage.assignedApproverIds && activeStage.assignedApproverIds.length > 0
+      ? activeStage.assignedApproverIds
+      : activeStage.assignedApproverId
+      ? [activeStage.assignedApproverId]
+      : []
+    : [];
+  const hasCurrentUserApprovedStage = Boolean(
+    currentUser?.id &&
+      activeStage?.approvalPolicy === 'ALL_REQUIRED' &&
+      activeStage.stageApprovals?.some((a) => a.actorId === currentUser.id)
+  );
   const canCurrentUserAct =
     request?.status === 'IN_APPROVAL' &&
     Boolean(activeStage) &&
-    activeStage?.assignedApproverId === currentUser?.id;
+    Boolean(currentUser?.id && activeStageEligibleIds.includes(currentUser.id)) &&
+    !hasCurrentUserApprovedStage;
 
   const handleOpenDecision = (mode: 'approve' | 'reject') => {
     setActionError(null);
@@ -129,8 +158,8 @@ export const RequestDetailPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-card">
-        <div className="w-7 h-7 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-3" />
+      <div className="bg-white border border-navy-200/80 rounded-xl p-10 text-center shadow-[0_4px_16px_-4px_rgba(10,22,45,0.08)]">
+        <div className="w-6 h-6 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-2.5" />
         <p className="text-sm font-medium text-slate-600">Loading request details...</p>
       </div>
     );
@@ -142,13 +171,14 @@ export const RequestDetailPage: React.FC = () => {
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-navy-900 hover:bg-slate-50 transition-colors"
         >
-          <ArrowLeft className="w-4 h-4" /> Back
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back
         </button>
         <div
           role="alert"
-          className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-card"
+          className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
         >
           {error || 'Request not found'}
         </div>
@@ -156,72 +186,107 @@ export const RequestDetailPage: React.FC = () => {
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Executive Header Card */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-card px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start sm:items-center gap-3.5">
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back
-          </button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-xl font-bold font-mono text-navy-900 tracking-tight">
-                {formatChangeNoDisplay(request.status, request.changeNo)}
-              </h2>
-              <RequestStatusBadge
-                status={request.status}
-                currentStage={request.currentStage}
-                approvalStages={request.approvalStages}
-              />
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Requester: <span className="font-semibold text-slate-700">{request.requesterName}</span>{' '}
-              ({request.requesterDepartmentName}) &bull; PIC Email:{' '}
-              <span className="font-mono">{request.requesterPicEmail}</span>
-              {!request.changeNo && (
-                <>
-                  {' '}
-                  &bull; Reference ID: <span className="font-mono">{request.id}</span>
-                </>
-              )}
-            </p>
-          </div>
-        </div>
+  const typeBadge = getRequestTypeBadge(request.requestType);
+  const tabs: Array<{ key: DetailTab; label: string; count?: number; icon: React.ElementType }> = [
+    { key: 'details', label: 'Request Details', icon: FileText },
+    { key: 'timeline', label: 'Approval Timeline', icon: Clock },
+    { key: 'audit', label: 'Audit History', count: auditEvents.length, icon: History }
+  ];
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            disabled={downloadingPdf}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-navy-700 bg-white hover:bg-navy-50 text-navy-800 text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-          >
-            <Download className="w-4 h-4" />
-            {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
-          </button>
-          {canCreateRequest &&
-            (request.status === 'DRAFT' || request.status === 'RETURNED_FOR_CORRECTION') &&
-            request.requesterId === currentUser?.id && (
-              <Link
-                to={`/requests/${request.id}/edit`}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-sm font-semibold shadow-sm transition-colors"
-              >
-                <Edit3 className="w-4 h-4" />
-                Edit Draft
-              </Link>
-            )}
+  return (
+    <div className="space-y-4">
+      {/* Compact Navigation, Tabs & Action Toolbar */}
+      <div className="bg-gradient-to-r from-[#eef5fe] via-[#f7faff] to-white rounded-xl border border-blue-200/90 shadow-[0_3px_12px_-4px_rgba(10,35,75,0.1)] overflow-hidden">
+        <div
+          className="h-[3px] w-full bg-gradient-to-r from-[#0a234b] via-[#185fa8] to-[#0d9488]"
+          aria-hidden="true"
+        />
+        <div className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-blue-200 text-[#0f4c81] hover:bg-blue-50 hover:border-blue-300 text-xs font-semibold shadow-sm transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+
+            <div className="h-5 w-px bg-blue-200/80 hidden sm:block shrink-0" aria-hidden="true" />
+
+            <div
+              role="tablist"
+              aria-label="Request views"
+              className="flex flex-wrap sm:grid sm:grid-cols-3 sm:flex-1 sm:max-w-[560px] items-center gap-1 p-[3px] rounded-lg bg-white/90 border border-blue-200/80 shadow-sm"
+            >
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`h-[30px] inline-flex items-center justify-center gap-1.5 px-3 rounded-md text-xs sm:text-[13px] font-semibold border whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#eef5fe] text-[#0f4c81] border-blue-200/90 shadow-sm'
+                        : 'bg-transparent text-slate-600 border-transparent hover:text-[#0f4c81] hover:bg-blue-50/50'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        active ? 'text-[#185fa8]' : 'text-slate-400'
+                      }`}
+                    />
+                    <span>{tab.label}</span>
+                    {typeof tab.count === 'number' && (
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
+                          active
+                            ? 'bg-[#185fa8]/15 text-[#0f4c81]'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/70'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canCreateRequest &&
+              (request.status === 'DRAFT' || request.status === 'RETURNED_FOR_CORRECTION') &&
+              request.requesterId === currentUser?.id && (
+                <Link
+                  to={`/requests/${request.id}/edit`}
+                  className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-[#0f4c81] text-xs font-semibold shadow-sm transition-colors"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Draft
+                </Link>
+              )}
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={downloadingPdf}
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
+            </button>
+          </div>
         </div>
       </div>
 
       {pdfError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-card"
+          className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
         >
           <span className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -238,222 +303,265 @@ export const RequestDetailPage: React.FC = () => {
       )}
 
       {justSubmitted && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-card">
-          <strong>Request Submitted:</strong> A local notification log was recorded for{' '}
-          <span className="font-mono">{request.requesterPicEmail}</span> (no real email sent) and
-          Stage 1 approval was routed to{' '}
-          <strong>{activeStage?.assignedApproverName ?? "Requester's Department Manager"}</strong>.
-          The final Change No. will be generated upon Stage 3 (GPS Department TL/GL) approval.
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-sm">
+          <strong>Request Submitted:</strong> Notification recorded for{' '}
+          <span className="font-mono">{request.requesterPicEmail}</span> and Stage 1 approval routed
+          to <strong>{activeStage?.assignedApproverName ?? "Requester's Department Manager"}</strong>.
+          The official Change No. will be generated upon Stage 3 (GPS Department TL/GL) approval.
         </div>
       )}
 
-      {/* Approver Action Panel (strictly visible when current user owns active stage) */}
-      {canCurrentUserAct && activeStage && (
-        <section className="bg-blue-50/70 border-2 border-navy-700 rounded-xl p-5 shadow-card space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-navy-800 text-white mb-1">
-                Approval Decision Required
-              </span>
-              <h3 className="text-base font-bold text-navy-900">
-                Stage {activeStage.stageNumber} — {activeStage.stageName}
-              </h3>
-              <p className="text-xs text-slate-700 mt-0.5">
-                Assigned Role: <strong>{activeStage.expectedRoleLabel}</strong> ({currentUser?.displayName})
-              </p>
-            </div>
-          </div>
-
-          {actionError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{actionError}</span>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="approver-comments" className="block text-xs font-semibold text-navy-900 mb-1.5">
-              Review Comments{' '}
-              <span className="text-slate-500 font-normal">
-                (Optional for approval, mandatory for rejection)
-              </span>
-            </label>
-            <textarea
-              id="approver-comments"
-              rows={2}
-              value={comments}
-              onChange={(e) => setComments(e.target.value)}
-              placeholder="Enter approval remarks or rejection reason..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-600/20 focus:border-navy-600"
-            />
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => handleOpenDecision('reject')}
-              disabled={actionLoading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-            >
-              <XCircle className="w-4 h-4" />
-              Reject Request
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenDecision('approve')}
-              disabled={actionLoading}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              Approve Stage {activeStage.stageNumber}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Screen Navigation Tabs */}
-      <div className="border-b border-slate-200 flex gap-1 overflow-x-auto bg-white rounded-t-xl px-2 pt-2 shadow-card">
-        {[
-          { key: 'details', label: 'Request Details', icon: FileText },
-          { key: 'timeline', label: 'Approval Timeline (5 Stages)', icon: Clock },
-          { key: 'audit', label: `Audit History (${auditEvents.length})`, icon: History },
-          { key: 'notifications', label: `Notification Logs (${notifications.length})`, icon: Mail }
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key as DetailTab)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
-                active
-                  ? 'border-navy-800 text-navy-900 bg-navy-50/50 rounded-t-lg'
-                  : 'border-transparent text-slate-600 hover:text-navy-900 hover:bg-slate-50 rounded-t-lg'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
       {/* Tab 1: Request Details */}
       {activeTab === 'details' && (
-        <div className="space-y-6">
-          <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-            <div className="px-6 py-3.5 bg-navy-900 text-white">
-              <h3 className="text-sm font-semibold">Specification Change Information</h3>
+        <div className="space-y-4">
+          <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+            <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                </div>
+                <h3 className="text-sm font-bold tracking-tight">
+                  1. Specification Change Information
+                </h3>
+              </div>
+              <div className="bg-white/95 rounded-lg px-2.5 py-1 border border-white/40 shadow-sm">
+                <RequestStatusBadge
+                  status={request.status}
+                  currentStage={request.currentStage}
+                  approvalStages={request.approvalStages}
+                />
+              </div>
             </div>
-            <dl className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-sm">
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Change No.
-                </dt>
-                <dd className="mt-1 font-mono font-semibold text-navy-900">
-                  {request.changeNo || 'Auto-generated after GPS TL/GL approval'}
-                </dd>
+
+            <div className="p-4 sm:p-5 space-y-4 bg-white">
+              {/* Type & Change Number */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                <div className="md:col-span-4 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                    1. Type
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 flex items-center">
+                    {request.requestType ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeBadge.pillClasses}`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${typeBadge.dotClasses}`}
+                          aria-hidden="true"
+                        />
+                        {request.requestType}
+                      </span>
+                    ) : (
+                      <span className="text-sm font-medium text-slate-800">—</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md:col-span-8 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                    Change Number
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50/90 px-3 flex items-center">
+                    {request.changeNo ? (
+                      <span className="font-mono text-sm font-bold text-navy-900">
+                        {request.changeNo}
+                      </span>
+                    ) : (
+                      <span className="text-xs sm:text-sm font-medium text-slate-500">
+                        Auto-generated after GPS TL/GL approval
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Type
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">{request.requestType || '—'}</dd>
+
+              {/* 2. Content (Division, Line, Operation) */}
+              <div
+                role="group"
+                aria-labelledby="detail-content-heading"
+                className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.03)]"
+              >
+                <div className="px-4 py-2.5 bg-[#edf4fb] border-b border-blue-200/70">
+                  <span
+                    id="detail-content-heading"
+                    className="block text-xs font-bold uppercase tracking-[0.06em] text-[#0f2b5c]"
+                  >
+                    2. Content
+                  </span>
+                </div>
+
+                <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                      Division
+                    </span>
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                      {request.locationDivision || '—'}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                      Line
+                    </span>
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                      {request.line || '—'}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                      Operation
+                    </span>
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                      {request.operation || '—'}
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Location / Division
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">{request.locationDivision || '—'}</dd>
+
+              {/* 3. Purpose and 4. Changing Point (stacked full-width, compact height) */}
+              <div className="space-y-3.5">
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                    3. Purpose
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                    {request.purpose || '—'}
+                    {request.purpose === 'Other' && request.purposeOtherDetail
+                      ? ` — ${request.purposeOtherDetail}`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                    4. Changing Point
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-900 flex items-center break-words">
+                    {request.changingPoint || '—'}
+                  </div>
+                </div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Line
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">{request.line || '—'}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Operation
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">{request.operation || '—'}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Purpose
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">
-                  {request.purpose || '—'}
-                  {request.purpose === 'Other' && request.purposeOtherDetail
-                    ? ` — ${request.purposeOtherDetail}`
-                    : ''}
-                </dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Changing Point <span className="text-red-600">*</span>
-                </dt>
-                <dd className="mt-1 font-semibold text-navy-900">{request.changingPoint || '—'}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Requester&apos;s Department
-                </dt>
-                <dd className="mt-1 font-medium text-slate-800">
-                  {request.requesterDepartmentName}
-                </dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/70">
-                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Requester&apos;s PIC Email ID
-                </dt>
-                <dd className="mt-1 font-mono text-xs text-slate-800">
-                  {request.requesterPicEmail}
-                </dd>
-              </div>
-            </dl>
+            </div>
           </section>
 
-          <section className="bg-white rounded-xl border border-slate-200 shadow-card p-6">
-            <ChangePointTable
-              readOnly
-              rows={request.items.map((item) => ({
-                id: item.id,
-                slNo: item.slNo,
-                gpsPartNumber: item.gpsPartNumber,
-                itemDescriptionSpec: item.itemDescriptionSpec,
-                presentValue: item.presentValue,
-                proposedValue: item.proposedValue,
-                remarks: item.remarks ?? ''
-              }))}
-              onChange={() => undefined}
-            />
+          {/* 2. Change Point Information */}
+          <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+            <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white border-b border-blue-900/15 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                  <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </div>
+                <h3 className="text-sm font-bold tracking-tight">2. Change Point Information</h3>
+              </div>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white tabular-nums">
+                {request.items.length} {request.items.length === 1 ? 'Row' : 'Rows'}
+              </span>
+            </div>
+
+            <div className="overflow-x-auto bg-white">
+              <table className="w-full min-w-[920px] table-fixed divide-y divide-slate-200/80 text-sm">
+                <colgroup>
+                  <col className="w-[7%]" />
+                  <col className="w-[19%]" />
+                  <col className="w-[32%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[16%]" />
+                </colgroup>
+                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-[11.5px] font-semibold uppercase tracking-[0.03em] border-b border-[#D2E4EE]">
+                  <tr>
+                    <th className="px-2 py-3 text-center font-bold whitespace-nowrap">Sl. No.</th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">
+                      GPS Part Number
+                    </th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">
+                      Item Description &amp; Specification
+                    </th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Present</th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Proposed</th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/75 bg-white">
+                  {request.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">
+                        No Change Point Information rows recorded.
+                      </td>
+                    </tr>
+                  ) : (
+                    request.items.map((item, idx) => (
+                      <tr
+                        key={item.id ?? `${item.slNo}-${idx}`}
+                        className="bg-white hover:bg-[#f5f9fd] transition-colors"
+                      >
+                        <td className="px-2 py-3 align-middle text-center whitespace-nowrap">
+                          <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-blue-50 text-[#0f4c81] border border-blue-200/80 text-xs font-bold tabular-nums">
+                            {item.slNo ?? idx + 1}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 align-middle font-mono text-xs sm:text-[13px] font-semibold text-navy-900 break-words">
+                          {item.gpsPartNumber || '—'}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-[13px] text-slate-800 leading-snug break-words">
+                          {item.itemDescriptionSpec || '—'}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-[13px] text-slate-700 break-words">
+                          {item.presentValue || '—'}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-[13px] font-semibold text-navy-900 break-words">
+                          {item.proposedValue || '—'}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-[13px] text-slate-600 break-words">
+                          {item.remarks || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </section>
         </div>
       )}
 
       {/* Tab 2: 5-Stage Sequential Approval Timeline */}
       {activeTab === 'timeline' && (
-        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-          <div className="px-6 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Sequential Approval Timeline (Stages 1–5)</h3>
-            <span className="text-xs text-blue-200">
-              {request.submittedAt
-                ? `Submitted: ${new Date(request.submittedAt).toLocaleString()}`
-                : 'Not yet submitted'}
-            </span>
+        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              </div>
+              <h3 className="text-sm font-bold tracking-tight">
+                Sequential Approval Timeline (Stages 1–5)
+              </h3>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="bg-white/95 rounded-lg px-2.5 py-1 border border-white/40 shadow-sm">
+                <RequestStatusBadge
+                  status={request.status}
+                  currentStage={request.currentStage}
+                  approvalStages={request.approvalStages}
+                />
+              </div>
+              <span className="text-xs font-medium text-blue-100">
+                {request.submittedAt
+                  ? `Submitted: ${new Date(request.submittedAt).toLocaleString()}`
+                  : 'Not yet submitted'}
+              </span>
+            </div>
           </div>
 
           {request.status === 'FINAL_APPROVED' && (
-            <div className="mx-6 mt-5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+            <div className="mx-5 mt-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
-                  <strong>Final Approved:</strong> All 5 sequential approval stages completed and requester notification logged.
+                  <strong>Final Approved:</strong> All 5 sequential approval stages completed.
                 </span>
               </span>
               {request.finalApprovedAt && (
@@ -465,12 +573,12 @@ export const RequestDetailPage: React.FC = () => {
           )}
 
           {request.approvalStages.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="p-8 text-center text-sm text-slate-500">
               This request is still in <strong>Draft</strong> status. Submit the request to initiate
               the sequential approval timeline.
             </div>
           ) : (
-            <div className="p-6 space-y-4">
+            <div className="p-4 sm:p-5 space-y-3">
               {request.approvalStages.map((stage) => {
                 const isCurrent =
                   request.status === 'IN_APPROVAL' &&
@@ -489,52 +597,72 @@ export const RequestDetailPage: React.FC = () => {
                 return (
                   <div
                     key={stage.id}
-                    className={`rounded-xl border p-4 transition-colors ${
+                    className={`rounded-xl border p-3.5 transition-colors ${
                       isCurrent
-                        ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-300'
+                        ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-200'
                         : stage.status === 'REJECTED'
-                        ? 'border-red-300 bg-red-50/40'
+                        ? 'border-red-300 bg-red-50/35'
                         : stage.status === 'APPROVED'
-                        ? 'border-emerald-200 bg-emerald-50/20'
+                        ? 'border-teal-200 bg-teal-50/25'
                         : 'border-slate-200 bg-white'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <span
-                            className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${
+                            className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold shrink-0 ${
                               stage.status === 'APPROVED'
-                                ? 'bg-emerald-700 text-white'
+                                ? 'bg-[#0d9488] text-white'
                                 : stage.status === 'REJECTED'
-                                ? 'bg-red-700 text-white'
+                                ? 'bg-red-600 text-white'
                                 : isCurrent
-                                ? 'bg-blue-700 text-white'
-                                : 'bg-navy-900 text-white'
+                                ? 'bg-[#185fa8] text-white'
+                                : 'bg-slate-200 text-slate-700'
                             }`}
                           >
                             {stage.stageNumber}
                           </span>
                           <h4 className="text-sm font-bold text-navy-900 flex items-center gap-1.5">
-                            <StageIcon className="w-4 h-4 opacity-75" />
+                            <StageIcon className="w-4 h-4 opacity-75 shrink-0" />
                             {stage.stageName}
                           </h4>
                           <StageStatusBadge status={stage.status} />
                         </div>
-                        <p className="text-xs text-slate-600 mt-1.5 ml-9">
-                          Expected Role: <strong>{stage.expectedRoleLabel}</strong> &bull; Assigned:{' '}
-                          {stage.assignedApproverName ?? '—'} (
-                          <span className="font-mono">{stage.assignedApproverEmail ?? '—'}</span>)
+                        <p className="text-xs text-slate-600 mt-1.5 ml-8 break-words">
+                          Expected Role: <strong>{stage.expectedRoleLabel}</strong> &bull;{' '}
+                          {stage.assignedApprovers && stage.assignedApprovers.length > 1 ? (
+                            <>
+                              Eligible Approvers (
+                              {stage.approvalPolicy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'}):{' '}
+                              <span className="font-medium text-slate-800">
+                                {stage.assignedApprovers
+                                  .map((a) => `${a.displayName} (${a.employeeCode})`)
+                                  .join(', ')}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              Assigned: {stage.assignedApproverName ?? '—'} (
+                              <span className="font-mono">{stage.assignedApproverEmail ?? '—'}</span>
+                              )
+                            </>
+                          )}
                         </p>
                       </div>
 
-                      <div className="text-right text-xs text-slate-500">
+                      <div className="text-right text-xs text-slate-500 shrink-0">
                         {stage.actedAt ? (
                           <>
                             <div className="font-medium text-slate-700">
                               Acted by: {stage.actedByName ?? '—'}
+                              {stage.actedByEmployeeCode
+                                ? ` (${stage.actedByEmployeeCode}${
+                                    stage.actedByRole ? `, ${stage.actedByRole}` : ''
+                                  })`
+                                : ''}
                             </div>
-                            <div>{new Date(stage.actedAt).toLocaleString()}</div>
+                            <div className="tabular-nums">{new Date(stage.actedAt).toLocaleString()}</div>
                           </>
                         ) : (
                           <span>{stage.status === 'SKIPPED' ? 'Halted' : 'Awaiting turn'}</span>
@@ -542,8 +670,26 @@ export const RequestDetailPage: React.FC = () => {
                       </div>
                     </div>
 
+                    {stage.stageApprovals &&
+                      stage.stageApprovals.length > 0 &&
+                      stage.status === 'PENDING' && (
+                        <div className="mt-2.5 ml-8 p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-slate-700 space-y-1">
+                          <div className="font-semibold text-navy-900">
+                            Recorded Approvals ({stage.stageApprovals.length}/
+                            {stage.assignedApproverIds?.length ?? stage.stageApprovals.length}):
+                          </div>
+                          {stage.stageApprovals.map((entry) => (
+                            <div key={entry.actorId}>
+                              {entry.actorName} ({entry.actorEmployeeCode}, {entry.actorRole}) &mdash;{' '}
+                              {new Date(entry.actedAt).toLocaleString()}
+                              {entry.comments ? `: "${entry.comments}"` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                     {stage.comments && (
-                      <div className="mt-3 ml-9 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                      <div className="mt-2.5 ml-8 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 break-words">
                         <strong>Comments:</strong> {stage.comments}
                       </div>
                     )}
@@ -557,35 +703,57 @@ export const RequestDetailPage: React.FC = () => {
 
       {/* Tab 3: Audit History */}
       {activeTab === 'audit' && (
-        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-          <div className="px-6 py-3.5 bg-navy-900 text-white">
-            <h3 className="text-sm font-semibold">Chronological Audit History</h3>
+        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+              </div>
+              <h3 className="text-sm font-bold tracking-tight">Audit History</h3>
+            </div>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white tabular-nums">
+              {auditEvents.length} {auditEvents.length === 1 ? 'Event' : 'Events'}
+            </span>
           </div>
           {auditEvents.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">No audit events recorded.</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+              <table className="w-full min-w-[780px] table-fixed divide-y divide-slate-200 text-sm">
+                <colgroup>
+                  <col className="w-[19%]" />
+                  <col className="w-[22%]" />
+                  <col className="w-[20%]" />
+                  <col className="w-[39%]" />
+                </colgroup>
+                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-xs uppercase tracking-wider text-[#0F3554] border-b border-[#D2E4EE]">
                   <tr>
-                    <th className="px-5 py-3 text-left font-semibold">Timestamp</th>
-                    <th className="px-5 py-3 text-left font-semibold">Actor</th>
-                    <th className="px-5 py-3 text-left font-semibold">Action</th>
-                    <th className="px-5 py-3 text-left font-semibold">Summary</th>
+                    <th className="pl-5 pr-3.5 py-3.5 text-left font-bold whitespace-nowrap">
+                      Timestamp
+                    </th>
+                    <th className="px-3.5 py-3.5 text-left font-bold whitespace-nowrap">Actor</th>
+                    <th className="px-3.5 py-3.5 text-left font-bold whitespace-nowrap">Action</th>
+                    <th className="pl-3.5 pr-5 py-3.5 text-left font-bold whitespace-nowrap">
+                      Summary
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody className="divide-y divide-slate-200/80 bg-white">
                   {auditEvents.map((ev) => (
-                    <tr key={ev.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                    <tr key={ev.id} className="bg-white hover:bg-slate-50/80 transition-colors">
+                      <td className="pl-5 pr-3.5 py-3.5 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
                         {new Date(ev.createdAt).toLocaleString()}
                       </td>
-                      <td className="px-5 py-3.5 text-xs">
+                      <td className="px-3.5 py-3.5 align-middle text-xs break-words">
                         <div className="font-semibold text-navy-900">{ev.actorName}</div>
                         <div className="text-slate-500">{ev.actorRole}</div>
                       </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700">{ev.action}</td>
-                      <td className="px-5 py-3.5 text-slate-700">{ev.summary}</td>
+                      <td className="px-3.5 py-3.5 align-middle font-mono text-xs font-semibold text-[#0f4c81] break-words">
+                        {ev.action}
+                      </td>
+                      <td className="pl-3.5 pr-5 py-3.5 align-middle text-[13px] text-slate-700 break-words">
+                        {ev.summary}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -595,40 +763,75 @@ export const RequestDetailPage: React.FC = () => {
         </section>
       )}
 
-      {/* Tab 4: Notification Logs (Local Development Log) */}
-      {activeTab === 'notifications' && (
-        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-          <div className="px-6 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Workflow Notification Logs</h3>
-            <span className="text-xs text-blue-200">
-              Local Development Mode — Mock notification log only (no real emails sent)
+      {/* Approver Action Panel — positioned at the bottom so approvers review details & items first */}
+      {canCurrentUserAct && activeStage && (
+        <section
+          aria-labelledby="decision-required-heading"
+          className="bg-white border border-blue-300 rounded-xl shadow-[0_4px_16px_-4px_rgba(10,35,75,0.1)] overflow-hidden"
+        >
+          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-white/20 border border-white/30 text-white">
+                Decision Required
+              </span>
+              <h3 id="decision-required-heading" className="text-sm font-bold tracking-tight">
+                Stage {activeStage.stageNumber} — {activeStage.stageName}
+              </h3>
+            </div>
+            <span className="text-xs text-blue-100">
+              Assigned Role: <strong className="text-white">{activeStage.expectedRoleLabel}</strong> ({currentUser?.displayName})
             </span>
           </div>
-          {notifications.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No notifications logged for this request yet.
+
+          <div className="p-4 sm:p-5 space-y-4 bg-[#f8fbfe]/50">
+            {actionError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="approver-comments" className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                Review Comments{' '}
+                <span className="text-slate-500 font-normal normal-case tracking-normal">
+                  (Optional for approval, mandatory for rejection)
+                </span>
+              </label>
+              <textarea
+                id="approver-comments"
+                rows={3}
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                placeholder="Enter approval remarks or rejection reason..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8]"
+              />
             </div>
-          ) : (
-            <div className="divide-y divide-slate-200">
-              {notifications.map((n) => (
-                <div key={n.id} className="p-5 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-navy-900">{n.subject}</span>
-                    <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                      Stage {n.stageNumber} &bull; {n.eventType}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-600">
-                    To: <strong>{n.recipientName}</strong> (&lt;{n.recipientEmail}&gt;) &bull;{' '}
-                    {new Date(n.createdAt).toLocaleString()}
-                  </div>
-                  <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
-                    {n.messageBody}
-                  </p>
-                </div>
-              ))}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => handleOpenDecision('reject')}
+                disabled={actionLoading}
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+              >
+                <XCircle className="w-4 h-4 shrink-0" />
+                Reject Request
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenDecision('approve')}
+                disabled={actionLoading}
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Approve Stage {activeStage.stageNumber}
+              </button>
             </div>
-          )}
+          </div>
         </section>
       )}
 

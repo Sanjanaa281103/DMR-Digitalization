@@ -98,7 +98,7 @@ const STAGE_STATUS_STYLES: Record<StageStatus, { label: string; classes: string;
   }
 };
 
-type DotVisualState = 'approved' | 'rejected' | 'grey';
+type DotVisualState = 'approved' | 'current' | 'rejected' | 'grey';
 
 interface StageDotInfo {
   stageNumber: number;
@@ -122,27 +122,50 @@ function resolveFiveStageDots(
 
     if (stage) {
       if (stage.status === 'APPROVED' || stage.status === 'COMPLETED') {
+        const actorInfo = stage.actedByName
+          ? `Approved by ${stage.actedByName}${
+              stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
+            }`
+          : 'Approved';
         return {
           stageNumber,
           stageName,
           visual: 'approved',
-          statusLabel: stage.actedByName ? `Approved by ${stage.actedByName}` : 'Approved'
+          statusLabel: actorInfo
         };
       }
       if (stage.status === 'REJECTED') {
+        const actor = stage.actedByName
+          ? `Rejected by ${stage.actedByName}${
+              stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
+            }`
+          : 'Rejected';
+        const reason = stage.comments?.trim() ? ` — ${stage.comments.trim()}` : '';
         return {
           stageNumber,
           stageName,
           visual: 'rejected',
-          statusLabel: stage.actedByName ? `Rejected by ${stage.actedByName}` : 'Rejected'
+          statusLabel: `${actor}${reason}`
         };
       }
       if (stage.status === 'PENDING') {
+        const eligible = stage.assignedApprovers ?? [];
+        const approvalsDone = stage.stageApprovals?.length ?? 0;
+        let statusLabel = 'Pending Approval';
+        if (eligible.length > 1) {
+          const names = eligible.map((a) => a.displayName).join(', ');
+          statusLabel =
+            stage.approvalPolicy === 'ALL_REQUIRED'
+              ? `Pending (${approvalsDone}/${eligible.length} approved — All required: ${names})`
+              : `Pending (Any 1 of ${eligible.length} eligible: ${names})`;
+        } else if (stage.assignedApproverName) {
+          statusLabel = `Pending (${stage.assignedApproverName})`;
+        }
         return {
           stageNumber,
           stageName,
-          visual: 'grey',
-          statusLabel: 'Pending Approval'
+          visual: 'current',
+          statusLabel
         };
       }
       if (stage.status === 'SKIPPED') {
@@ -179,7 +202,7 @@ function resolveFiveStageDots(
         return { stageNumber, stageName, visual: 'approved', statusLabel: 'Approved' };
       }
       if (stageNumber === currentStage) {
-        return { stageNumber, stageName, visual: 'grey', statusLabel: 'Pending Approval' };
+        return { stageNumber, stageName, visual: 'current', statusLabel: 'Pending Approval' };
       }
     }
     return { stageNumber, stageName, visual: 'grey', statusLabel: 'Not Reached' };
@@ -193,13 +216,17 @@ export const ApprovalProgressTracker: React.FC<{
 }> = ({ status, currentStage = 0, approvalStages }) => {
   const dots = resolveFiveStageDots(status, currentStage, approvalStages);
   const rejectedStage = dots.find((d) => d.visual === 'rejected');
+  const currentDot = dots.find((d) => d.visual === 'current');
+  const approvedCount = dots.filter((d) => d.visual === 'approved').length;
+  const activeStageObj = approvalStages?.find((s) => s.stageNumber === currentStage);
+  const hasPartialApproval = Boolean(activeStageObj?.stageApprovals?.length);
   const groupSummary = dots
     .map((d) => `Stage ${d.stageNumber} (${d.stageName}): ${d.statusLabel}`)
     .join('; ');
 
   return (
     <div
-      className="inline-flex items-center gap-2"
+      className="inline-flex items-center gap-2.5"
       role="group"
       aria-label={`Approval progress: ${groupSummary}`}
     >
@@ -208,17 +235,21 @@ export const ApprovalProgressTracker: React.FC<{
           const nextDot = dots[idx + 1];
           const dotClasses =
             dot.visual === 'approved'
-              ? 'bg-emerald-600 border-emerald-700'
+              ? 'bg-[#0d9488] border-[#0f766e] ring-2 ring-teal-100/90'
+              : dot.visual === 'current'
+              ? 'bg-[#185fa8] border-[#0f4c81] ring-2 ring-blue-200'
               : dot.visual === 'rejected'
               ? 'bg-red-600 border-red-700 ring-2 ring-red-200'
-              : 'bg-slate-300 border-slate-400';
+              : 'bg-slate-200 border-slate-300';
 
           const lineClasses =
             nextDot && dot.visual === 'approved' && nextDot.visual === 'approved'
-              ? 'bg-emerald-500'
+              ? 'bg-[#0d9488]'
+              : nextDot && dot.visual === 'approved' && nextDot.visual === 'current'
+              ? 'bg-gradient-to-r from-[#0d9488] to-[#185fa8]'
               : nextDot && dot.visual === 'approved' && nextDot.visual === 'rejected'
               ? 'bg-red-400'
-              : 'bg-slate-300';
+              : 'bg-slate-200';
 
           const tooltip = `Stage ${dot.stageNumber}: ${dot.stageName} — ${dot.statusLabel}`;
 
@@ -228,12 +259,12 @@ export const ApprovalProgressTracker: React.FC<{
                 tabIndex={0}
                 title={tooltip}
                 aria-label={tooltip}
-                className={`w-3 h-3 rounded-full border shrink-0 transition-colors focus:outline-none focus:ring-2 focus:ring-navy-500 ${dotClasses}`}
+                className={`w-3 h-3 rounded-full border shrink-0 cursor-help transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-navy-500 ${dotClasses}`}
               />
               {idx < dots.length - 1 && (
                 <span
                   aria-hidden="true"
-                  className={`w-3 h-0.5 shrink-0 ${lineClasses}`}
+                  className={`w-3.5 h-[2px] rounded-full shrink-0 ${lineClasses}`}
                 />
               )}
             </React.Fragment>
@@ -242,13 +273,20 @@ export const ApprovalProgressTracker: React.FC<{
       </div>
 
       {status === 'FINAL_APPROVED' && (
-        <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap">
           Approved
         </span>
       )}
 
       {(status === 'REJECTED' || status === 'RETURNED_FOR_CORRECTION') && (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-50 text-red-800 border border-red-200 whitespace-nowrap">
+        <span
+          title={
+            rejectedStage
+              ? `Stage ${rejectedStage.stageNumber}: ${rejectedStage.stageName} — ${rejectedStage.statusLabel}`
+              : 'Request rejected'
+          }
+          className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-red-50 text-red-800 border border-red-200/90 whitespace-nowrap cursor-help"
+        >
           {rejectedStage
             ? `Rejected (S${rejectedStage.stageNumber})`
             : 'Rejected'}
@@ -256,8 +294,15 @@ export const ApprovalProgressTracker: React.FC<{
       )}
 
       {status === 'IN_APPROVAL' && (
-        <span className="sr-only">
-          In Approval (Stage {currentStage || 1} of 5 pending)
+        <span
+          title={currentDot ? `Stage ${currentDot.stageNumber}: ${currentDot.statusLabel}` : groupSummary}
+          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
+            approvedCount === 0 && !hasPartialApproval
+              ? 'bg-sky-50 text-[#0f4c81] border-sky-200/90'
+              : 'bg-blue-50 text-[#0f4c81] border-blue-200/90'
+          }`}
+        >
+          {approvedCount === 0 && !hasPartialApproval ? 'Pending' : 'In Progress'}
         </span>
       )}
     </div>

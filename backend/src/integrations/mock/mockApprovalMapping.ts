@@ -1,5 +1,5 @@
 import { IDataRepository } from '../../repositories/types';
-import { ApprovalMappingRecord } from '../../types/domain';
+import { ApprovalMappingRecord, ApprovalPolicy } from '../../types/domain';
 import { IApprovalMappingService } from '../interfaces';
 
 /**
@@ -25,8 +25,12 @@ export class MockApprovalMappingService implements IApprovalMappingService {
       deptManagerId: string;
       deptHodId: string;
       gpsTlGlId: string;
+      gpsTlGlIds?: string[];
       gpsDmId: string;
       gpsHodId: string;
+      gpsHodIds?: string[];
+      stage3ApprovalPolicy?: ApprovalPolicy;
+      stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord> {
     return this.repo.upsertApprovalMapping(departmentId, mapping);

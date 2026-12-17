@@ -63,6 +63,26 @@ export type SystemRole =
 
 export type RejectionBehavior = 'stop' | 'return-for-correction';
 
+export type ApprovalPolicy = 'ANY_ONE' | 'ALL_REQUIRED';
+
+export interface AssignedApproverSummary {
+  id: string;
+  employeeCode: string;
+  displayName: string;
+  email: string;
+  roleTitle: string;
+}
+
+export interface StageApprovalDecision {
+  actorId: string;
+  actorEmployeeCode: string;
+  actorName: string;
+  actorRole: string;
+  decision: 'APPROVE';
+  comments: string | null;
+  actedAt: string;
+}
+
 export interface WorkflowStageDefinition {
   stageNumber: number;
   stageName: string;
@@ -136,8 +156,12 @@ export interface ApprovalMappingRecord {
   deptManagerId: string;
   deptHodId: string;
   gpsTlGlId: string;
+  gpsTlGlIds?: string[];
   gpsDmId: string;
   gpsHodId: string;
+  gpsHodIds?: string[];
+  stage3ApprovalPolicy?: ApprovalPolicy;
+  stage5ApprovalPolicy?: ApprovalPolicy;
   updatedAt: string;
 }
 
@@ -168,14 +192,47 @@ export interface ApprovalStageRecordDto {
   stageName: string;
   expectedRoleLabel: string;
   assignedApproverId: string | null;
+  assignedApproverIds?: string[];
   assignedApproverName?: string | null;
   assignedApproverEmail?: string | null;
+  assignedApprovers?: AssignedApproverSummary[];
+  approvalPolicy?: ApprovalPolicy;
+  stageApprovals?: StageApprovalDecision[];
   status: StageStatus;
   actedById: string | null;
   actedByName?: string | null;
+  actedByEmployeeCode?: string | null;
+  actedByRole?: string | null;
   decision: string | null;
   comments: string | null;
   actedAt: string | null;
+}
+
+export function resolveStageApproverIds(
+  stage: Pick<ApprovalStageRecordDto, 'assignedApproverId' | 'assignedApproverIds'>
+): string[] {
+  const list =
+    stage.assignedApproverIds && stage.assignedApproverIds.length > 0
+      ? stage.assignedApproverIds
+      : stage.assignedApproverId
+      ? [stage.assignedApproverId]
+      : [];
+  return Array.from(new Set(list.map((id) => id.trim()).filter(Boolean)));
+}
+
+export function resolveMappingStageApproverIds(
+  mapping: Pick<ApprovalMappingRecord, 'gpsTlGlId' | 'gpsTlGlIds' | 'gpsHodId' | 'gpsHodIds'>,
+  stageNumber: 3 | 5
+): string[] {
+  const raw =
+    stageNumber === 3
+      ? mapping.gpsTlGlIds && mapping.gpsTlGlIds.length > 0
+        ? mapping.gpsTlGlIds
+        : [mapping.gpsTlGlId]
+      : mapping.gpsHodIds && mapping.gpsHodIds.length > 0
+      ? mapping.gpsHodIds
+      : [mapping.gpsHodId];
+  return Array.from(new Set(raw.map((id) => id.trim()).filter(Boolean)));
 }
 
 export interface ChangeRequestRecord {

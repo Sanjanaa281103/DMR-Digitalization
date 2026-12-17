@@ -1,6 +1,12 @@
 import { IntegrationRegistry } from '../integrations/registry';
 import { IDataRepository } from '../repositories/types';
-import { ChangeRequestRecord, UserWithDepartment, WORKFLOW_STAGES } from '../types/domain';
+import {
+  ChangeRequestRecord,
+  resolveStageApproverIds,
+  StageApprovalDecision,
+  UserWithDepartment,
+  WORKFLOW_STAGES
+} from '../types/domain';
 import { AppError } from '../utils/errors';
 import {
   approveActionSchema,
@@ -106,10 +112,11 @@ export class WorkflowService {
       );
     }
 
-    if (activeStage.assignedApproverId !== actor.id) {
+    const eligibleApproverIds = resolveStageApproverIds(activeStage);
+    if (!actor.isActive || !eligibleApproverIds.includes(actor.id)) {
       throw new AppError(
         403,
-        `Forbidden: Only the assigned approver (${activeStage.assignedApproverName ?? 'unknown'}) can act on Stage ${request.currentStage} (${activeStage.stageName}).`,
+        `Forbidden: Only an assigned eligible approver can act on Stage ${request.currentStage} (${activeStage.stageName}).`,
         'UNAUTHORIZED_APPROVER'
       );
     }
@@ -128,20 +135,86 @@ export class WorkflowService {
 
     const nowIso = new Date().toISOString();
     const actedStageNumber = request.currentStage;
+    const stagePolicy = activeStage.approvalPolicy ?? 'ANY_ONE';
+    const existingApprovals = activeStage.stageApprovals ?? [];
+
+    if (
+      stagePolicy === 'ALL_REQUIRED' &&
+      existingApprovals.some((entry) => entry.actorId === actor.id)
+    ) {
+      throw new AppError(
+        409,
+        `Duplicate approval prevented: ${actor.displayName} has already approved Stage ${actedStageNumber}.`,
+        'DUPLICATE_APPROVAL'
+      );
+    }
+
+    const newDecision: StageApprovalDecision = {
+      actorId: actor.id,
+      actorEmployeeCode: actor.employeeCode,
+      actorName: actor.displayName,
+      actorRole: actor.roleTitle,
+      decision: 'APPROVE',
+      comments: parsed.data.comments ?? null,
+      actedAt: nowIso
+    };
+    const nextStageApprovals = [...existingApprovals, newDecision];
+    const stageCompleted =
+      stagePolicy === 'ANY_ONE' ||
+      eligibleApproverIds.every((uid) => nextStageApprovals.some((a) => a.actorId === uid));
+
     const linkInfo = buildRequestPreviewUrl(request.id);
+
+    if (!stageCompleted) {
+      await this.repo.updateApprovalStage(request.id, actedStageNumber, {
+        status: 'PENDING',
+        stageApprovals: nextStageApprovals
+      });
+
+      const partialUpdated = await this.repo.getRequestById(request.id);
+      if (!partialUpdated) {
+        throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+      }
+
+      await this.auditService.record({
+        requestId: request.id,
+        changeNo: partialUpdated.changeNo,
+        actor,
+        action: 'STAGE_PARTIAL_APPROVAL',
+        summary: `Recorded approval (${nextStageApprovals.length}/${eligibleApproverIds.length}) for Stage ${actedStageNumber} (${activeStage.stageName}) by ${actor.displayName} (${actor.employeeCode}). Awaiting remaining required approvers.`,
+        metadata: {
+          stageNumber: actedStageNumber,
+          stageName: activeStage.stageName,
+          approvalPolicy: stagePolicy,
+          actorEmployeeCode: actor.employeeCode,
+          approverRole: actor.roleTitle,
+          decision: 'APPROVE',
+          comments: parsed.data.comments ?? null,
+          actedAt: nowIso,
+          completedApprovalsCount: nextStageApprovals.length,
+          requiredApprovalsCount: eligibleApproverIds.length
+        }
+      });
+
+      return partialUpdated;
+    }
 
     await this.repo.updateApprovalStage(request.id, actedStageNumber, {
       status: 'APPROVED',
       actedById: actor.id,
+      actedByEmployeeCode: actor.employeeCode,
+      actedByRole: actor.roleTitle,
       decision: 'APPROVE',
       comments: parsed.data.comments ?? null,
-      actedAt: nowIso
+      actedAt: nowIso,
+      stageApprovals: nextStageApprovals
     });
 
     if (actedStageNumber < 5) {
       const nextStageNumber = actedStageNumber + 1;
       const nextStage = request.approvalStages.find((s) => s.stageNumber === nextStageNumber);
-      if (!nextStage || !nextStage.assignedApproverId) {
+      const nextEligibleIds = nextStage ? resolveStageApproverIds(nextStage) : [];
+      if (!nextStage || nextEligibleIds.length === 0) {
         throw new AppError(
           500,
           `Missing approver assignment for Stage ${nextStageNumber}.`,
@@ -182,18 +255,21 @@ export class WorkflowService {
             ? [`Change No. Generated: ${newlyGeneratedChangeNo} (assigned on GPS TL/GL approval)`]
             : []),
           `Stage Completed: Stage ${actedStageNumber} — ${activeStage.stageName}`,
-          `Approved By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
+          `Approved By: ${actor.displayName} (${actor.employeeCode}, ${actor.roleTitle}) at ${nowIso}`,
           parsed.data.comments ? `Comments: ${parsed.data.comments}` : 'Comments: None',
           `Next Stage: Stage ${nextStageNumber} — ${nextStage.stageName}`,
           linkInfo.label
         ].join('\n')
       });
 
-      // Notify ONLY the next stage approver
-      const nextApprover = await this.integrations.directory.getUserById(
-        nextStage.assignedApproverId
-      );
-      if (nextApprover) {
+      // Notify ALL eligible approvers for the newly active next stage
+      const nextApprovers = (
+        await Promise.all(
+          nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
+        )
+      ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
+
+      for (const nextApprover of nextApprovers) {
         await sendApprovalRequestPreview(this.integrations, {
           request: updated,
           stageNumber: nextStageNumber,
@@ -214,6 +290,8 @@ export class WorkflowService {
         metadata: {
           stageNumber: actedStageNumber,
           stageName: activeStage.stageName,
+          approvalPolicy: stagePolicy,
+          actorEmployeeCode: actor.employeeCode,
           approverRole: actor.roleTitle,
           nextStageNumber,
           decision: 'APPROVE',
@@ -294,6 +372,26 @@ export class WorkflowService {
     rawBody: unknown,
     actor: UserWithDepartment
   ): Promise<ChangeRequestRecord> {
+    if (this.inFlightApprovals.has(requestId)) {
+      throw new AppError(
+        409,
+        'An approval or rejection action is already in progress for this request. Please wait and refresh.',
+        'APPROVAL_IN_PROGRESS'
+      );
+    }
+    this.inFlightApprovals.add(requestId);
+    try {
+      return await this.executeRejectStage(requestId, rawBody, actor);
+    } finally {
+      this.inFlightApprovals.delete(requestId);
+    }
+  }
+
+  private async executeRejectStage(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
     const parsed = rejectActionSchema.safeParse(rawBody ?? {});
     if (!parsed.success) {
       throw new AppError(
@@ -339,10 +437,11 @@ export class WorkflowService {
       );
     }
 
-    if (activeStage.assignedApproverId !== actor.id) {
+    const eligibleApproverIds = resolveStageApproverIds(activeStage);
+    if (!actor.isActive || !eligibleApproverIds.includes(actor.id)) {
       throw new AppError(
         403,
-        `Forbidden: Only the assigned approver (${activeStage.assignedApproverName ?? 'unknown'}) can reject Stage ${request.currentStage}.`,
+        `Forbidden: Only an assigned eligible approver can reject Stage ${request.currentStage}.`,
         'UNAUTHORIZED_APPROVER'
       );
     }
@@ -351,6 +450,8 @@ export class WorkflowService {
     await this.repo.updateApprovalStage(request.id, request.currentStage, {
       status: 'REJECTED',
       actedById: actor.id,
+      actedByEmployeeCode: actor.employeeCode,
+      actedByRole: actor.roleTitle,
       decision: 'REJECT',
       comments: parsed.data.comments,
       actedAt: nowIso
