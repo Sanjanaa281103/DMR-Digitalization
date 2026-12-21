@@ -660,5 +660,15 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       .send({ expectedStage: 4, comments: 'Approved by Ravi Verma at Stage 4' });
     expect(raviApproveRes.status).toBe(200);
     expect(raviApproveRes.body.request.currentStage).toBe(5);
+
+    const audits = await repo.listAuditEvents();
+    expect(
+      audits.some(
+        (a) =>
+          a.action === 'LOGOUT' &&
+          a.actorId === 'user-gps-tlgl' &&
+          a.summary.includes('EMP3001')
+      )
+    ).toBe(true);
   });
 });

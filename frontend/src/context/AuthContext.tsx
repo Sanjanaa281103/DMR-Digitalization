@@ -65,6 +65,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       const res = await apiFetch<{ authMode: 'mock-dev' | 'sso-oidc'; user: User }>('/auth/me');
+      if (getStoredSessionToken() !== token) {
+        return;
+      }
       setCurrentUser(res.user);
       setAuthMode(res.authMode);
     } catch {
