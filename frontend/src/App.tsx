@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -15,7 +15,6 @@ import { RequestFormPage } from './pages/RequestFormPage';
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser, loading, logout } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
 
   useEffect(() => {
     const verifySessionOnHistoryNavigation = () => {
@@ -41,12 +40,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     );
   }
   if (!currentUser || !getStoredSessionToken()) {
-    const requestedPath = `${location.pathname}${location.search}`;
-    const loginTarget =
-      requestedPath && requestedPath !== '/' && !requestedPath.startsWith('/login')
-        ? `/login?redirect=${encodeURIComponent(requestedPath)}`
-        : '/login';
-    return <Navigate to={loginTarget} replace />;
+    return <Navigate to="/login" replace />;
   }
   return <Layout>{children}</Layout>;
 };
