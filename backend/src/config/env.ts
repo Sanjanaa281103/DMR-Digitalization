@@ -23,7 +23,24 @@ const envSchema = z.object({
   PART_MASTER_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   DIRECTORY_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   APPROVAL_MAPPING_ADAPTER: z.enum(['mock', 'api']).default('mock'),
-  NOTIFICATION_ADAPTER: z.enum(['mock', 'smtp', 'api']).default('mock')
+  NOTIFICATION_ADAPTER: z.enum(['mock', 'smtp', 'api']).default('mock'),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.string().optional(),
+  SMTP_SECURE: z.string().optional(),
+  SMTP_REQUIRE_TLS: z.string().optional(),
+  SMTP_FROM_ADDRESS: z.string().optional(),
+  SMTP_FROM_NAME: z.string().optional(),
+  SMTP_AUTH_METHOD: z.string().optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_OAUTH_TENANT_ID: z.string().optional(),
+  SMTP_OAUTH_CLIENT_ID: z.string().optional(),
+  SMTP_OAUTH_CLIENT_SECRET: z.string().optional(),
+  SMTP_OAUTH_REFRESH_TOKEN: z.string().optional(),
+  SMTP_OAUTH_ACCESS_TOKEN: z.string().optional(),
+  SMTP_OAUTH_ACCESS_URL: z.string().optional(),
+  SMTP_TEST_MODE: z.string().optional(),
+  SMTP_TEST_RECIPIENT: z.string().optional()
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

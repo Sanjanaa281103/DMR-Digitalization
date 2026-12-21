@@ -1,0 +1,515 @@
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app';
+import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
+import {
+  CompanyEmailNotificationService,
+  SmtpTransportLike
+} from '../src/integrations/smtp/companyEmailNotificationService';
+import { buildSmtpConfig, validateSmtpTestMode } from '../src/integrations/smtp/smtpConfig';
+import { LocalDevRepository } from '../src/repositories/localDevRepository';
+import { dispatchNotificationOnce } from '../src/services/notificationHelper';
+import { RequestService } from '../src/services/requestService';
+import { WorkflowService } from '../src/services/workflowService';
+
+const AUTHORIZED_TEST_RECIPIENT = 'sanjanaa.gowda@tiei.toyota-industries.com';
+
+async function activateAndGetToken(
+  app: ReturnType<typeof createApp>,
+  employeeId: string,
+  newPassword: string
+): Promise<string> {
+  const res = await request(app).post('/api/auth/activate').send({
+    employeeId,
+    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    newPassword,
+    confirmPassword: newPassword
+  });
+  expect(res.status).toBe(200);
+  return res.body.token as string;
+}
+
+describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () => {
+  it('validates Microsoft 365 STARTTLS, OAuth2, login, relay, and test-mode rules strictly', () => {
+    // Missing required host / port / sender / auth method throws actionable error
+    expect(() => buildSmtpConfig({ NODE_ENV: 'development' })).toThrow(/SMTP_HOST is required/);
+    expect(() =>
+      buildSmtpConfig({ NODE_ENV: 'development', SMTP_HOST: 'smtp.office365.com' })
+    ).toThrow(/SMTP_PORT is required/);
+    expect(() =>
+      buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_FROM_ADDRESS: 'dmr@gps-demo.invalid'
+      })
+    ).toThrow(/fictional \.invalid/);
+    expect(() =>
+      buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_FROM_ADDRESS: 'dmr-noreply@company.example'
+      })
+    ).toThrow(/SMTP_AUTH_METHOD/);
+
+    // OAuth2 missing credentials rejected
+    expect(() =>
+      buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+        SMTP_AUTH_METHOD: 'oauth2'
+      })
+    ).toThrow(/SMTP_USER/);
+
+    expect(() =>
+      buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+        SMTP_AUTH_METHOD: 'oauth2',
+        SMTP_USER: 'dmr-noreply@company.example'
+      })
+    ).toThrow(/SMTP_OAUTH_CLIENT_ID/);
+
+    // Valid Microsoft 365 OAuth2 config (STARTTLS port 587)
+    const m365Config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+      SMTP_AUTH_METHOD: 'oauth2',
+      SMTP_USER: 'dmr-noreply@company.example',
+      SMTP_OAUTH_TENANT_ID: 'tenant-123',
+      SMTP_OAUTH_CLIENT_ID: 'client-123',
+      SMTP_OAUTH_CLIENT_SECRET: 'secret-placeholder',
+      SMTP_TEST_MODE: 'true',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+    expect(m365Config.host).toBe('smtp.office365.com');
+    expect(m365Config.port).toBe(587);
+    expect(m365Config.secure).toBe(false);
+    expect(m365Config.requireTLS).toBe(true);
+    expect(m365Config.authMethod).toBe('oauth2');
+    expect(m365Config.oauth2?.accessUrl).toContain('tenant-123');
+    expect(m365Config.testMode).toBe(true);
+    expect(m365Config.testRecipient).toBe(AUTHORIZED_TEST_RECIPIENT);
+
+    // Login auth refuses insecure plaintext (secure=false & requireTLS=false)
+    expect(() =>
+      buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_SECURE: 'false',
+        SMTP_REQUIRE_TLS: 'false',
+        SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+        SMTP_AUTH_METHOD: 'login',
+        SMTP_USER: 'dmr-noreply@company.example',
+        SMTP_PASS: 'app-pass'
+      })
+    ).toThrow(/TLS is required/);
+
+    // Authorized relay config succeeds without SMTP_USER/PASS
+    const relayConfig = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp-relay.internal.example',
+      SMTP_PORT: '25',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'false',
+      SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+      SMTP_AUTH_METHOD: 'relay'
+    });
+    expect(relayConfig.authMethod).toBe('relay');
+
+    // Test mode requires valid non-.invalid recipient and is blocked in production
+    expect(() =>
+      validateSmtpTestMode({ NODE_ENV: 'development', SMTP_TEST_MODE: 'true' })
+    ).toThrow(/SMTP_TEST_RECIPIENT is missing/);
+
+    expect(() =>
+      validateSmtpTestMode({
+        NODE_ENV: 'development',
+        SMTP_TEST_MODE: 'true',
+        SMTP_TEST_RECIPIENT: 'tester@gps-demo.invalid'
+      })
+    ).toThrow(/fictional \.invalid/);
+
+    expect(() =>
+      validateSmtpTestMode({
+        NODE_ENV: 'production',
+        SMTP_TEST_MODE: 'true',
+        SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+      })
+    ).toThrow(/cannot be enabled when NODE_ENV="production"/);
+  });
+
+  it('selects mock, smtp, and rejects unsupported api adapter in createIntegrationRegistry()', () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const prevAdapter = env.NOTIFICATION_ADAPTER;
+    const prevHost = env.SMTP_HOST;
+    const prevPort = env.SMTP_PORT;
+    const prevFrom = env.SMTP_FROM_ADDRESS;
+    const prevAuth = env.SMTP_AUTH_METHOD;
+
+    try {
+      // Default mock
+      (env as any).NOTIFICATION_ADAPTER = 'mock';
+      const mockReg = createIntegrationRegistry(repo);
+      expect(mockReg.notifications.adapterName).toContain('MockNotificationService');
+
+      // Unsupported 'api' must NOT silently route to SMTP
+      (env as any).NOTIFICATION_ADAPTER = 'api';
+      expect(() => createIntegrationRegistry(repo)).toThrow(/not implemented/);
+
+      // 'smtp' selects CompanyEmailNotificationService when configured
+      (env as any).NOTIFICATION_ADAPTER = 'smtp';
+      (env as any).SMTP_HOST = 'smtp.office365.com';
+      (env as any).SMTP_PORT = '587';
+      (env as any).SMTP_FROM_ADDRESS = 'dmr-noreply@company.example';
+      (env as any).SMTP_AUTH_METHOD = 'relay';
+      const smtpReg = createIntegrationRegistry(repo);
+      expect(smtpReg.notifications).toBeInstanceOf(CompanyEmailNotificationService);
+    } finally {
+      (env as any).NOTIFICATION_ADAPTER = prevAdapter;
+      (env as any).SMTP_HOST = prevHost;
+      (env as any).SMTP_PORT = prevPort;
+      (env as any).SMTP_FROM_ADDRESS = prevFrom;
+      (env as any).SMTP_AUTH_METHOD = prevAuth;
+    }
+  });
+
+  it('sends escaped HTML + plain-text via mocked Nodemailer, caches OAuth2 token, blocks .invalid when testMode=false, and handles retries after failure', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<msg-001@company.example>' }));
+    const transporter: SmtpTransportLike = { sendMail };
+    const tokenFetcher = vi.fn(async () => ({
+      accessToken: 'mock-oauth-access-token',
+      expiresInSeconds: 3600
+    }));
+
+    const config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+      SMTP_AUTH_METHOD: 'oauth2',
+      SMTP_USER: 'dmr-noreply@company.example',
+      SMTP_OAUTH_TENANT_ID: 'tenant-123',
+      SMTP_OAUTH_CLIENT_ID: 'client-123',
+      SMTP_OAUTH_CLIENT_SECRET: 'secret-placeholder',
+      SMTP_TEST_MODE: 'false'
+    });
+
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config,
+      transporter,
+      tokenFetcher
+    });
+
+    // 1. Fictional .invalid address is blocked when testMode=false and logs FAILED without calling sendMail
+    const blockedLog = await smtp.send({
+      requestId: 'req-001',
+      changeNo: 'Pending GPS TL/GL (req-001)',
+      stageNumber: 1,
+      eventType: 'APPROVAL_REQUEST',
+      recipientEmail: 'priya.nair@gps-demo.invalid',
+      recipientName: 'Priya Nair',
+      subject: '[DEV PREVIEW] Approval Required',
+      messageBody: 'Details: <script>alert(1)</script>'
+    });
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(blockedLog.deliveryChannel).toBe('SMTP');
+    expect(blockedLog.status).toBe('FAILED');
+    expect(blockedLog.messageBody).toContain('Blocked SMTP delivery to fictional demo address');
+
+    // 2. Real domain email sends cleanly with escaped HTML and cached OAuth2 token
+    const sentLog = await smtp.send({
+      requestId: 'req-002',
+      changeNo: 'GPS12260010',
+      stageNumber: 4,
+      eventType: 'APPROVAL_REQUEST',
+      recipientEmail: 'approver@company.example',
+      recipientName: 'Ravi <Approver>',
+      subject: '[DEV PREVIEW] Approval Required (Stage 4)',
+      messageBody: 'Requester: Alex <script>alert("xss")</script>\nOpen Request: https://dmr.company.example/requests/req-002'
+    });
+    expect(sentLog.deliveryChannel).toBe('SMTP');
+    expect(sentLog.status).toBe('SENT');
+    expect(sentLog.subject).toBe('Approval Required (Stage 4)');
+    expect(tokenFetcher).toHaveBeenCalledTimes(1);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const mailArgs = sendMail.mock.calls[0][0];
+    expect(mailArgs.to).toBe('approver@company.example');
+    expect(mailArgs.subject).toBe('Approval Required (Stage 4)');
+    expect(mailArgs.html).toContain('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
+    expect(mailArgs.html).not.toContain('<script>');
+    expect(mailArgs.auth).toEqual({
+      type: 'OAuth2',
+      user: 'dmr-noreply@company.example',
+      accessToken: 'mock-oauth-access-token'
+    });
+
+    // 3. Failure logging + retry via dispatchNotificationOnce:
+    // Simulate a transport failure (with a Bearer token in error to verify redaction)
+    sendMail.mockRejectedValueOnce(new Error('535 5.7.3 Auth failed Bearer secretTokenValue123'));
+    const reg = createIntegrationRegistry(repo);
+    reg.notifications = smtp;
+
+    const retryPayload = {
+      requestId: 'req-retry-1',
+      changeNo: 'GPS12260011',
+      stageNumber: 2,
+      eventType: 'APPROVAL_REQUEST' as const,
+      recipientEmail: 'hod@company.example',
+      recipientName: 'Kenji Takahashi',
+      subject: '[DEV PREVIEW] Stage 2 Approval',
+      messageBody: 'Open Request: https://dmr.company.example/requests/req-retry-1'
+    };
+
+    const firstAttempt = await dispatchNotificationOnce(reg, retryPayload);
+    expect(firstAttempt?.status).toBe('FAILED');
+    expect(firstAttempt?.messageBody).toContain('Bearer [REDACTED]');
+    expect(firstAttempt?.messageBody).not.toContain('secretTokenValue123');
+
+    // Earlier FAILED attempt must NOT suppress retry
+    const secondAttempt = await dispatchNotificationOnce(reg, retryPayload);
+    expect(secondAttempt?.status).toBe('SENT');
+    expect(tokenFetcher).toHaveBeenCalledTimes(1); // Reused cached token
+
+    // Duplicate after SENT IS suppressed
+    const thirdAttempt = await dispatchNotificationOnce(reg, retryPayload);
+    expect(thirdAttempt).toBeNull();
+  });
+
+  it('routes ALL workflow & rejection emails exclusively to sanjanaa.gowda@tiei.toyota-industries.com in SMTP test mode without breaking workflow or authorization', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<test-msg@office365>' }));
+    const config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+      SMTP_AUTH_METHOD: 'relay',
+      SMTP_TEST_MODE: 'true',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config,
+      transporter: { sendMail }
+    });
+    const integrations = createIntegrationRegistry(repo);
+    integrations.notifications = smtp;
+
+    const app = createApp(repo, integrations);
+    const requestService = new RequestService(repo, integrations);
+    const workflowService = new WorkflowService(repo, integrations);
+
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    const mgr = (await repo.getUserById('user-mgr-assy'))!;
+    const hod = (await repo.getUserById('user-hod-assy'))!;
+    const tl1 = (await repo.getUserById('user-gps-tlgl'))!;
+    const tl2 = (await repo.getUserById('user-gps-tlgl-2'))!;
+    const dm = (await repo.getUserById('user-gps-dm'))!;
+    const gpsHod = (await repo.getUserById('user-gps-hod'))!;
+
+    // Verify seeded PostgreSQL/repo users still retain their own unique emails
+    expect(requester.email).toBe('alex.carter@gps-demo.invalid');
+    expect(mgr.email).toBe('priya.nair@gps-demo.invalid');
+    expect(hod.email).toBe('kenji.takahashi@gps-demo.invalid');
+
+    // Submit -> Stage 1 -> Stage 2 -> Stage 3 -> Stage 4 -> Stage 5 (Final Approved)
+    const submitted = await requestService.submitNewOrDraft(
+      {
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Standard stock need to revise',
+        requesterDeptId: requester.departmentId,
+        requesterPicEmail: requester.email,
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '25 Nos'
+          }
+        ]
+      },
+      requester
+    );
+
+    // Approver identity checks still enforced even though emails redirect to test recipient
+    await expect(
+      workflowService.approveStage(submitted.id, { expectedStage: 1 }, hod)
+    ).rejects.toMatchObject({ statusCode: 403, code: 'UNAUTHORIZED_APPROVER' });
+
+    await workflowService.approveStage(submitted.id, { expectedStage: 1, comments: 'Mgr OK' }, mgr);
+    await workflowService.approveStage(submitted.id, { expectedStage: 2, comments: 'HOD OK' }, hod);
+    const afterS3 = await workflowService.approveStage(
+      submitted.id,
+      { expectedStage: 3, comments: 'TL1 OK' },
+      tl1
+    );
+    await workflowService.approveStage(submitted.id, { expectedStage: 4, comments: 'DM OK' }, dm);
+    const afterS5 = await workflowService.approveStage(
+      submitted.id,
+      { expectedStage: 5, comments: 'Final OK' },
+      gpsHod
+    );
+    expect(afterS5.status).toBe('FINAL_APPROVED');
+
+    // Rejection flow at Stage 2 -> notifies requester (redirected to test recipient) and never notifies Stage 3..5
+    const callsBeforeRejectFlow = sendMail.mock.calls.length;
+    const subForReject = await requestService.submitNewOrDraft(
+      {
+        requestType: 'Disuse',
+        locationDivision: 'TNGA',
+        line: 'Block',
+        operation: 'OP-50',
+        purpose: 'Abolish the part',
+        changingPoint: 'Abolish the part',
+        requesterDeptId: requester.departmentId,
+        requesterPicEmail: requester.email,
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-002',
+            itemDescriptionSpec: 'SAMPLE HINGE CONNECTOR HARD [MOCK]',
+            presentValue: '5 Nos',
+            proposedValue: '0 Nos'
+          }
+        ]
+      },
+      requester
+    );
+    await workflowService.approveStage(subForReject.id, { expectedStage: 1 }, mgr);
+    const rejected = await workflowService.rejectStage(
+      subForReject.id,
+      { expectedStage: 2, comments: 'Insufficient justification' },
+      hod
+    );
+    expect(rejected.status).toBe('REJECTED');
+
+    // Verify EVERY single email sent went exclusively to the authorized test recipient
+    expect(sendMail.mock.calls.length).toBeGreaterThanOrEqual(15);
+    for (const call of sendMail.mock.calls) {
+      const mail = call[0];
+      expect(mail.to).toBe(AUTHORIZED_TEST_RECIPIENT);
+      expect(mail.subject).toMatch(/^\[SMTP TEST\] /);
+      expect(mail.text).toContain('Intended Recipient:');
+      expect(mail.text).toContain('Approval Stage:');
+      expect(mail.text).toContain('Change Number:');
+      expect(mail.text).toContain('Notification Type:');
+      expect(mail.text).not.toContain('[DEV PREVIEW]');
+    }
+
+    // Verify Stage 3 multi-approver notifications sent for both TL1 and TL2
+    const stage3Calls = sendMail.mock.calls.filter(
+      (c) => c[0].subject.includes('Stage 3') && c[0].text.includes(submitted.id)
+    );
+    expect(stage3Calls.some((c) => c[0].text.includes(tl1.email))).toBe(true);
+    expect(stage3Calls.some((c) => c[0].text.includes(tl2.email))).toBe(true);
+
+    // Verify Final Approval email carries assigned Change No.
+    const finalCall = sendMail.mock.calls.find(
+      (c) => c[0].subject.includes('FINAL APPROVED') && c[0].text.includes(afterS3.changeNo!)
+    );
+    expect(finalCall).toBeDefined();
+    expect(finalCall![0].text).toContain(requester.email);
+
+    // Verify rejection flow sent submission + S1 approval + S1 completed + S2 approval + REJECTED, and NO S3..S5 calls
+    const rejectFlowCalls = sendMail.mock.calls.slice(callsBeforeRejectFlow);
+    expect(rejectFlowCalls.some((c) => c[0].subject.includes('Rejected at Stage 2'))).toBe(true);
+    expect(rejectFlowCalls.some((c) => c[0].text.includes('Insufficient justification'))).toBe(true);
+    expect(rejectFlowCalls.some((c) => c[0].subject.includes('Stage 3'))).toBe(false);
+
+    // Verify listLogs() exposes SMTP logs via GET /api/notifications?requestId=...
+    const reqToken = await activateAndGetToken(app, 'EMP1001', 'SmtpReqPass1');
+    const apiNotifs = await request(app)
+      .get(`/api/notifications?requestId=${submitted.id}`)
+      .set('Authorization', `Bearer ${reqToken}`);
+    expect(apiNotifs.status).toBe(200);
+    expect(apiNotifs.body.adapter).toContain('SMTP Test Mode');
+    expect(apiNotifs.body.notifications.length).toBeGreaterThan(0);
+    expect(apiNotifs.body.notifications.every((n: any) => n.deliveryChannel === 'SMTP')).toBe(true);
+    expect(apiNotifs.body.notifications.every((n: any) => n.status === 'SENT')).toBe(true);
+  });
+
+  it('keeps saving request submission and approvals even when SMTP transport fails at runtime', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const failingTransporter: SmtpTransportLike = {
+      sendMail: vi.fn(async () => {
+        throw new Error('ECONNREFUSED smtp.office365.com:587');
+      })
+    };
+    const config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+      SMTP_AUTH_METHOD: 'relay',
+      SMTP_TEST_MODE: 'true',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config,
+      transporter: failingTransporter
+    });
+    const integrations = createIntegrationRegistry(repo);
+    integrations.notifications = smtp;
+    const app = createApp(repo, integrations);
+
+    const reqToken = await activateAndGetToken(app, 'EMP1001', 'FailSafeReq1');
+    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'FailSafeMgr1');
+
+    // Submit succeeds (201) despite SMTP failure, and logs FAILED notifications
+    const submitRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'Resilience check',
+        changingPoint: 'Stock revision',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(201);
+    const reqId = submitRes.body.request.id as string;
+
+    // Stage 1 approval ALSO succeeds (200) despite SMTP failure
+    const approveRes = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${mgrToken}`)
+      .send({ expectedStage: 1, comments: 'Approved despite SMTP outage' });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.request.currentStage).toBe(2);
+
+    const logs = await repo.listNotifications({ requestId: reqId });
+    expect(logs.length).toBeGreaterThanOrEqual(4);
+    expect(logs.every((l) => l.deliveryChannel === 'SMTP' && l.status === 'FAILED')).toBe(true);
+  });
+});

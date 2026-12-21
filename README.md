@@ -72,6 +72,35 @@ npm run dev:frontend
 
 ---
 
+## SMTP Email Notifications (IT Integration & Safe Testing)
+
+By default, `NOTIFICATION_ADAPTER=mock` logs email previews to the database/local store (`DEV_PREVIEW_LOG`) without sending real emails.
+
+When ready to send real emails via **Nodemailer** (`NOTIFICATION_ADAPTER=smtp`), configure the SMTP settings in `.env` (never commit `.env` or real credentials):
+
+### 1. Required Configuration (from IT)
+
+- **Proposed Microsoft 365 Transport & Sender Settings**:
+  - `NOTIFICATION_ADAPTER=smtp` (keep `mock` on personal laptop / local development)
+  - `SMTP_HOST=smtp.office365.com`
+  - `SMTP_PORT=587`
+  - `SMTP_SECURE=false` and `SMTP_REQUIRE_TLS=true` (STARTTLS)
+  - `SMTP_FROM_ADDRESS=GWC_DEV_PA5@TIEI.CO.IN`
+  - `SMTP_FROM_NAME=DMR Digitalization`
+- **Authentication Method (`SMTP_AUTH_METHOD`)** — Microsoft 365 typically disables basic username/password SMTP AUTH; IT must confirm one of:
+  - `oauth2` (Microsoft Entra ID / M365 XOAUTH2): requires `SMTP_USER`, `SMTP_OAUTH_CLIENT_ID`, `SMTP_OAUTH_CLIENT_SECRET`, and either `SMTP_OAUTH_TENANT_ID` (client credentials with `https://outlook.office365.com/.default` permission) or `SMTP_OAUTH_REFRESH_TOKEN` / `SMTP_OAUTH_ACCESS_TOKEN` (leave blank/placeholders in `.env.example`).
+  - `login`: requires `SMTP_USER` and `SMTP_PASS` with TLS (`SMTP_SECURE=true` or `SMTP_REQUIRE_TLS=true`).
+  - `relay`: IP/connector-allowlisted SMTP relay (no username/password needed).
+
+### 2. Safe Single-Recipient Testing (`SMTP_TEST_MODE`)
+
+Seeded development employees use fictional `.invalid` email addresses (`@gps-demo.invalid`), which are **always blocked** from real SMTP delivery. To test SMTP end-to-end with seeded users in non-production environments on the company laptop:
+
+- Set `SMTP_TEST_MODE=true` and `SMTP_TEST_RECIPIENT=sanjanaa.gowda@tiei.toyota-industries.com` (blocked automatically if `NODE_ENV=production` or if `SMTP_TEST_RECIPIENT` is missing/invalid).
+- All outgoing notifications (submission, Stages 1–5 approvals, final approval, rejection, password reset) are redirected exclusively to `SMTP_TEST_RECIPIENT` with a `[SMTP TEST]` subject prefix and the intended recipient, stage, Change Number, and notification type included in the message body.
+
+---
+
 ## Running Tests & Builds
 
 ```powershell

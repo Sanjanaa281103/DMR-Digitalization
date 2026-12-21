@@ -7,12 +7,14 @@ import {
   IGpsPartMasterService,
   INotificationService
 } from './interfaces';
+import { AppError } from '../utils/errors';
 import { MockApprovalMappingService } from './mock/mockApprovalMapping';
 import { MockDevAuthService } from './mock/mockAuthService';
 import { MockEmployeeDirectoryService } from './mock/mockEmployeeDirectory';
 import { MockNotificationService } from './mock/mockNotificationService';
 import { MockGpsPartMasterService } from './mock/mockPartMaster';
 import { CompanyEmailNotificationService } from './smtp/companyEmailNotificationService';
+import { validateSmtpTestMode } from './smtp/smtpConfig';
 import { EntraSsoAuthService } from './sso/entraSsoAuthService';
 
 export interface IntegrationRegistry {
@@ -31,15 +33,25 @@ export function createIntegrationRegistry(repo: IDataRepository): IntegrationReg
     );
   }
 
+  validateSmtpTestMode(env);
+
   const ssoIssuerUrl = process.env.SSO_ISSUER_URL;
   const ssoClientId = process.env.SSO_CLIENT_ID;
   const ssoConfigured = Boolean(ssoIssuerUrl?.trim() && ssoClientId?.trim());
 
   const directory = new MockEmployeeDirectoryService(repo);
-  const notifications: INotificationService =
-    env.NOTIFICATION_ADAPTER === 'mock'
-      ? new MockNotificationService(repo)
-      : new CompanyEmailNotificationService();
+  let notifications: INotificationService;
+  if (env.NOTIFICATION_ADAPTER === 'mock') {
+    notifications = new MockNotificationService(repo);
+  } else if (env.NOTIFICATION_ADAPTER === 'smtp') {
+    notifications = new CompanyEmailNotificationService(repo);
+  } else {
+    throw new AppError(
+      501,
+      'NOTIFICATION_ADAPTER="api" is not implemented. Use "mock" for development previews or "smtp" for SMTP email delivery.',
+      'UNSUPPORTED_NOTIFICATION_ADAPTER'
+    );
+  }
 
   const auth: IAuthService =
     env.AUTH_MODE === 'sso-oidc'

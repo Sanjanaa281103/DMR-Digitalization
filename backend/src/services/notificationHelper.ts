@@ -48,11 +48,19 @@ export async function dispatchNotificationOnce(
     requestId: payload.requestId,
     eventType: payload.eventType
   });
-  const duplicate = existing.some(
-    (n) =>
-      n.stageNumber === payload.stageNumber &&
-      n.recipientEmail.toLowerCase() === payload.recipientEmail.toLowerCase()
-  );
+  const targetEmailLower = payload.recipientEmail.trim().toLowerCase();
+  const duplicate = existing.some((n) => {
+    if (n.status === 'FAILED') return false;
+    if (n.stageNumber !== payload.stageNumber) return false;
+    if (n.recipientEmail.trim().toLowerCase() === targetEmailLower) return true;
+    // In SMTP test mode, logs store the redirected test recipient in recipientEmail
+    // and include "Intended Recipient Email: <email>" or "Intended Recipient: Name (<email>)" in messageBody
+    const bodyLower = n.messageBody.toLowerCase();
+    return (
+      bodyLower.includes(`intended recipient email: ${targetEmailLower}`) ||
+      bodyLower.includes(`<${targetEmailLower}>`)
+    );
+  });
   if (duplicate) {
     return null;
   }

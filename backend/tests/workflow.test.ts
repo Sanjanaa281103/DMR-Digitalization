@@ -200,7 +200,10 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
 
     notifs = await repo.listNotifications({ requestId: submitted.id });
     const stage5Notif = notifs.find(
-      (n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 5
+      (n) =>
+        n.eventType === 'APPROVAL_REQUEST' &&
+        n.stageNumber === 5 &&
+        n.recipientEmail === gpsHod.email
     );
     expect(stage5Notif?.recipientEmail).toBe(gpsHod.email);
 
