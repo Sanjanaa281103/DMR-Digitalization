@@ -411,30 +411,43 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       expect(mail.subject).toMatch(/^\[SMTP TEST\] /);
       expect(mail.text).toContain('Intended Recipient:');
       expect(mail.text).toContain('Approval Stage:');
-      expect(mail.text).toContain('Change Number:');
-      expect(mail.text).toContain('Notification Type:');
+      expect(mail.text).not.toContain('Change Number:');
+      expect(mail.text).not.toContain('Request Reference:');
+      expect(mail.text).not.toContain('MOCK-GPS-001');
+      expect(mail.text).not.toContain('MOCK-GPS-002');
       expect(mail.text).not.toContain('[DEV PREVIEW]');
+      expect(mail.text).toContain('/login?redirect=%2Frequests%2F');
     }
 
-    // Verify Stage 3 multi-approver notifications sent for both TL1 and TL2
+    // Verify Stage 3 multi-approver notifications sent for both TL1 and TL2 with clean subject
     const stage3Calls = sendMail.mock.calls.filter(
-      (c) => c[0].subject.includes('Stage 3') && c[0].text.includes(submitted.id)
+      (c) =>
+        c[0].subject === '[SMTP TEST] Action Required: DMR Approval – Change' &&
+        c[0].text.includes('Stage 3 —') &&
+        c[0].text.includes(encodeURIComponent(`/requests/${submitted.id}`))
     );
     expect(stage3Calls.some((c) => c[0].text.includes(tl1.email))).toBe(true);
     expect(stage3Calls.some((c) => c[0].text.includes(tl2.email))).toBe(true);
 
-    // Verify Final Approval email carries assigned Change No.
+    // Verify Stage 3 Change No. was still generated in the domain record
+    expect(afterS3.changeNo).toBeTruthy();
+
+    // Verify Final Approval email uses simplified subject and clean body
     const finalCall = sendMail.mock.calls.find(
-      (c) => c[0].subject.includes('FINAL APPROVED') && c[0].text.includes(afterS3.changeNo!)
+      (c) =>
+        c[0].subject === '[SMTP TEST] DMR Final Approved – Change' &&
+        c[0].text.includes(encodeURIComponent(`/requests/${submitted.id}`))
     );
     expect(finalCall).toBeDefined();
     expect(finalCall![0].text).toContain(requester.email);
 
     // Verify rejection flow sent submission + S1 approval + S1 completed + S2 approval + REJECTED, and NO S3..S5 calls
     const rejectFlowCalls = sendMail.mock.calls.slice(callsBeforeRejectFlow);
-    expect(rejectFlowCalls.some((c) => c[0].subject.includes('Rejected at Stage 2'))).toBe(true);
+    expect(
+      rejectFlowCalls.some((c) => c[0].subject === '[SMTP TEST] DMR Request Rejected – Disuse')
+    ).toBe(true);
     expect(rejectFlowCalls.some((c) => c[0].text.includes('Insufficient justification'))).toBe(true);
-    expect(rejectFlowCalls.some((c) => c[0].subject.includes('Stage 3'))).toBe(false);
+    expect(rejectFlowCalls.some((c) => c[0].text.includes('Stage 3 —'))).toBe(false);
 
     // Verify listLogs() exposes SMTP logs via GET /api/notifications?requestId=...
     const reqToken = await activateAndGetToken(app, 'EMP1001', 'SmtpReqPass1');

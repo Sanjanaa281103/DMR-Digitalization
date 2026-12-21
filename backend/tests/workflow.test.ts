@@ -120,7 +120,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(stage1ReqNotif.messageBody).toContain('Precision Machining');
     expect(stage1ReqNotif.messageBody).toContain('Stage 1');
     expect(stage1ReqNotif.messageBody).toContain(machMgr.displayName);
-    expect(stage1ReqNotif.messageBody).toContain('Development-only localhost link');
+    expect(stage1ReqNotif.messageBody).toContain(`/login?redirect=${encodeURIComponent(`/requests/${submitted.id}`)}`);
 
     // Unauthorized & out-of-order checks
     await expect(
@@ -182,7 +182,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
       (n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 4
     );
     expect(stage4Notif?.recipientEmail).toBe(gpsDm.email);
-    expect(stage4Notif?.messageBody).toContain('Stage 3');
+    expect(stage4Notif?.messageBody).toContain('Current Stage: Stage 4');
 
     // Stage 4: GPS Deputy Manager (DM) approves -> routes to Stage 5 (GPS Manager/HOD)
     const afterStage4 = await workflowService.approveStage(

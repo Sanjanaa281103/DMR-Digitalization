@@ -36,11 +36,28 @@ const INPUT_BASE =
 const PRIMARY_BTN =
   'w-full h-[46px] inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-[#185fa8] hover:bg-[#134e8b] active:bg-[#0f4074] text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed';
 
+function getSafeRedirectTarget(search: string): string {
+  const raw = new URLSearchParams(search).get('redirect');
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
+    return '/dashboard';
+  }
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.origin !== window.location.origin || parsed.pathname.startsWith('/login')) {
+      return '/dashboard';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/dashboard';
+  }
+}
+
 export const LoginPage: React.FC = () => {
   const { currentUser, loginWithCredentials, activateAccount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
+  const redirectTarget = getSafeRedirectTarget(location.search);
 
   const [view, setView] = useState<LoginView>('signin');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -90,7 +107,7 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (currentUser) {
-      navigate('/dashboard', { replace: true });
+      navigate(redirectTarget, { replace: true });
       return;
     }
 
@@ -101,13 +118,13 @@ export const LoginPage: React.FC = () => {
     if (signedOut) {
       setInfoMessage('You have signed out safely.');
       // Clear React Router location state so a refresh or revisit never re-shows the sign-out banner
-      navigate(location.pathname, { replace: true, state: null });
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     }
 
     apiFetch<AuthStatusResponse>('/auth/status')
       .then((res) => setAuthStatus(res))
       .catch(() => undefined);
-  }, [currentUser, location.pathname, navigate, signedOut]);
+  }, [currentUser, location.pathname, location.search, navigate, redirectTarget, signedOut]);
 
   useEffect(() => {
     const onPageShow = () => {
@@ -160,7 +177,7 @@ export const LoginPage: React.FC = () => {
         setView('activate-challenge');
         return;
       }
-      navigate('/dashboard', { replace: true });
+      navigate(redirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
@@ -186,7 +203,7 @@ export const LoginPage: React.FC = () => {
             confirmPassword
           }
       );
-      navigate('/dashboard', { replace: true });
+      navigate(redirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);

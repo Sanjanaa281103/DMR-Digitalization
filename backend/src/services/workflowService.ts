@@ -242,7 +242,10 @@ export class WorkflowService {
         }
       });
 
-      const changeNoLabel = updated.changeNo ?? `Pending GPS TL/GL (${request.id})`;
+      const changeNoLabel = updated.changeNo ?? `Pending-${request.id}`;
+      const changeType = updated.requestType ?? 'Change';
+      const completedStageLabel = `Stage ${actedStageNumber} — ${activeStage.stageName}`;
+      const nextStageLabel = `Stage ${nextStageNumber} — ${nextStage.stageName}`;
 
       // Notify requester of completed stage AFTER workflow state update succeeds
       await dispatchNotificationOnce(this.integrations, {
@@ -252,17 +255,23 @@ export class WorkflowService {
         eventType: 'STAGE_COMPLETED',
         recipientEmail: request.requesterPicEmail,
         recipientName: request.requesterName ?? 'Requester',
-        subject: `[DEV PREVIEW] Stage ${actedStageNumber} Approved (${activeStage.stageName}): ${changeNoLabel}`,
+        subject: `DMR Approval Update – ${changeType}`,
         messageBody: [
-          `Request Number: ${updated.changeNo ?? `Pending GPS TL/GL (${request.id})`}`,
-          ...(newlyGeneratedChangeNo
-            ? [`Change No. Generated: ${newlyGeneratedChangeNo} (assigned on GPS TL/GL approval)`]
-            : []),
-          `Stage Completed: Stage ${actedStageNumber} — ${activeStage.stageName}`,
-          `Approved By: ${actor.displayName} (${actor.employeeCode}, ${actor.roleTitle}) at ${nowIso}`,
-          parsed.data.comments ? `Comments: ${parsed.data.comments}` : 'Comments: None',
-          `Next Stage: Stage ${nextStageNumber} — ${nextStage.stageName}`,
-          linkInfo.label
+          `Hello ${request.requesterName ?? 'Requester'},`,
+          '',
+          `Your DMR change request has been approved by ${actor.displayName} (${actor.roleTitle}, ${actor.department.name}) and has progressed to ${nextStageLabel}.`,
+          '',
+          `Department: ${request.requesterDepartmentName}`,
+          `Change Type: ${changeType}`,
+          `Approved By: ${actor.displayName} (${actor.roleTitle})`,
+          `Completed Stage: ${completedStageLabel}`,
+          `Current Stage: ${nextStageLabel}`,
+          ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+          '',
+          `Open DMR Digitalization: ${linkInfo.url}`,
+          '',
+          'Thank you,',
+          'DMR Digitalization Team'
         ].join('\n')
       });
 
@@ -341,6 +350,7 @@ export class WorkflowService {
       }
     });
     const finalChangeNoLabel = finalUpdated.changeNo ?? request.id;
+    const finalChangeType = finalUpdated.requestType ?? 'Change';
 
     // After Stage 5 approval: send Final Approved notification to the requester
     await dispatchNotificationOnce(this.integrations, {
@@ -350,15 +360,21 @@ export class WorkflowService {
       eventType: 'FINAL_APPROVED',
       recipientEmail: request.requesterPicEmail,
       recipientName: request.requesterName ?? 'Requester',
-      subject: `[DEV PREVIEW] FINAL APPROVED: GPS Change Request ${finalChangeNoLabel}`,
+      subject: `DMR Final Approved – ${finalChangeType}`,
       messageBody: [
-        `Request Number: ${finalChangeNoLabel}`,
-        `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
+        `Hello ${request.requesterName ?? 'Requester'},`,
+        '',
+        `Your DMR change request has received final approval from ${actor.displayName} (${actor.roleTitle}) and is now complete.`,
+        '',
         `Department: ${request.requesterDepartmentName}`,
-        `Final Approval By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
-        parsed.data.comments ? `Final Comments: ${parsed.data.comments}` : 'Final Comments: None',
-        `Status: FINAL APPROVED (all 5 approval stages completed).`,
-        linkInfo.label
+        `Change Type: ${finalChangeType}`,
+        `Final Approved By: ${actor.displayName} (${actor.roleTitle})`,
+        ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+        '',
+        `Open DMR Digitalization: ${linkInfo.url}`,
+        '',
+        'Thank you,',
+        'DMR Digitalization Team'
       ].join('\n')
     });
 
@@ -487,7 +503,14 @@ export class WorkflowService {
 
     // Notify ONLY the requester — never notify subsequent approvers on rejection
     const linkInfo = buildRequestPreviewUrl(request.id);
-    const changeNo = request.changeNo ?? `Pending GPS TL/GL (${request.id})`;
+    const changeNo = request.changeNo ?? `Pending-${request.id}`;
+    const rejectChangeType = request.requestType ?? 'Change';
+    const rejectedStageLabel = `Stage ${request.currentStage} — ${activeStage.stageName}`;
+    const actionVerb =
+      nextStatus === 'RETURNED_FOR_CORRECTION' ? 'returned for correction' : 'rejected';
+    const subjectVerb =
+      nextStatus === 'RETURNED_FOR_CORRECTION' ? 'Returned for Correction' : 'Rejected';
+
     await dispatchNotificationOnce(this.integrations, {
       requestId: request.id,
       changeNo,
@@ -496,18 +519,22 @@ export class WorkflowService {
         nextStatus === 'RETURNED_FOR_CORRECTION' ? 'RETURNED_FOR_CORRECTION' : 'REJECTED',
       recipientEmail: request.requesterPicEmail,
       recipientName: request.requesterName ?? 'Requester',
-      subject: `[DEV PREVIEW] Request ${changeNo} ${
-        nextStatus === 'RETURNED_FOR_CORRECTION' ? 'Returned for Correction' : 'Rejected'
-      } at Stage ${request.currentStage} (${activeStage.stageName})`,
+      subject: `DMR Request ${subjectVerb} – ${rejectChangeType}`,
       messageBody: [
-        `Request Number: ${changeNo}`,
-        `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
+        `Hello ${request.requesterName ?? 'Requester'},`,
+        '',
+        `Your DMR change request has been ${actionVerb} at ${rejectedStageLabel} by ${actor.displayName} (${actor.roleTitle}).`,
+        '',
         `Department: ${request.requesterDepartmentName}`,
-        `Rejected At: Stage ${request.currentStage} — ${activeStage.stageName}`,
-        `Rejected By: ${actor.displayName} (${actor.roleTitle}) at ${nowIso}`,
+        `Change Type: ${rejectChangeType}`,
+        `Rejected At: ${rejectedStageLabel}`,
+        `Rejected By: ${actor.displayName} (${actor.roleTitle})`,
         `Rejection Reason: ${parsed.data.comments}`,
-        `Workflow Status: Stopped (${nextStatus}) — no further approval routing.`,
-        linkInfo.label
+        '',
+        `Open DMR Digitalization: ${linkInfo.url}`,
+        '',
+        'Thank you,',
+        'DMR Digitalization Team'
       ].join('\n')
     });
 

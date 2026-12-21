@@ -22,7 +22,6 @@ import { ChangeNoService } from './changeNoService';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
-  formatRequestDetailsSummary,
   sendApprovalRequestPreview
 } from './notificationHelper';
 import { buildPdfFilename, generateRequestPdfBuffer } from './pdfService';
@@ -942,9 +941,11 @@ export class RequestService {
         this.idempotencyCache.set(cacheKey, submitted);
       }
 
-      const referenceNo = submitted.changeNo ?? `Pending GPS TL/GL (${submitted.id})`;
+      const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;
+      const changeType = submitted.requestType ?? 'Change';
+      const stage1Label = `Stage 1 — ${WORKFLOW_STAGES[0].stageName}`;
 
-      // 1. Submission confirmation preview to requester
+      // 1. Submission confirmation to requester
       const linkInfo = buildRequestPreviewUrl(submitted.id);
       await dispatchNotificationOnce(this.integrations, {
         requestId: submitted.id,
@@ -953,15 +954,21 @@ export class RequestService {
         eventType: 'SUBMISSION_CONFIRMATION',
         recipientEmail: submitted.requesterPicEmail,
         recipientName: actor.displayName,
-        subject: `[DEV PREVIEW] GPS Change Request Submitted (${submitted.id})`,
+        subject: `DMR Request Submitted – ${changeType}`,
         messageBody: [
-          `Request Reference: ${submitted.id}`,
-          `Change No.: Pending Stage 3 (GPS Department TL/GL) approval`,
-          `Requester: ${actor.displayName} (${submitted.requesterPicEmail})`,
+          `Hello ${actor.displayName},`,
+          '',
+          'Your DMR change request has been submitted and routed for approval.',
+          '',
+          `Requestor: ${actor.displayName}`,
           `Department: ${dept.name}`,
-          `Request Details: ${formatRequestDetailsSummary(submitted)}`,
-          `Status: Submitted — routed to Stage 1 (${WORKFLOW_STAGES[0].stageName}: ${deptManagerUser.displayName})`,
-          linkInfo.label
+          `Change Type: ${changeType}`,
+          `Current Stage: ${stage1Label}`,
+          '',
+          `Open DMR Digitalization: ${linkInfo.url}`,
+          '',
+          'Thank you,',
+          'DMR Digitalization Team'
         ].join('\n')
       });
 

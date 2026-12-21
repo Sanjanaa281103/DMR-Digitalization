@@ -8,12 +8,9 @@ import {
 
 export function buildRequestPreviewUrl(requestId: string): { url: string; label: string } {
   const base = (env.APP_BASE_URL || env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
-  const url = `${base}/requests/${requestId}`;
-  const isLocal = /localhost|127\.0\.0\.1/i.test(base);
-  const label = isLocal
-    ? `Open Request (Development-only localhost link): ${url}`
-    : `Open Request: ${url}`;
-  return { url, label };
+  const redirectTarget = `/requests/${encodeURIComponent(requestId)}`;
+  const url = `${base}/login?redirect=${encodeURIComponent(redirectTarget)}`;
+  return { url, label: url };
 }
 
 export function formatRequestDetailsSummary(request: ChangeRequestRecord): string {
@@ -77,31 +74,42 @@ export async function sendApprovalRequestPreview(
     previousApprovalStatus: string;
   }
 ): Promise<NotificationLogRecord | null> {
-  const { request, stageNumber, stageName, approver, previousApprovalStatus } = params;
+  const { request, stageNumber, stageName, approver } = params;
   const linkInfo = buildRequestPreviewUrl(request.id);
-  const detailsSummary = formatRequestDetailsSummary(request);
+  const changeType = request.requestType ?? 'Change';
+  const stageLabel = `Stage ${stageNumber} — ${stageName}`;
+  const requestorName = request.requesterName ?? 'Requester';
+  const introLine =
+    stageNumber === 1
+      ? 'A new DMR change request has been submitted and is now awaiting your review.'
+      : 'A DMR change request has been approved by the previous approval stage and is now awaiting your review.';
 
-  const changeNo = request.changeNo ?? `Pending GPS TL/GL (${request.id})`;
   const messageBody = [
-    `Request Number: ${changeNo}`,
-    `Requester: ${request.requesterName ?? 'Requester'} (${request.requesterPicEmail})`,
+    `Hello ${approver.displayName},`,
+    '',
+    introLine,
+    '',
+    `Requestor: ${requestorName}`,
     `Department: ${request.requesterDepartmentName}`,
-    `Request Details: ${detailsSummary}`,
-    `Current Stage: Stage ${stageNumber} — ${stageName}`,
-    `Intended Approver: ${approver.displayName} (${approver.roleTitle})`,
-    `Recipient Email: ${approver.email}`,
-    `Previous Approval Status: ${previousApprovalStatus}`,
-    linkInfo.label
+    `Change Type: ${changeType}`,
+    `Current Stage: ${stageLabel}`,
+    '',
+    'Please sign in to the DMR Digitalization application using the link below to review the request and take the appropriate approval action.',
+    '',
+    `Open DMR Digitalization: ${linkInfo.url}`,
+    '',
+    'Thank you,',
+    'DMR Digitalization Team'
   ].join('\n');
 
   return dispatchNotificationOnce(integrations, {
     requestId: request.id,
-    changeNo,
+    changeNo: request.changeNo ?? `Pending-${request.id}`,
     stageNumber,
     eventType: 'APPROVAL_REQUEST',
     recipientEmail: approver.email,
     recipientName: approver.displayName,
-    subject: `[DEV PREVIEW] Approval Required (Stage ${stageNumber} — ${stageName}): ${changeNo}`,
+    subject: `Action Required: DMR Approval – ${changeType}`,
     messageBody
   });
 }
