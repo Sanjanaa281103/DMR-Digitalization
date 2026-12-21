@@ -6,6 +6,7 @@ import {
   RequestService
 } from '../services/requestService';
 import { UserWithDepartment } from '../types/domain';
+import { parseDateRangeQuery } from '../utils/dateRange';
 import { AppError } from '../utils/errors';
 
 function withAuthenticatedRequesterProfile(
@@ -34,6 +35,11 @@ export class RequestController {
         ? req.query.status
         : undefined;
       const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const { fromDate, toDate } = parseDateRangeQuery({
+        fromDate: req.query.fromDate,
+        toDate: req.query.toDate,
+        tzOffset: req.query.tzOffset
+      });
 
       const filter: {
         requesterId?: string;
@@ -41,8 +47,10 @@ export class RequestController {
         assignedApproverId?: string;
         status?: string;
         search?: string;
+        fromDate?: Date;
+        toDate?: Date;
         excludeDrafts?: boolean;
-      } = { status, search };
+      } = { status, search, fromDate, toDate };
 
       const isGpsUser = isGpsPrivilegedUser(actor);
       if (isGpsUser) {
@@ -85,18 +93,27 @@ export class RequestController {
       const isGpsUser = isGpsPrivilegedUser(actor);
       const canCreateRequest = canUserCreateRequests(actor);
       const isApprover = await this.requestService.isAuthorizedApprover(actor);
+      const { fromDate, toDate } = parseDateRangeQuery({
+        fromDate: req.query.fromDate,
+        toDate: req.query.toDate,
+        tzOffset: req.query.tzOffset
+      });
 
       const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
         this.requestService.listRequests(
-          isGpsUser ? { excludeDrafts: true } : { requesterDeptId: actor.departmentId }
+          isGpsUser
+            ? { excludeDrafts: true, fromDate, toDate }
+            : { requesterDeptId: actor.departmentId, fromDate, toDate }
         ),
         canCreateRequest
-          ? this.requestService.listRequests({ requesterId: actor.id })
+          ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })
           : Promise.resolve([]),
         isApprover
           ? this.requestService.listRequests({
               assignedApproverId: actor.id,
-              excludeDrafts: isGpsUser
+              excludeDrafts: isGpsUser,
+              fromDate,
+              toDate
             })
           : Promise.resolve([])
       ]);
@@ -194,6 +211,20 @@ export class RequestController {
       const updated = await this.requestService.updateDraft(
         String(req.params.id),
         withAuthenticatedRequesterProfile(req.body, actor),
+        actor
+      );
+      res.json({ request: updated });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  updateByApprover = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const actor = req.currentUser!;
+      const updated = await this.requestService.updateRequestByApprover(
+        String(req.params.id),
+        req.body,
         actor
       );
       res.json({ request: updated });

@@ -11,13 +11,24 @@ import {
   AlertCircle,
   MinusCircle,
   Download,
-  Table2
+  Table2,
+  Lock,
+  Save,
+  X
 } from 'lucide-react';
+import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch, downloadRequestPdf } from '../services/apiClient';
-import { AuditEvent, ChangeRequest } from '../types';
+import { ApiError, apiFetch, downloadRequestPdf } from '../services/apiClient';
+import { AuditEvent, ChangePointRow, ChangeRequest } from '../types';
+import {
+  canApproverEditRequest,
+  isRequestDetailsFrozen,
+  RequestEditableFields,
+  validateRequestFields
+} from '../utils/requestValidation';
 
 type DetailTab = 'details' | 'timeline' | 'audit';
 
@@ -64,6 +75,22 @@ export const RequestDetailPage: React.FC = () => {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
+  // Stage 1 / Stage 2 approver inline edit state
+  const [isEditing, setIsEditing] = useState(false);
+  const [editFields, setEditFields] = useState<RequestEditableFields>({
+    requestType: '',
+    locationDivision: '',
+    line: '',
+    operation: '',
+    purpose: '',
+    changingPoint: ''
+  });
+  const [editRows, setEditRows] = useState<ChangePointRow[]>([]);
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const loadAll = useCallback(async () => {
     if (!id) return;
     setLoading(true);
@@ -106,6 +133,89 @@ export const RequestDetailPage: React.FC = () => {
     Boolean(activeStage) &&
     Boolean(currentUser?.id && activeStageEligibleIds.includes(currentUser.id)) &&
     !hasCurrentUserApprovedStage;
+
+  const isFrozen = request ? isRequestDetailsFrozen(request) : false;
+  const canApproverEdit = canApproverEditRequest(currentUser, request);
+
+  const handleStartEdit = () => {
+    if (!request || !canApproverEdit) return;
+    setEditFields({
+      requestType: request.requestType ?? '',
+      locationDivision: request.locationDivision ?? '',
+      line: request.line ?? '',
+      operation: request.operation ?? '',
+      purpose: request.purpose ?? '',
+      changingPoint: request.changingPoint ?? ''
+    });
+    setEditRows(
+      request.items.map((item) => ({
+        id: item.id,
+        slNo: item.slNo,
+        gpsPartNumber: item.gpsPartNumber,
+        itemDescriptionSpec: item.itemDescriptionSpec,
+        presentValue: item.presentValue,
+        proposedValue: item.proposedValue,
+        remarks: item.remarks ?? ''
+      }))
+    );
+    setEditFieldErrors({});
+    setEditError(null);
+    setEditSuccess(null);
+    setActiveTab('details');
+    setIsEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditing(false);
+    setEditFieldErrors({});
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!request || savingEdit) return;
+    setEditError(null);
+    const clientErrors = validateRequestFields(editFields, editRows);
+    if (Object.keys(clientErrors).length > 0) {
+      setEditFieldErrors(clientErrors);
+      setEditError('Please fix the highlighted mandatory and validation errors before saving.');
+      return;
+    }
+
+    setSavingEdit(true);
+    setEditFieldErrors({});
+    try {
+      await apiFetch<{ request: ChangeRequest }>(`/requests/${request.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          requestType: editFields.requestType,
+          locationDivision: editFields.locationDivision,
+          line: editFields.line,
+          operation: editFields.operation,
+          purpose: editFields.purpose,
+          purposeOtherDetail:
+            editFields.purpose === 'Other' ? request.purposeOtherDetail ?? null : null,
+          changingPoint: editFields.changingPoint,
+          items: editRows.map((r) => ({
+            gpsPartNumber: r.gpsPartNumber,
+            itemDescriptionSpec: r.itemDescriptionSpec,
+            presentValue: r.presentValue,
+            proposedValue: r.proposedValue,
+            remarks: r.remarks || null
+          }))
+        })
+      });
+      setIsEditing(false);
+      setEditSuccess('Request details updated and recorded in audit history.');
+      await loadAll();
+    } catch (err) {
+      if (err instanceof ApiError && err.fieldErrors) {
+        setEditFieldErrors(err.fieldErrors);
+      }
+      setEditError(err instanceof Error ? err.message : 'Failed to save changes');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleOpenDecision = (mode: 'approve' | 'reject') => {
     setActionError(null);
@@ -270,6 +380,38 @@ export const RequestDetailPage: React.FC = () => {
                   Edit Draft
                 </Link>
               )}
+            {canApproverEdit && !isEditing && (
+              <button
+                type="button"
+                onClick={handleStartEdit}
+                className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-[#0f4c81] text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit
+              </button>
+            )}
+            {isEditing && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  disabled={savingEdit}
+                  className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit}
+                  disabled={savingEdit}
+                  className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingEdit ? 'Saving...' : 'Save'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -302,6 +444,29 @@ export const RequestDetailPage: React.FC = () => {
         </div>
       )}
 
+      {editSuccess && (
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-sm">
+          <span>{editSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setEditSuccess(null)}
+            className="text-xs font-semibold underline hover:text-emerald-950"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {editError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
+        >
+          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+          <span>{editError}</span>
+        </div>
+      )}
+
       {justSubmitted && (
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-sm">
           <strong>Request Submitted:</strong> Notification recorded for{' '}
@@ -324,16 +489,36 @@ export const RequestDetailPage: React.FC = () => {
                   1. Specification Change Information
                 </h3>
               </div>
-              <div className="bg-white/95 rounded-lg px-2.5 py-1 border border-white/40 shadow-sm">
-                <RequestStatusBadge
-                  status={request.status}
-                  currentStage={request.currentStage}
-                  approvalStages={request.approvalStages}
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                {isFrozen && (
+                  <span
+                    title="Request details are read-only after Department HOD approval"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-white/30 text-xs font-semibold text-white"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    Read-only
+                  </span>
+                )}
+                <div className="bg-white/95 rounded-lg px-2.5 py-1 border border-white/40 shadow-sm">
+                  <RequestStatusBadge
+                    status={request.status}
+                    currentStage={request.currentStage}
+                    approvalStages={request.approvalStages}
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="p-4 sm:p-5 space-y-4 bg-white">
+            {isEditing ? (
+              <SpecificationChangeFields
+                values={editFields}
+                onChange={(patch) => setEditFields((prev) => ({ ...prev, ...patch }))}
+                fieldErrors={editFieldErrors}
+                changeNo={request.changeNo}
+                showChangeNoCard
+              />
+            ) : (
+              <div className="p-4 sm:p-5 space-y-4 bg-white">
               {/* Type & Change Number */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
                 <div className="md:col-span-4 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
@@ -443,11 +628,45 @@ export const RequestDetailPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            </div>
+              </div>
+            )}
           </section>
 
           {/* 2. Change Point Information */}
-          <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+          {isEditing ? (
+            <>
+              <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+                <ChangePointTable
+                  embedded
+                  rows={editRows}
+                  onChange={setEditRows}
+                  fieldErrors={editFieldErrors}
+                />
+              </section>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 bg-gradient-to-r from-white to-[#f4f8fe] px-5 py-3.5 rounded-xl border border-blue-200/90 shadow-[0_3px_12px_-4px_rgba(10,35,75,0.08)]">
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  disabled={savingEdit}
+                  className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit}
+                  disabled={savingEdit}
+                  className="h-9 inline-flex items-center gap-1.5 px-5 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingEdit ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
             <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white border-b border-blue-900/15 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
@@ -524,6 +743,7 @@ export const RequestDetailPage: React.FC = () => {
               </table>
             </div>
           </section>
+          )}
         </div>
       )}
 
@@ -811,25 +1031,34 @@ export const RequestDetailPage: React.FC = () => {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => handleOpenDecision('reject')}
-                disabled={actionLoading}
-                className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-              >
-                <XCircle className="w-4 h-4 shrink-0" />
-                Reject Request
-              </button>
-              <button
-                type="button"
-                onClick={() => handleOpenDecision('approve')}
-                disabled={actionLoading}
-                className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                Approve Stage {activeStage.stageNumber}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              {isEditing ? (
+                <span className="text-xs font-medium text-amber-800">
+                  Save or cancel your edits above before approving or rejecting this request.
+                </span>
+              ) : (
+                <span />
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleOpenDecision('reject')}
+                  disabled={actionLoading || isEditing}
+                  className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <XCircle className="w-4 h-4 shrink-0" />
+                  Reject Request
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenDecision('approve')}
+                  disabled={actionLoading || isEditing}
+                  className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-lg bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Approve Stage {activeStage.stageNumber}
+                </button>
+              </div>
             </div>
           </div>
         </section>

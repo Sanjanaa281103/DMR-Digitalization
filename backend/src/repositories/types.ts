@@ -64,7 +64,47 @@ export interface RequestListFilter {
   assignedApproverId?: string;
   status?: string;
   search?: string;
+  fromDate?: Date;
+  toDate?: Date;
 }
+
+export type ApprovalStagePatch = Partial<
+  Pick<
+    ApprovalStageRecordDto,
+    | 'status'
+    | 'actedById'
+    | 'actedByEmployeeCode'
+    | 'actedByRole'
+    | 'decision'
+    | 'comments'
+    | 'actedAt'
+    | 'assignedApproverId'
+    | 'assignedApproverIds'
+    | 'stageApprovals'
+  >
+>;
+
+export interface CommitStageTransitionInput {
+  requestId: string;
+  expectedStage: number;
+  actedStagePatch: ApprovalStagePatch;
+  nextStageNumber?: number;
+  nextStagePatch?: ApprovalStagePatch;
+  skipWaitingStagesAfter?: number;
+  requestPatch: UpdateRequestInput;
+}
+
+export type ApproverEditableRequestInput = Pick<
+  UpdateRequestInput,
+  | 'requestType'
+  | 'locationDivision'
+  | 'line'
+  | 'operation'
+  | 'purpose'
+  | 'purposeOtherDetail'
+  | 'changingPoint'
+  | 'items'
+>;
 
 export interface IDataRepository {
   readonly kind: 'prisma' | 'local-json';
@@ -125,26 +165,18 @@ export interface IDataRepository {
   getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;
   createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord>;
   updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord>;
+  updateRequestDetailsAtStage(
+    id: string,
+    expectedStage: 1 | 2,
+    input: ApproverEditableRequestInput
+  ): Promise<ChangeRequestRecord>;
+  commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord>;
 
   // Approval Stage update (optimistic / sequential guard)
   updateApprovalStage(
     requestId: string,
     stageNumber: number,
-    patch: Partial<
-      Pick<
-        ApprovalStageRecordDto,
-        | 'status'
-        | 'actedById'
-        | 'actedByEmployeeCode'
-        | 'actedByRole'
-        | 'decision'
-        | 'comments'
-        | 'actedAt'
-        | 'assignedApproverId'
-        | 'assignedApproverIds'
-        | 'stageApprovals'
-      >
-    >
+    patch: ApprovalStagePatch
   ): Promise<ApprovalStageRecordDto>;
 
   // Notifications

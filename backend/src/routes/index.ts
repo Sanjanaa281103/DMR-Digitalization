@@ -74,6 +74,7 @@ export function createApiRouter(
   router.get('/requests/:id/pdf', requireAuth, requestController.downloadPdf);
   router.post('/requests/drafts', requireAuth, requestController.createDraft);
   router.put('/requests/:id/draft', requireAuth, requestController.updateDraft);
+  router.put('/requests/:id', requireAuth, requestController.updateByApprover);
   router.post('/requests/:id/cancel', requireAuth, requestController.cancelDraft);
   router.post('/requests/submit', requireAuth, requestController.submitNew);
   router.post('/requests/:id/submit', requireAuth, requestController.submitExistingDraft);

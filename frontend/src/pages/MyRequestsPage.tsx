@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, FolderKanban, RotateCcw } from 'lucide-react';
+import { AlertCircle, Search, FolderKanban, RotateCcw } from 'lucide-react';
 import { RequestListTable } from '../components/RequestListTable';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest } from '../types';
+import { validateDateRangeInputs } from '../utils/requestValidation';
 
 export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => {
   const { canCreateRequest, isGpsUser } = useAuth();
@@ -13,11 +14,19 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
   const initialStatus = isGpsUser && rawStatus === 'DRAFT' ? 'ALL' : rawStatus;
   const forcedAll = listMode === 'all' || !canCreateRequest;
   const initialScope = forcedAll || searchParams.get('scope') === 'all' ? 'all' : 'mine';
+  const initialFromDate = searchParams.get('fromDate') || '';
+  const initialToDate = searchParams.get('toDate') || '';
 
   const [requests, setRequests] = useState<ChangeRequest[]>([]);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [scope, setScope] = useState<'mine' | 'all'>(initialScope);
+  const [fromDateInput, setFromDateInput] = useState(initialFromDate);
+  const [toDateInput, setToDateInput] = useState(initialToDate);
+  const [appliedFromDate, setAppliedFromDate] = useState(initialFromDate);
+  const [appliedToDate, setAppliedToDate] = useState(initialToDate);
+  const [dateError, setDateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,17 +34,34 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
     const paramRaw = searchParams.get('status') || 'ALL';
     const paramStatus = isGpsUser && paramRaw === 'DRAFT' ? 'ALL' : paramRaw;
     const paramScope = forcedAll || searchParams.get('scope') === 'all' ? 'all' : 'mine';
+    const paramFrom = searchParams.get('fromDate') || '';
+    const paramTo = searchParams.get('toDate') || '';
     setStatusFilter(paramStatus);
     setScope(paramScope);
+    setFromDateInput(paramFrom);
+    setToDateInput(paramTo);
+    setAppliedFromDate(paramFrom);
+    setAppliedToDate(paramTo);
   }, [searchParams, forcedAll, isGpsUser]);
 
   const fetchRequests = useCallback(async () => {
+    const rangeErr = validateDateRangeInputs(appliedFromDate, appliedToDate);
+    if (rangeErr) {
+      setDateError(rangeErr);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ scope });
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (search.trim()) params.set('search', search.trim());
+      if (appliedSearch.trim()) params.set('search', appliedSearch.trim());
+      if (appliedFromDate) params.set('fromDate', appliedFromDate);
+      if (appliedToDate) params.set('toDate', appliedToDate);
+      if (appliedFromDate || appliedToDate) {
+        params.set('tzOffset', String(new Date().getTimezoneOffset()));
+      }
       const res = await apiFetch<{ requests: ChangeRequest[] }>(`/requests?${params.toString()}`);
       setRequests(res.requests);
     } catch (err) {
@@ -43,18 +69,59 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
     } finally {
       setLoading(false);
     }
-  }, [scope, statusFilter, search]);
+  }, [scope, statusFilter, appliedSearch, appliedFromDate, appliedToDate]);
 
   useEffect(() => {
     fetchRequests();
-  }, [scope, statusFilter]);
+  }, [fetchRequests]);
 
-  const updateFilters = (nextScope: 'mine' | 'all', nextStatus: string) => {
+  const updateFilters = (
+    nextScope: 'mine' | 'all',
+    nextStatus: string,
+    nextFrom = appliedFromDate,
+    nextTo = appliedToDate
+  ) => {
     const next = new URLSearchParams();
     if (!forcedAll && nextScope === 'all') next.set('scope', 'all');
     if (nextStatus !== 'ALL') next.set('status', nextStatus);
+    if (nextFrom) next.set('fromDate', nextFrom);
+    if (nextTo) next.set('toDate', nextTo);
     setSearchParams(next, { replace: true });
   };
+
+  const handleApplyFilters = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rangeErr = validateDateRangeInputs(fromDateInput, toDateInput);
+    if (rangeErr) {
+      setDateError(rangeErr);
+      return;
+    }
+    setDateError(null);
+    setAppliedSearch(search);
+    setAppliedFromDate(fromDateInput);
+    setAppliedToDate(toDateInput);
+    updateFilters(scope, statusFilter, fromDateInput, toDateInput);
+  };
+
+  const handleResetFilters = () => {
+    setDateError(null);
+    setSearch('');
+    setAppliedSearch('');
+    setFromDateInput('');
+    setToDateInput('');
+    setAppliedFromDate('');
+    setAppliedToDate('');
+    updateFilters(scope, 'ALL', '', '');
+  };
+
+  const hasActiveFilters =
+    statusFilter !== 'ALL' ||
+    search.trim() !== '' ||
+    appliedSearch.trim() !== '' ||
+    fromDateInput !== '' ||
+    toDateInput !== '' ||
+    appliedFromDate !== '' ||
+    appliedToDate !== '';
 
   const isRejectedScopedView = statusFilter === 'REJECTED' && scope === 'all';
   const sectionTitle = isRejectedScopedView
@@ -66,15 +133,9 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
   return (
     <div className="space-y-4">
       {/* Compact Search & Filters Bar */}
-      <div className="bg-white rounded-xl border border-navy-200/80 px-4 py-3 flex flex-wrap items-center gap-3 shadow-[0_2px_10px_-3px_rgba(10,22,45,0.06)]">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            fetchRequests();
-          }}
-          className="flex-1 min-w-[240px] flex items-center gap-2"
-        >
-          <div className="relative flex-1">
+      <div className="bg-white rounded-xl border border-navy-200/80 px-4 py-3 shadow-[0_2px_10px_-3px_rgba(10,22,45,0.06)] space-y-2.5">
+        <form onSubmit={handleApplyFilters} className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
             <Search
               className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -87,15 +148,7 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
               className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
             />
           </div>
-          <button
-            type="submit"
-            className="h-9 px-4 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors shrink-0"
-          >
-            Search
-          </button>
-        </form>
 
-        <div className="flex flex-wrap items-center gap-2.5">
           <select
             aria-label="Filter by status"
             value={statusFilter}
@@ -107,23 +160,63 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
             <option value="IN_APPROVAL">In Approval</option>
             <option value="FINAL_APPROVED">Final Approved</option>
             <option value="REJECTED">Rejected</option>
-
           </select>
 
-          {(statusFilter !== 'ALL' || search.trim() !== '') && (
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <span>From Date</span>
+            <input
+              type="date"
+              aria-label="From Date"
+              value={fromDateInput}
+              max={toDateInput || undefined}
+              onChange={(e) => {
+                setFromDateInput(e.target.value);
+                if (dateError) setDateError(null);
+              }}
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm font-medium text-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
+            />
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <span>To Date</span>
+            <input
+              type="date"
+              aria-label="To Date"
+              value={toDateInput}
+              min={fromDateInput || undefined}
+              onChange={(e) => {
+                setToDateInput(e.target.value);
+                if (dateError) setDateError(null);
+              }}
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm font-medium text-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
+            />
+          </label>
+
+          <button
+            type="submit"
+            className="h-9 px-4 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors shrink-0"
+          >
+            Apply
+          </button>
+
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => {
-                setSearch('');
-                updateFilters(scope, 'ALL');
-              }}
-              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+              onClick={handleResetFilters}
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset
             </button>
           )}
-        </div>
+        </form>
+
+        {dateError && (
+          <div role="alert" className="flex items-center gap-1.5 text-xs font-medium text-red-700">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{dateError}</span>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -149,6 +242,18 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
               </span>
             )}
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(appliedFromDate || appliedToDate) && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0f4c81] tabular-nums">
+                Period: {appliedFromDate || 'Start'} &ndash; {appliedToDate || 'Present'}
+              </span>
+            )}
+            {(fromDateInput !== appliedFromDate || toDateInput !== appliedToDate) && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                Click Apply to filter
+              </span>
+            )}
+          </div>
         </div>
 
         {loading ? (
@@ -165,8 +270,8 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
                 : 'No matching requests found.'}
             </p>
             <p className="text-xs text-slate-500">
-              {statusFilter !== 'ALL' || search.trim() !== ''
-                ? 'Try clearing your search or switching the status filter above to view other records.'
+              {hasActiveFilters
+                ? 'Try clearing your search, status, or date filters above to view other records.'
                 : canCreateRequest
                   ? 'Create a new GPS Part Specification Change Request to get started.'
                   : 'No submitted change requests are available in your visibility scope yet.'}

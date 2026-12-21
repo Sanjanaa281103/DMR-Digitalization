@@ -143,6 +143,26 @@ function createMockPrisma() {
         }
         return rows;
       }),
+      findUnique: vi.fn(async ({ where }: any) => state.requests.find((r) => r.id === where.id) ?? null),
+      findUniqueOrThrow: vi.fn(async ({ where }: any) => {
+        const found = state.requests.find((r) => r.id === where.id);
+        if (!found) throw new Error('Not found');
+        return found;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const r of state.requests) {
+          if (
+            r.id === where.id &&
+            (where.status === undefined || r.status === where.status) &&
+            (where.currentStage === undefined || r.currentStage === where.currentStage)
+          ) {
+            Object.assign(r, data, { updatedAt: new Date() });
+            count += 1;
+          }
+        }
+        return { count };
+      }),
       create: vi.fn(async ({ data }: any) => {
         const now = new Date();
         const id = `req-${state.requests.length + 1}`;
@@ -171,6 +191,22 @@ function createMockPrisma() {
         return created;
       })
     },
+    changePointItem: {
+      deleteMany: vi.fn(async ({ where }: any) => {
+        const req = state.requests.find((r) => r.id === where.requestId);
+        if (req) req.items = [];
+        return { count: 1 };
+      }),
+      createMany: vi.fn(async ({ data }: any) => {
+        for (const item of data) {
+          const req = state.requests.find((r) => r.id === item.requestId);
+          if (req) {
+            req.items.push({ id: `item-${req.items.length + 1}`, ...item });
+          }
+        }
+        return { count: data.length };
+      })
+    },
     approvalStageRecord: {
       update: vi.fn(async ({ where, data }: any) => {
         const req = state.requests.find((r) => r.id === where.requestId_stageNumber.requestId);
@@ -179,6 +215,20 @@ function createMockPrisma() {
         );
         Object.assign(stage, data);
         return stage;
+      }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const req = state.requests.find((r) => r.id === where.requestId);
+        let count = 0;
+        for (const s of req?.approvalStages ?? []) {
+          if (
+            (where.stageNumber?.gt === undefined || s.stageNumber > where.stageNumber.gt) &&
+            (where.status === undefined || s.status === where.status)
+          ) {
+            Object.assign(s, data);
+            count += 1;
+          }
+        }
+        return { count };
       })
     },
     $transaction: vi.fn(async (fn: any) => fn(prisma))
@@ -352,5 +402,135 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
       (env as any).NODE_ENV = prevNodeEnv;
       (env as any).DATA_STORE = prevStore;
     }
+  });
+
+  it('constructs PostgreSQL date-range filters cleanly and enforces transactional Stage 1-2 editing and Stage 2->3 freeze', async () => {
+    const { prisma } = createMockPrisma();
+    const repo = new PrismaRepository(prisma);
+
+    const fromDate = new Date('2026-12-01T00:00:00.000Z');
+    const toDate = new Date('2026-12-18T23:59:59.999Z');
+    await repo.listRequests({ search: 'MOCK', fromDate, toDate });
+    const lastCall = prisma.changeRequest.findMany.mock.calls.at(-1)?.[0];
+    expect(lastCall.where.OR).toBeDefined();
+    expect(lastCall.where.AND).toEqual([
+      {
+        OR: [
+          { submittedAt: { not: null, gte: fromDate, lte: toDate } },
+          { submittedAt: null, createdAt: { gte: fromDate, lte: toDate } }
+        ]
+      }
+    ]);
+
+    const created = await repo.createRequest({
+      changeNo: null,
+      status: 'IN_APPROVAL',
+      currentStage: 2,
+      requestType: 'Change',
+      locationDivision: 'GD',
+      line: 'Head',
+      operation: 'OP-10',
+      purpose: 'Initial',
+      purposeOtherDetail: null,
+      changingPoint: 'Point',
+      requesterId: 'user-req-assy',
+      requesterDeptId: 'dept-assy',
+      requesterDepartmentName: 'Engine Assembly',
+      requesterPicEmail: 'alex.carter@gps-demo.invalid',
+      rejectionBehavior: 'stop',
+      submittedAt: new Date().toISOString(),
+      items: [],
+      approvalStages: [
+        {
+          stageNumber: 1,
+          stageName: "Requester's Department Manager",
+          expectedRoleLabel: "Requester's Department Manager",
+          assignedApproverId: 'user-mgr-assy',
+          assignedApproverIds: ['user-mgr-assy'],
+          status: 'APPROVED',
+          actedById: 'user-mgr-assy',
+          decision: 'APPROVE',
+          comments: null,
+          actedAt: new Date().toISOString()
+        },
+        {
+          stageNumber: 2,
+          stageName: "Requester's Department HOD",
+          expectedRoleLabel: "Requester's Department HOD",
+          assignedApproverId: 'user-hod-assy',
+          assignedApproverIds: ['user-hod-assy'],
+          status: 'PENDING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        },
+        {
+          stageNumber: 3,
+          stageName: 'GPS Department TL/GL',
+          expectedRoleLabel: 'GPS Department TL/GL',
+          assignedApproverId: 'user-gps-tlgl',
+          assignedApproverIds: ['user-gps-tlgl'],
+          status: 'WAITING',
+          actedById: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        }
+      ]
+    });
+
+    // Stage 2 edit succeeds transactionally
+    const edited = await repo.updateRequestDetailsAtStage(created.id, 2, {
+      requestType: 'Change',
+      locationDivision: 'TNGA',
+      line: 'Block',
+      operation: 'OP-20 Edited',
+      purpose: 'Updated purpose',
+      purposeOtherDetail: null,
+      changingPoint: 'Updated point',
+      items: [
+        {
+          slNo: 1,
+          gpsPartNumber: 'MOCK-GPS-001',
+          itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+          presentValue: '10 Nos',
+          proposedValue: '20 Nos',
+          remarks: null
+        }
+      ]
+    });
+    expect(edited.operation).toBe('OP-20 Edited');
+    expect(edited.items).toHaveLength(1);
+
+    // Stage 2 approval transition moves atomically to Stage 3
+    const transitioned = await repo.commitStageTransition({
+      requestId: created.id,
+      expectedStage: 2,
+      actedStagePatch: {
+        status: 'APPROVED',
+        actedById: 'user-hod-assy',
+        decision: 'APPROVE',
+        actedAt: new Date().toISOString()
+      },
+      nextStageNumber: 3,
+      nextStagePatch: { status: 'PENDING' },
+      requestPatch: { currentStage: 3 }
+    });
+    expect(transitioned.currentStage).toBe(3);
+
+    // Subsequent Stage 2 edit fails transactionally with REQUEST_FROZEN
+    await expect(
+      repo.updateRequestDetailsAtStage(created.id, 2, {
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'Blocked',
+        purpose: 'Blocked',
+        purposeOtherDetail: null,
+        changingPoint: 'Blocked',
+        items: []
+      })
+    ).rejects.toMatchObject({ statusCode: 409, code: 'REQUEST_FROZEN' });
   });
 });

@@ -199,17 +199,6 @@ export class WorkflowService {
       return partialUpdated;
     }
 
-    await this.repo.updateApprovalStage(request.id, actedStageNumber, {
-      status: 'APPROVED',
-      actedById: actor.id,
-      actedByEmployeeCode: actor.employeeCode,
-      actedByRole: actor.roleTitle,
-      decision: 'APPROVE',
-      comments: parsed.data.comments ?? null,
-      actedAt: nowIso,
-      stageApprovals: nextStageApprovals
-    });
-
     if (actedStageNumber < 5) {
       const nextStageNumber = actedStageNumber + 1;
       const nextStage = request.approvalStages.find((s) => s.stageNumber === nextStageNumber);
@@ -229,13 +218,28 @@ export class WorkflowService {
         newlyGeneratedChangeNo = await this.changeNoService.generateNextChangeNo(new Date());
       }
 
-      await this.repo.updateApprovalStage(request.id, nextStageNumber, {
-        status: 'PENDING'
-      });
-
-      const updated = await this.repo.updateRequest(request.id, {
-        currentStage: nextStageNumber,
-        ...(newlyGeneratedChangeNo ? { changeNo: newlyGeneratedChangeNo } : {})
+      // Atomically advance stage and (at Stage 2 -> Stage 3) freeze request business fields
+      const updated = await this.repo.commitStageTransition({
+        requestId: request.id,
+        expectedStage: actedStageNumber,
+        actedStagePatch: {
+          status: 'APPROVED',
+          actedById: actor.id,
+          actedByEmployeeCode: actor.employeeCode,
+          actedByRole: actor.roleTitle,
+          decision: 'APPROVE',
+          comments: parsed.data.comments ?? null,
+          actedAt: nowIso,
+          stageApprovals: nextStageApprovals
+        },
+        nextStageNumber,
+        nextStagePatch: {
+          status: 'PENDING'
+        },
+        requestPatch: {
+          currentStage: nextStageNumber,
+          ...(newlyGeneratedChangeNo ? { changeNo: newlyGeneratedChangeNo } : {})
+        }
       });
 
       const changeNoLabel = updated.changeNo ?? `Pending GPS TL/GL (${request.id})`;
@@ -304,16 +308,12 @@ export class WorkflowService {
       return updated;
     }
 
-    // Stage 5 (GPS Manager/HOD) approved -> verify all approval stages 1..5 are APPROVED before Final Approved
-    const refreshed = await this.repo.getRequestById(request.id);
-    if (!refreshed) {
-      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
-    }
-    const stages1To5Approved = [1, 2, 3, 4, 5].every(
+    // Stage 5 (GPS Manager/HOD) approved -> verify stages 1..4 are APPROVED before Final Approved
+    const priorStages1To4Approved = [1, 2, 3, 4].every(
       (num) =>
-        refreshed.approvalStages.find((s) => s.stageNumber === num)?.status === 'APPROVED'
+        request.approvalStages.find((s) => s.stageNumber === num)?.status === 'APPROVED'
     );
-    if (!stages1To5Approved) {
+    if (!priorStages1To4Approved) {
       throw new AppError(
         409,
         'Cannot mark Final Approved before all 5 sequential approval stages have completed.',
@@ -321,10 +321,24 @@ export class WorkflowService {
       );
     }
 
-    const finalUpdated = await this.repo.updateRequest(request.id, {
-      status: 'FINAL_APPROVED',
-      currentStage: 5,
-      finalApprovedAt: nowIso
+    const finalUpdated = await this.repo.commitStageTransition({
+      requestId: request.id,
+      expectedStage: 5,
+      actedStagePatch: {
+        status: 'APPROVED',
+        actedById: actor.id,
+        actedByEmployeeCode: actor.employeeCode,
+        actedByRole: actor.roleTitle,
+        decision: 'APPROVE',
+        comments: parsed.data.comments ?? null,
+        actedAt: nowIso,
+        stageApprovals: nextStageApprovals
+      },
+      requestPatch: {
+        status: 'FINAL_APPROVED',
+        currentStage: 5,
+        finalApprovedAt: nowIso
+      }
     });
     const finalChangeNoLabel = finalUpdated.changeNo ?? request.id;
 
@@ -447,33 +461,28 @@ export class WorkflowService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.repo.updateApprovalStage(request.id, request.currentStage, {
-      status: 'REJECTED',
-      actedById: actor.id,
-      actedByEmployeeCode: actor.employeeCode,
-      actedByRole: actor.roleTitle,
-      decision: 'REJECT',
-      comments: parsed.data.comments,
-      actedAt: nowIso
-    });
-
     const nextStatus =
       request.rejectionBehavior === 'return-for-correction'
         ? 'RETURNED_FOR_CORRECTION'
         : 'REJECTED';
 
-    // Halt remaining unreached stages
-    for (const s of request.approvalStages) {
-      if (s.stageNumber > request.currentStage && s.status === 'WAITING') {
-        await this.repo.updateApprovalStage(request.id, s.stageNumber, {
-          status: 'SKIPPED'
-        });
+    const updated = await this.repo.commitStageTransition({
+      requestId: request.id,
+      expectedStage: request.currentStage,
+      actedStagePatch: {
+        status: 'REJECTED',
+        actedById: actor.id,
+        actedByEmployeeCode: actor.employeeCode,
+        actedByRole: actor.roleTitle,
+        decision: 'REJECT',
+        comments: parsed.data.comments,
+        actedAt: nowIso
+      },
+      skipWaitingStagesAfter: request.currentStage,
+      requestPatch: {
+        status: nextStatus,
+        rejectedAt: nowIso
       }
-    }
-
-    const updated = await this.repo.updateRequest(request.id, {
-      status: nextStatus,
-      rejectedAt: nowIso
     });
 
     // Notify ONLY the requester — never notify subsequent approvers on rejection

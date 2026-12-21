@@ -4,6 +4,7 @@ import { IDataRepository } from '../repositories/types';
 import {
   ApprovalStageRecordDto,
   ChangeRequestRecord,
+  isRequestDetailsFrozen,
   resolveMappingStageApproverIds,
   resolveStageApproverIds,
   UserWithDepartment,
@@ -11,6 +12,7 @@ import {
 } from '../types/domain';
 import { AppError } from '../utils/errors';
 import {
+  approverEditRequestSchema,
   draftRequestSchema,
   submitRequestSchema,
   zodErrorsToFieldMap
@@ -44,6 +46,105 @@ function assertNoExcludedSections(rawBody: unknown): void {
       );
     }
   }
+}
+
+const IMMUTABLE_REQUEST_KEYS = [
+  'id',
+  'changeNo',
+  'status',
+  'currentStage',
+  'requesterId',
+  'requesterDeptId',
+  'requesterDepartmentName',
+  'requesterPicEmail',
+  'rejectionBehavior',
+  'submittedAt',
+  'finalApprovedAt',
+  'rejectedAt',
+  'approvalStages'
+] as const;
+
+function assertNoImmutableFieldTampering(
+  rawBody: unknown,
+  existing: ChangeRequestRecord
+): void {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return;
+  const obj = rawBody as Record<string, unknown>;
+  for (const key of IMMUTABLE_REQUEST_KEYS) {
+    if (!(key in obj) || obj[key] === undefined) continue;
+    const incoming = obj[key];
+    const current = existing[key as keyof ChangeRequestRecord];
+    if (
+      key === 'approvalStages' ||
+      incoming !== current
+    ) {
+      throw new AppError(
+        400,
+        `Field "${key}" is system-managed and cannot be modified by an approver.`,
+        'IMMUTABLE_FIELD_FORBIDDEN'
+      );
+    }
+  }
+}
+
+interface FieldDiffEntry {
+  field: string;
+  from: unknown;
+  to: unknown;
+}
+
+function computeApproverEditDiff(
+  existing: ChangeRequestRecord,
+  nextValues: {
+    requestType: string;
+    locationDivision: string;
+    line: string;
+    operation: string;
+    purpose: string;
+    purposeOtherDetail: string | null;
+    changingPoint: string;
+    items: Array<{
+      slNo: number;
+      gpsPartNumber: string;
+      itemDescriptionSpec: string;
+      presentValue: string;
+      proposedValue: string;
+      remarks: string | null;
+    }>;
+  }
+): FieldDiffEntry[] {
+  const diffs: FieldDiffEntry[] = [];
+  const scalarFields = [
+    'requestType',
+    'locationDivision',
+    'line',
+    'operation',
+    'purpose',
+    'purposeOtherDetail',
+    'changingPoint'
+  ] as const;
+
+  for (const field of scalarFields) {
+    const prev = existing[field] ?? null;
+    const next = nextValues[field] ?? null;
+    if (prev !== next) {
+      diffs.push({ field, from: prev, to: next });
+    }
+  }
+
+  const prevItems = existing.items.map((i) => ({
+    slNo: i.slNo,
+    gpsPartNumber: i.gpsPartNumber,
+    itemDescriptionSpec: i.itemDescriptionSpec,
+    presentValue: i.presentValue,
+    proposedValue: i.proposedValue,
+    remarks: i.remarks ?? null
+  }));
+  if (JSON.stringify(prevItems) !== JSON.stringify(nextValues.items)) {
+    diffs.push({ field: 'items', from: prevItems, to: nextValues.items });
+  }
+
+  return diffs;
 }
 
 export const APPROVER_SYSTEM_ROLES = new Set([
@@ -133,6 +234,8 @@ export class RequestService {
     assignedApproverId?: string;
     status?: string;
     search?: string;
+    fromDate?: Date;
+    toDate?: Date;
     excludeDrafts?: boolean;
   }): Promise<ChangeRequestRecord[]> {
     const { excludeDrafts, ...repoFilter } = filter ?? {};
@@ -291,6 +394,13 @@ export class RequestService {
         'FORBIDDEN'
       );
     }
+    if (isRequestDetailsFrozen(existing)) {
+      throw new AppError(
+        409,
+        'Request details are frozen and read-only after Department HOD approval.',
+        'REQUEST_FROZEN'
+      );
+    }
     if (existing.status !== 'DRAFT' && existing.status !== 'RETURNED_FOR_CORRECTION') {
       throw new AppError(
         409,
@@ -352,6 +462,166 @@ export class RequestService {
       actor,
       action: 'DRAFT_UPDATED',
       summary: `Updated draft ${updated.changeNo ?? `(internal ID: ${updated.id})`} (${normalizedItems.length} row(s)).`
+    });
+
+    return updated;
+  }
+
+  /**
+   * Allows the currently assigned Department Manager (Stage 1) or Department HOD (Stage 2)
+   * to edit permitted business fields while the request is pending at their stage.
+   * Once Stage 2 (Department HOD) approves and forwards to GPS (Stage 3+), request details are frozen.
+   */
+  async updateRequestByApprover(
+    requestId: string,
+    rawBody: unknown,
+    actor: UserWithDepartment
+  ): Promise<ChangeRequestRecord> {
+    assertNoExcludedSections(rawBody);
+
+    const existing = await this.getRequestById(requestId);
+    if (!canUserViewRequest(actor, existing)) {
+      throw new AppError(
+        403,
+        'Forbidden: You are not authorized to access or edit this request.',
+        'FORBIDDEN'
+      );
+    }
+
+    if (isRequestDetailsFrozen(existing)) {
+      throw new AppError(
+        409,
+        'Request details are frozen and read-only after Department HOD approval.',
+        'REQUEST_FROZEN'
+      );
+    }
+
+    if (existing.status !== 'IN_APPROVAL') {
+      throw new AppError(
+        409,
+        `Cannot edit request in status "${existing.status}" via approver edit.`,
+        'INVALID_WORKFLOW_STATE'
+      );
+    }
+
+    if (existing.currentStage !== 1 && existing.currentStage !== 2) {
+      throw new AppError(
+        409,
+        'Request details are frozen and can only be edited during Department Manager (Stage 1) or Department HOD (Stage 2) approval.',
+        'REQUEST_FROZEN'
+      );
+    }
+
+    const activeStage = existing.approvalStages.find(
+      (s) => s.stageNumber === existing.currentStage
+    );
+    if (!activeStage || activeStage.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        `Stage ${existing.currentStage} is not pending approval.`,
+        'INVALID_WORKFLOW_STATE'
+      );
+    }
+
+    const eligibleIds = resolveStageApproverIds(activeStage);
+    if (!actor.isActive || !eligibleIds.includes(actor.id)) {
+      throw new AppError(
+        403,
+        `Forbidden: Only the current pending Stage ${existing.currentStage} approver (${activeStage.stageName}) can edit this request.`,
+        'UNAUTHORIZED_EDITOR'
+      );
+    }
+
+    assertNoImmutableFieldTampering(rawBody, existing);
+
+    const parsed = approverEditRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'Please fix the mandatory and validation errors before saving.',
+        'VALIDATION_ERROR',
+        zodErrorsToFieldMap(parsed.error)
+      );
+    }
+
+    const data = parsed.data;
+    const itemFieldErrors: Record<string, string> = {};
+    const resolvedParts = await Promise.all(
+      data.items.map((item) => this.integrations.partMaster.getPartByNumber(item.gpsPartNumber))
+    );
+    resolvedParts.forEach((part, idx) => {
+      if (!part) {
+        itemFieldErrors[`items.${idx}.gpsPartNumber`] =
+          'Select a valid GPS Part Number from the Part Master catalog.';
+      }
+    });
+    if (Object.keys(itemFieldErrors).length > 0) {
+      throw new AppError(
+        400,
+        'Please select valid GPS Part Numbers from the Part Master catalog.',
+        'VALIDATION_ERROR',
+        itemFieldErrors
+      );
+    }
+
+    const normalizedItems = data.items.map((item, idx) => {
+      const part = resolvedParts[idx]!;
+      return {
+        slNo: idx + 1,
+        gpsPartNumber: part.gpsPartNumber,
+        itemDescriptionSpec: part.descriptionSpec,
+        presentValue: item.presentValue,
+        proposedValue: item.proposedValue,
+        remarks: item.remarks ?? null
+      };
+    });
+
+    const nextPurposeOtherDetail =
+      data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null;
+
+    const diffs = computeApproverEditDiff(existing, {
+      requestType: data.requestType,
+      locationDivision: data.locationDivision,
+      line: data.line,
+      operation: data.operation,
+      purpose: data.purpose,
+      purposeOtherDetail: nextPurposeOtherDetail,
+      changingPoint: data.changingPoint,
+      items: normalizedItems
+    });
+
+    if (diffs.length === 0) {
+      return existing;
+    }
+
+    const stageNumber = existing.currentStage as 1 | 2;
+    const updated = await this.repo.updateRequestDetailsAtStage(existing.id, stageNumber, {
+      requestType: data.requestType,
+      locationDivision: data.locationDivision,
+      line: data.line,
+      operation: data.operation,
+      purpose: data.purpose,
+      purposeOtherDetail: nextPurposeOtherDetail,
+      changingPoint: data.changingPoint,
+      items: normalizedItems
+    });
+
+    const changedFieldNames = diffs.map((d) => d.field);
+    await this.auditService.record({
+      requestId: updated.id,
+      changeNo: updated.changeNo,
+      actor,
+      action: 'REQUEST_UPDATED_BY_APPROVER',
+      summary: `Updated request details at Stage ${stageNumber} (${activeStage.stageName}) by ${actor.displayName} (${actor.employeeCode}): modified ${changedFieldNames.join(', ')}.`,
+      metadata: {
+        stageNumber,
+        stageName: activeStage.stageName,
+        actorId: actor.id,
+        actorEmployeeCode: actor.employeeCode,
+        actorRole: actor.roleTitle,
+        changedFields: diffs,
+        editedAt: updated.updatedAt
+      }
     });
 
     return updated;

@@ -146,6 +146,16 @@ export const submitRequestSchema = z.object({
     .min(1, 'At least one Change Point Information row is required before submission.')
 });
 
+/**
+ * Approver Edit Validation Schema (Stages 1 & 2):
+ * Reuses the exact same business field and item validation rules as submitRequestSchema,
+ * while excluding requester identity/routing fields which must remain immutable.
+ */
+export const approverEditRequestSchema = submitRequestSchema.omit({
+  requesterDeptId: true,
+  requesterPicEmail: true
+});
+
 export const approveActionSchema = z.object({
   expectedStage: z.number().int().min(1).max(5).optional(),
   comments: z

@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowRight,
   BookOpen,
+  Calendar,
   CheckCircle2,
   Clock,
   FileEdit,
   FolderKanban,
   Inbox,
   LucideIcon,
+  RotateCcw,
   ShieldCheck,
   XCircle
 } from 'lucide-react';
@@ -17,6 +20,7 @@ import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusB
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest, DashboardSummary } from '../types';
+import { validateDateRangeInputs } from '../utils/requestValidation';
 
 interface StatCardConfig {
   label: string;
@@ -38,42 +42,86 @@ export const DashboardPage: React.FC = () => {
 
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [myRequests, setMyRequests] = useState<ChangeRequest[] | null>(null);
+  const [fromDateInput, setFromDateInput] = useState('');
+  const [toDateInput, setToDateInput] = useState('');
+  const [appliedFromDate, setAppliedFromDate] = useState('');
+  const [appliedToDate, setAppliedToDate] = useState('');
+  const [dateError, setDateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError(null);
-
-    apiFetch<DashboardSummary>('/dashboard')
-      .then(async (res) => {
-        if (!active) return;
+  const loadDashboard = useCallback(
+    async (fromDate: string, toDate: string, isInitial: boolean) => {
+      if (isInitial) {
+        setLoading(true);
+      } else {
+        setRefreshing(true);
+      }
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (fromDate) params.set('fromDate', fromDate);
+        if (toDate) params.set('toDate', toDate);
+        if (fromDate || toDate) {
+          params.set('tzOffset', String(new Date().getTimezoneOffset()));
+        }
+        const qs = params.toString();
+        const res = await apiFetch<DashboardSummary>(`/dashboard${qs ? `?${qs}` : ''}`);
         setData(res);
 
         const requesterMode = res.canCreateRequest ?? contextCanCreate;
         if (requesterMode) {
           try {
-            const mine = await apiFetch<{ requests: ChangeRequest[] }>('/requests?scope=mine');
-            if (active) setMyRequests(mine.requests);
+            const mineParams = new URLSearchParams({ scope: 'mine' });
+            if (fromDate) mineParams.set('fromDate', fromDate);
+            if (toDate) mineParams.set('toDate', toDate);
+            if (fromDate || toDate) {
+              mineParams.set('tzOffset', String(new Date().getTimezoneOffset()));
+            }
+            const mine = await apiFetch<{ requests: ChangeRequest[] }>(
+              `/requests?${mineParams.toString()}`
+            );
+            setMyRequests(mine.requests);
           } catch {
-            if (active) setMyRequests(null);
+            setMyRequests(null);
           }
         } else {
           setMyRequests(null);
         }
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load dashboard');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load dashboard');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [contextCanCreate]
+  );
 
-    return () => {
-      active = false;
-    };
-  }, [currentUser?.id, contextCanCreate]);
+  useEffect(() => {
+    loadDashboard(appliedFromDate, appliedToDate, !data);
+  }, [currentUser?.id, appliedFromDate, appliedToDate, loadDashboard]);
+
+  const handleApplyDateFilter = (e: React.FormEvent) => {
+    e.preventDefault();
+    const validationErr = validateDateRangeInputs(fromDateInput, toDateInput);
+    if (validationErr) {
+      setDateError(validationErr);
+      return;
+    }
+    setDateError(null);
+    setAppliedFromDate(fromDateInput);
+    setAppliedToDate(toDateInput);
+  };
+
+  const handleResetDateFilter = () => {
+    setDateError(null);
+    setFromDateInput('');
+    setToDateInput('');
+    setAppliedFromDate('');
+    setAppliedToDate('');
+  };
 
   if (loading) {
     return (
@@ -123,6 +171,15 @@ export const DashboardPage: React.FC = () => {
         rejected: data.counts.rejected
       };
 
+  const buildFilteredLink = (basePath: string, status?: string): string => {
+    const params = new URLSearchParams();
+    if (status) params.set('status', status);
+    if (appliedFromDate) params.set('fromDate', appliedFromDate);
+    if (appliedToDate) params.set('toDate', appliedToDate);
+    const qs = params.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
+  };
+
   const statCards: StatCardConfig[] = canCreateRequest
     ? [
         {
@@ -131,7 +188,7 @@ export const DashboardPage: React.FC = () => {
           icon: FolderKanban,
           topBar: 'bg-[#185fa8]',
           iconStyle: 'bg-blue-50 text-[#185fa8] border border-blue-200/80',
-          to: '/my-requests'
+          to: buildFilteredLink('/my-requests')
         },
         {
           label: 'Pending Approval',
@@ -139,7 +196,7 @@ export const DashboardPage: React.FC = () => {
           icon: Clock,
           topBar: 'bg-amber-500',
           iconStyle: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-          to: '/my-requests?status=IN_APPROVAL'
+          to: buildFilteredLink('/my-requests', 'IN_APPROVAL')
         },
         {
           label: 'Approved',
@@ -147,7 +204,7 @@ export const DashboardPage: React.FC = () => {
           icon: CheckCircle2,
           topBar: 'bg-emerald-600',
           iconStyle: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-          to: '/my-requests?status=FINAL_APPROVED'
+          to: buildFilteredLink('/my-requests', 'FINAL_APPROVED')
         },
         {
           label: 'Drafts',
@@ -155,7 +212,7 @@ export const DashboardPage: React.FC = () => {
           icon: FileEdit,
           topBar: 'bg-slate-400',
           iconStyle: 'bg-slate-100 text-slate-600 border border-slate-200',
-          to: '/my-requests?status=DRAFT'
+          to: buildFilteredLink('/my-requests', 'DRAFT')
         },
         {
           label: 'Rejected',
@@ -163,7 +220,7 @@ export const DashboardPage: React.FC = () => {
           icon: XCircle,
           topBar: 'bg-red-600',
           iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
-          to: '/my-requests?status=REJECTED'
+          to: buildFilteredLink('/my-requests', 'REJECTED')
         }
       ]
     : showApproverSections
@@ -183,7 +240,7 @@ export const DashboardPage: React.FC = () => {
           icon: Clock,
           topBar: 'bg-[#185fa8]',
           iconStyle: 'bg-blue-50 text-[#185fa8] border border-blue-200/80',
-          to: '/requests?status=IN_APPROVAL'
+          to: buildFilteredLink('/requests', 'IN_APPROVAL')
         },
         {
           label: 'Approved',
@@ -191,7 +248,7 @@ export const DashboardPage: React.FC = () => {
           icon: CheckCircle2,
           topBar: 'bg-emerald-600',
           iconStyle: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-          to: '/requests?status=FINAL_APPROVED'
+          to: buildFilteredLink('/requests', 'FINAL_APPROVED')
         },
         {
           label: 'Rejected',
@@ -199,7 +256,7 @@ export const DashboardPage: React.FC = () => {
           icon: XCircle,
           topBar: 'bg-red-600',
           iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
-          to: '/requests?status=REJECTED'
+          to: buildFilteredLink('/requests', 'REJECTED')
         }
       ]
     : [
@@ -209,7 +266,7 @@ export const DashboardPage: React.FC = () => {
           icon: FolderKanban,
           topBar: 'bg-[#185fa8]',
           iconStyle: 'bg-blue-50 text-[#185fa8] border border-blue-200/80',
-          to: '/requests'
+          to: buildFilteredLink('/requests')
         },
         {
           label: 'In Approval',
@@ -217,7 +274,7 @@ export const DashboardPage: React.FC = () => {
           icon: Clock,
           topBar: 'bg-amber-500',
           iconStyle: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-          to: '/requests?status=IN_APPROVAL'
+          to: buildFilteredLink('/requests', 'IN_APPROVAL')
         },
         {
           label: 'Approved',
@@ -225,7 +282,7 @@ export const DashboardPage: React.FC = () => {
           icon: CheckCircle2,
           topBar: 'bg-emerald-600',
           iconStyle: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-          to: '/requests?status=FINAL_APPROVED'
+          to: buildFilteredLink('/requests', 'FINAL_APPROVED')
         },
         ...(!isGpsUser
           ? [
@@ -235,7 +292,7 @@ export const DashboardPage: React.FC = () => {
                 icon: FileEdit,
                 topBar: 'bg-slate-400',
                 iconStyle: 'bg-slate-100 text-slate-600 border border-slate-200',
-                to: '/requests?status=DRAFT'
+                to: buildFilteredLink('/requests', 'DRAFT')
               }
             ]
           : []),
@@ -245,7 +302,7 @@ export const DashboardPage: React.FC = () => {
           icon: XCircle,
           topBar: 'bg-red-600',
           iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
-          to: '/requests?status=REJECTED'
+          to: buildFilteredLink('/requests', 'REJECTED')
         }
       ];
 
@@ -301,6 +358,98 @@ export const DashboardPage: React.FC = () => {
             evidence.
           </p>
         </div>
+      </section>
+
+      {/* Reporting Period Date Filter Bar */}
+      <section
+        aria-label="Dashboard reporting period filter"
+        className="bg-white rounded-xl border border-navy-200/80 px-4 py-3 shadow-[0_2px_10px_-3px_rgba(10,22,45,0.06)] space-y-2"
+      >
+        <form
+          onSubmit={handleApplyDateFilter}
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-[#e8eff8] text-[#185fa8] border border-blue-200/70 flex items-center justify-center shrink-0">
+              <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+            </div>
+            <span className="text-xs sm:text-[13px] font-bold text-navy-900">
+              Reporting Period
+            </span>
+            {(appliedFromDate || appliedToDate) && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#0f4c81] tabular-nums">
+                {appliedFromDate || 'Start'} &ndash; {appliedToDate || 'Present'}
+              </span>
+            )}
+            {(fromDateInput !== appliedFromDate || toDateInput !== appliedToDate) && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                Click Apply to filter
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <span>From Date</span>
+              <input
+                type="date"
+                aria-label="From Date"
+                value={fromDateInput}
+                max={toDateInput || undefined}
+                onChange={(e) => {
+                  setFromDateInput(e.target.value);
+                  if (dateError) setDateError(null);
+                }}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm font-medium text-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <span>To Date</span>
+              <input
+                type="date"
+                aria-label="To Date"
+                value={toDateInput}
+                min={fromDateInput || undefined}
+                onChange={(e) => {
+                  setToDateInput(e.target.value);
+                  if (dateError) setDateError(null);
+                }}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm font-medium text-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={refreshing}
+              className="h-9 px-3.5 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+            >
+              {refreshing ? 'Applying...' : 'Apply'}
+            </button>
+
+            {(fromDateInput || toDateInput || appliedFromDate || appliedToDate) && (
+              <button
+                type="button"
+                onClick={handleResetDateFilter}
+                disabled={refreshing}
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            )}
+          </div>
+        </form>
+
+        {dateError && (
+          <div
+            role="alert"
+            className="flex items-center gap-1.5 text-xs font-medium text-red-700 pt-0.5"
+          >
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{dateError}</span>
+          </div>
+        )}
       </section>
 
       {/* Summary Metric Cards */}
@@ -503,7 +652,7 @@ export const DashboardPage: React.FC = () => {
             </span>
           </div>
           <Link
-            to={canCreateRequest ? '/my-requests' : '/requests'}
+            to={buildFilteredLink(canCreateRequest ? '/my-requests' : '/requests')}
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center gap-1.5 transition-colors"
           >
             View All <ArrowRight className="w-3.5 h-3.5" />
@@ -512,7 +661,9 @@ export const DashboardPage: React.FC = () => {
 
         {recentRows.length === 0 ? (
           <div className="px-5 py-8 text-center text-sm text-slate-500">
-            {canCreateRequest
+            {appliedFromDate || appliedToDate
+              ? 'No requests found for the selected reporting period.'
+              : canCreateRequest
               ? 'You have not created any requests yet.'
               : 'No requests recorded yet.'}
           </div>

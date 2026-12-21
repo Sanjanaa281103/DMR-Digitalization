@@ -262,6 +262,33 @@ export interface ChangeRequestRecord {
   approvalStages: ApprovalStageRecordDto[];
 }
 
+/**
+ * Business fields become frozen/read-only once Stage 2 (Department HOD) approves
+ * and the request is forwarded to GPS (Stage 3+), or when in a terminal state.
+ */
+export function isRequestDetailsFrozen(
+  req: Pick<ChangeRequestRecord, 'status' | 'currentStage' | 'approvalStages'>
+): boolean {
+  if (req.status === 'DRAFT' || req.status === 'RETURNED_FOR_CORRECTION') {
+    return false;
+  }
+  if (
+    req.status === 'FINAL_APPROVED' ||
+    req.status === 'REJECTED' ||
+    req.status === 'CANCELLED'
+  ) {
+    return true;
+  }
+  if (req.currentStage >= 3) {
+    return true;
+  }
+  const stage2 = req.approvalStages?.find((s) => s.stageNumber === 2);
+  if (stage2 && (stage2.status === 'APPROVED' || stage2.status === 'COMPLETED')) {
+    return true;
+  }
+  return false;
+}
+
 export interface AuthCredentialRecord {
   userId: string;
   employeeCode: string;

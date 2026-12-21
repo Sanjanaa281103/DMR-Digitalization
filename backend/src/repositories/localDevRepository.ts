@@ -21,6 +21,7 @@ import {
   UserWithDepartment,
   WORKFLOW_STAGES
 } from '../types/domain';
+import { AppError } from '../utils/errors';
 import { hashPasswordSync } from '../utils/passwordHash';
 import {
   SEED_APPROVAL_MAPPINGS,
@@ -29,6 +30,9 @@ import {
   SEED_USERS
 } from './seedData';
 import {
+  ApprovalStagePatch,
+  ApproverEditableRequestInput,
+  CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
   RequestListFilter,
@@ -883,6 +887,19 @@ export class LocalDevRepository implements IDataRepository {
           )
       );
     }
+    if (filter?.fromDate || filter?.toDate) {
+      const fromMs = filter.fromDate ? filter.fromDate.getTime() : null;
+      const toMs = filter.toDate ? filter.toDate.getTime() : null;
+      list = list.filter((r) => {
+        const rawDate = r.submittedAt ?? r.createdAt;
+        if (!rawDate) return false;
+        const ms = Date.parse(rawDate);
+        if (Number.isNaN(ms)) return false;
+        if (fromMs !== null && ms < fromMs) return false;
+        if (toMs !== null && ms > toMs) return false;
+        return true;
+      });
+    }
     return list
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((r) => this.hydrateRequest(r));
@@ -988,30 +1005,7 @@ export class LocalDevRepository implements IDataRepository {
     return this.hydrateRequest(existing);
   }
 
-  async updateApprovalStage(
-    requestId: string,
-    stageNumber: number,
-    patch: Partial<
-      Pick<
-        ApprovalStageRecordDto,
-        | 'status'
-        | 'actedById'
-        | 'actedByEmployeeCode'
-        | 'actedByRole'
-        | 'decision'
-        | 'comments'
-        | 'actedAt'
-        | 'assignedApproverId'
-        | 'assignedApproverIds'
-        | 'stageApprovals'
-      >
-    >
-  ): Promise<ApprovalStageRecordDto> {
-    const req = this.state.requests.find((r) => r.id === requestId);
-    if (!req) throw new Error(`Request not found: ${requestId}`);
-    const stage = req.approvalStages.find((s) => s.stageNumber === stageNumber);
-    if (!stage) throw new Error(`Stage ${stageNumber} not found for request ${requestId}`);
-
+  private applyStagePatch(stage: ApprovalStageRecordDto, patch: ApprovalStagePatch): void {
     if (patch.status !== undefined) stage.status = patch.status;
     if (patch.actedById !== undefined) stage.actedById = patch.actedById;
     if (patch.actedByEmployeeCode !== undefined) {
@@ -1026,6 +1020,114 @@ export class LocalDevRepository implements IDataRepository {
       stage.assignedApproverIds = patch.assignedApproverIds;
     }
     if (patch.stageApprovals !== undefined) stage.stageApprovals = patch.stageApprovals;
+  }
+
+  async updateRequestDetailsAtStage(
+    id: string,
+    expectedStage: 1 | 2,
+    input: ApproverEditableRequestInput
+  ): Promise<ChangeRequestRecord> {
+    const existing = this.state.requests.find((r) => r.id === id);
+    if (!existing) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    const stage2 = existing.approvalStages.find((s) => s.stageNumber === 2);
+    const activeStage = existing.approvalStages.find((s) => s.stageNumber === expectedStage);
+    if (
+      existing.status !== 'IN_APPROVAL' ||
+      existing.currentStage !== expectedStage ||
+      existing.currentStage >= 3 ||
+      stage2?.status === 'APPROVED' ||
+      activeStage?.status !== 'PENDING'
+    ) {
+      throw new AppError(
+        409,
+        'Request details are frozen or no longer pending at this stage.',
+        'REQUEST_FROZEN'
+      );
+    }
+
+    if (input.requestType !== undefined) existing.requestType = input.requestType;
+    if (input.locationDivision !== undefined) existing.locationDivision = input.locationDivision;
+    if (input.line !== undefined) existing.line = input.line;
+    if (input.operation !== undefined) existing.operation = input.operation;
+    if (input.purpose !== undefined) existing.purpose = input.purpose;
+    if (input.purposeOtherDetail !== undefined) existing.purposeOtherDetail = input.purposeOtherDetail;
+    if (input.changingPoint !== undefined) existing.changingPoint = input.changingPoint;
+    if (input.items !== undefined) {
+      existing.items = input.items.map((item) => ({
+        ...item,
+        id: `item-${crypto.randomUUID().slice(0, 10)}`,
+        requestId: id
+      }));
+    }
+    existing.updatedAt = new Date().toISOString();
+    this.flush();
+    return this.hydrateRequest(existing);
+  }
+
+  async commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord> {
+    const existing = this.state.requests.find((r) => r.id === input.requestId);
+    if (!existing) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    if (existing.status !== 'IN_APPROVAL' || existing.currentStage !== input.expectedStage) {
+      throw new AppError(
+        409,
+        'Workflow state changed concurrently. Please refresh and try again.',
+        'OUT_OF_ORDER_APPROVAL'
+      );
+    }
+    const actedStage = existing.approvalStages.find((s) => s.stageNumber === input.expectedStage);
+    if (!actedStage) {
+      throw new AppError(404, `Stage ${input.expectedStage} not found.`, 'NOT_FOUND');
+    }
+
+    this.applyStagePatch(actedStage, input.actedStagePatch);
+
+    if (input.nextStageNumber !== undefined && input.nextStagePatch) {
+      const nextStage = existing.approvalStages.find((s) => s.stageNumber === input.nextStageNumber);
+      if (nextStage) {
+        this.applyStagePatch(nextStage, input.nextStagePatch);
+      }
+    }
+
+    if (input.skipWaitingStagesAfter !== undefined) {
+      for (const s of existing.approvalStages) {
+        if (s.stageNumber > input.skipWaitingStagesAfter && s.status === 'WAITING') {
+          s.status = 'SKIPPED';
+        }
+      }
+    }
+
+    if (input.requestPatch.changeNo !== undefined) existing.changeNo = input.requestPatch.changeNo;
+    if (input.requestPatch.status !== undefined) existing.status = input.requestPatch.status;
+    if (input.requestPatch.currentStage !== undefined) {
+      existing.currentStage = input.requestPatch.currentStage;
+    }
+    if (input.requestPatch.finalApprovedAt !== undefined) {
+      existing.finalApprovedAt = input.requestPatch.finalApprovedAt;
+    }
+    if (input.requestPatch.rejectedAt !== undefined) {
+      existing.rejectedAt = input.requestPatch.rejectedAt;
+    }
+
+    existing.updatedAt = new Date().toISOString();
+    this.flush();
+    return this.hydrateRequest(existing);
+  }
+
+  async updateApprovalStage(
+    requestId: string,
+    stageNumber: number,
+    patch: ApprovalStagePatch
+  ): Promise<ApprovalStageRecordDto> {
+    const req = this.state.requests.find((r) => r.id === requestId);
+    if (!req) throw new Error(`Request not found: ${requestId}`);
+    const stage = req.approvalStages.find((s) => s.stageNumber === stageNumber);
+    if (!stage) throw new Error(`Stage ${stageNumber} not found for request ${requestId}`);
+
+    this.applyStagePatch(stage, patch);
 
     req.updatedAt = new Date().toISOString();
     this.flush();

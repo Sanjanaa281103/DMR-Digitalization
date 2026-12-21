@@ -22,7 +22,11 @@ import {
   UserRecord,
   UserWithDepartment
 } from '../types/domain';
+import { AppError } from '../utils/errors';
 import {
+  ApprovalStagePatch,
+  ApproverEditableRequestInput,
+  CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
   RequestListFilter,
@@ -590,6 +594,20 @@ export class PrismaRepository implements IDataRepository {
         }
       ];
     }
+    if (filter?.fromDate || filter?.toDate) {
+      const range: { gte?: Date; lte?: Date } = {};
+      if (filter.fromDate) range.gte = filter.fromDate;
+      if (filter.toDate) range.lte = filter.toDate;
+      where.AND = [
+        ...(where.AND ?? []),
+        {
+          OR: [
+            { submittedAt: { not: null, ...range } },
+            { submittedAt: null, createdAt: range }
+          ]
+        }
+      ];
+    }
 
     const rows = await this.prisma.changeRequest.findMany({
       where,
@@ -764,51 +782,203 @@ export class PrismaRepository implements IDataRepository {
     return mapRequest(row, directory);
   }
 
+  private buildStagePatchData(patch: ApprovalStagePatch) {
+    return {
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.actedById !== undefined ? { actedById: patch.actedById } : {}),
+      ...(patch.actedByEmployeeCode !== undefined
+        ? { actedByEmployeeCode: patch.actedByEmployeeCode }
+        : {}),
+      ...(patch.actedByRole !== undefined ? { actedByRole: patch.actedByRole } : {}),
+      ...(patch.decision !== undefined ? { decision: patch.decision } : {}),
+      ...(patch.comments !== undefined ? { comments: patch.comments } : {}),
+      ...(patch.assignedApproverId !== undefined
+        ? { assignedApproverId: patch.assignedApproverId }
+        : {}),
+      ...(patch.assignedApproverIds !== undefined
+        ? { assignedApproverIds: patch.assignedApproverIds }
+        : {}),
+      ...(patch.stageApprovals !== undefined
+        ? { stageApprovals: patch.stageApprovals as unknown as Prisma.InputJsonValue }
+        : {}),
+      ...(patch.actedAt !== undefined
+        ? { actedAt: patch.actedAt ? new Date(patch.actedAt) : null }
+        : {})
+    };
+  }
+
+  async updateRequestDetailsAtStage(
+    id: string,
+    expectedStage: 1 | 2,
+    input: ApproverEditableRequestInput
+  ): Promise<ChangeRequestRecord> {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.changeRequest.findUnique({
+        where: { id },
+        include: { approvalStages: true }
+      });
+      if (!existing) {
+        throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+      }
+      const stage2 = existing.approvalStages.find((s) => s.stageNumber === 2);
+      const activeStage = existing.approvalStages.find((s) => s.stageNumber === expectedStage);
+      if (
+        existing.status !== 'IN_APPROVAL' ||
+        existing.currentStage !== expectedStage ||
+        existing.currentStage >= 3 ||
+        stage2?.status === 'APPROVED' ||
+        activeStage?.status !== 'PENDING'
+      ) {
+        throw new AppError(
+          409,
+          'Request details are frozen or no longer pending at this stage.',
+          'REQUEST_FROZEN'
+        );
+      }
+
+      const guard = await tx.changeRequest.updateMany({
+        where: {
+          id,
+          status: 'IN_APPROVAL',
+          currentStage: expectedStage
+        },
+        data: {
+          ...(input.requestType !== undefined ? { requestType: input.requestType } : {}),
+          ...(input.locationDivision !== undefined ? { locationDivision: input.locationDivision } : {}),
+          ...(input.line !== undefined ? { line: input.line } : {}),
+          ...(input.operation !== undefined ? { operation: input.operation } : {}),
+          ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+          ...(input.purposeOtherDetail !== undefined
+            ? { purposeOtherDetail: input.purposeOtherDetail }
+            : {}),
+          ...(input.changingPoint !== undefined ? { changingPoint: input.changingPoint } : {})
+        }
+      });
+      if (guard.count !== 1) {
+        throw new AppError(
+          409,
+          'Request details are frozen because the approval stage transitioned.',
+          'REQUEST_FROZEN'
+        );
+      }
+
+      if (input.items) {
+        await tx.changePointItem.deleteMany({ where: { requestId: id } });
+        if (input.items.length > 0) {
+          await tx.changePointItem.createMany({
+            data: input.items.map((item) => ({
+              requestId: id,
+              ...item
+            }))
+          });
+        }
+      }
+
+      return tx.changeRequest.findUniqueOrThrow({
+        where: { id },
+        include: REQUEST_INCLUDE
+      });
+    });
+
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
+  }
+
+  async commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord> {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const requestUpdateData = {
+        ...(input.requestPatch.changeNo !== undefined
+          ? { changeNo: input.requestPatch.changeNo }
+          : {}),
+        ...(input.requestPatch.status !== undefined ? { status: input.requestPatch.status } : {}),
+        ...(input.requestPatch.currentStage !== undefined
+          ? { currentStage: input.requestPatch.currentStage }
+          : {}),
+        ...(input.requestPatch.finalApprovedAt !== undefined
+          ? {
+              finalApprovedAt: input.requestPatch.finalApprovedAt
+                ? new Date(input.requestPatch.finalApprovedAt)
+                : null
+            }
+          : {}),
+        ...(input.requestPatch.rejectedAt !== undefined
+          ? {
+              rejectedAt: input.requestPatch.rejectedAt
+                ? new Date(input.requestPatch.rejectedAt)
+                : null
+            }
+          : {})
+      };
+
+      const guard = await tx.changeRequest.updateMany({
+        where: {
+          id: input.requestId,
+          status: 'IN_APPROVAL',
+          currentStage: input.expectedStage
+        },
+        data: requestUpdateData
+      });
+      if (guard.count !== 1) {
+        throw new AppError(
+          409,
+          'Workflow state changed concurrently. Please refresh and try again.',
+          'OUT_OF_ORDER_APPROVAL'
+        );
+      }
+
+      await tx.approvalStageRecord.update({
+        where: {
+          requestId_stageNumber: {
+            requestId: input.requestId,
+            stageNumber: input.expectedStage
+          }
+        },
+        data: this.buildStagePatchData(input.actedStagePatch)
+      });
+
+      if (input.nextStageNumber !== undefined && input.nextStagePatch) {
+        await tx.approvalStageRecord.update({
+          where: {
+            requestId_stageNumber: {
+              requestId: input.requestId,
+              stageNumber: input.nextStageNumber
+            }
+          },
+          data: this.buildStagePatchData(input.nextStagePatch)
+        });
+      }
+
+      if (input.skipWaitingStagesAfter !== undefined) {
+        await tx.approvalStageRecord.updateMany({
+          where: {
+            requestId: input.requestId,
+            stageNumber: { gt: input.skipWaitingStagesAfter },
+            status: 'WAITING'
+          },
+          data: { status: 'SKIPPED' }
+        });
+      }
+
+      return tx.changeRequest.findUniqueOrThrow({
+        where: { id: input.requestId },
+        include: REQUEST_INCLUDE
+      });
+    });
+
+    const directory = await this.loadApproverDirectory([row]);
+    return mapRequest(row, directory);
+  }
+
   async updateApprovalStage(
     requestId: string,
     stageNumber: number,
-    patch: Partial<
-      Pick<
-        ApprovalStageRecordDto,
-        | 'status'
-        | 'actedById'
-        | 'actedByEmployeeCode'
-        | 'actedByRole'
-        | 'decision'
-        | 'comments'
-        | 'actedAt'
-        | 'assignedApproverId'
-        | 'assignedApproverIds'
-        | 'stageApprovals'
-      >
-    >
+    patch: ApprovalStagePatch
   ): Promise<ApprovalStageRecordDto> {
     const s = await this.prisma.approvalStageRecord.update({
       where: {
         requestId_stageNumber: { requestId, stageNumber }
       },
-      data: {
-        ...(patch.status !== undefined ? { status: patch.status } : {}),
-        ...(patch.actedById !== undefined ? { actedById: patch.actedById } : {}),
-        ...(patch.actedByEmployeeCode !== undefined
-          ? { actedByEmployeeCode: patch.actedByEmployeeCode }
-          : {}),
-        ...(patch.actedByRole !== undefined ? { actedByRole: patch.actedByRole } : {}),
-        ...(patch.decision !== undefined ? { decision: patch.decision } : {}),
-        ...(patch.comments !== undefined ? { comments: patch.comments } : {}),
-        ...(patch.assignedApproverId !== undefined
-          ? { assignedApproverId: patch.assignedApproverId }
-          : {}),
-        ...(patch.assignedApproverIds !== undefined
-          ? { assignedApproverIds: patch.assignedApproverIds }
-          : {}),
-        ...(patch.stageApprovals !== undefined
-          ? { stageApprovals: patch.stageApprovals as unknown as Prisma.InputJsonValue }
-          : {}),
-        ...(patch.actedAt !== undefined
-          ? { actedAt: patch.actedAt ? new Date(patch.actedAt) : null }
-          : {})
-      },
+      data: this.buildStagePatchData(patch),
       include: { assignedApprover: true, actedBy: true }
     });
     const directory = await this.loadApproverDirectory([{ approvalStages: [s] }]);
