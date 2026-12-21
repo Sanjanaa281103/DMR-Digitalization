@@ -633,6 +633,14 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       .set('Authorization', `Bearer ${tlToken}`);
     expect(oldSessionCheck.status).toBe(401);
 
+    // Invalid credentials for Ravi Verma are rejected (401)
+    const badLogin = await request(app).post('/api/auth/login').send({
+      employeeId: 'EMP3002',
+      password: 'WrongPassword1'
+    });
+    expect(badLogin.status).toBe(401);
+    expect(badLogin.body.code).toBe('INVALID_CREDENTIALS');
+
     // Ravi Verma (EMP3002) signs in with his own credentials
     const raviLogin = await request(app).post('/api/auth/login').send({
       employeeId: 'EMP3002',

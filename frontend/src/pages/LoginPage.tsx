@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -59,6 +59,7 @@ export const LoginPage: React.FC = () => {
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
   const hasExplicitRedirect = Boolean(new URLSearchParams(location.search).get('redirect'));
   const redirectTarget = getSafeRedirectTarget(location.search);
+  const clearedForLocationRef = useRef<string | null>(null);
 
   const [view, setView] = useState<LoginView>('signin');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -108,18 +109,27 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (hasExplicitRedirect) {
-      if (currentUser || getStoredSessionToken()) {
-        void logout();
+      if (clearedForLocationRef.current !== location.key) {
+        clearedForLocationRef.current = location.key;
+        if (currentUser || getStoredSessionToken()) {
+          void logout();
+        }
+        resetFormFields();
+        setView('signin');
+        setError(null);
+        setFieldErrors({});
       }
-    } else if (currentUser) {
-      navigate(redirectTarget, { replace: true });
-      return;
+    } else {
+      if (currentUser) {
+        navigate(redirectTarget, { replace: true });
+        return;
+      }
+      resetFormFields();
+      setView('signin');
+      setError(null);
+      setFieldErrors({});
     }
 
-    resetFormFields();
-    setView('signin');
-    setError(null);
-    setFieldErrors({});
     if (signedOut) {
       setInfoMessage('You have signed out safely.');
       // Clear React Router location state so a refresh or revisit never re-shows the sign-out banner
@@ -132,6 +142,7 @@ export const LoginPage: React.FC = () => {
   }, [
     currentUser,
     hasExplicitRedirect,
+    location.key,
     location.pathname,
     location.search,
     logout,
@@ -141,8 +152,8 @@ export const LoginPage: React.FC = () => {
   ]);
 
   useEffect(() => {
-    const onPageShow = () => {
-      if (!currentUser) {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !currentUser) {
         resetFormFields();
       }
     };
@@ -179,9 +190,6 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      if (currentUser) {
-        await logout();
-      }
       const result = await loginWithCredentials(employeeId.trim(), password);
       if (result.status === 'ACTIVATION_REQUIRED') {
         setActivationToken(result.activationToken);
@@ -210,9 +218,6 @@ export const LoginPage: React.FC = () => {
     clearFeedback();
     setSubmitting(true);
     try {
-      if (currentUser) {
-        await logout();
-      }
       await activateAccount(
         view === 'activate-challenge'
           ? { activationToken, newPassword, confirmPassword }
