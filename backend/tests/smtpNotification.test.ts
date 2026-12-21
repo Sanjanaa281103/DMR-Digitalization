@@ -525,4 +525,140 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(logs.length).toBeGreaterThanOrEqual(4);
     expect(logs.every((l) => l.deliveryChannel === 'SMTP' && l.status === 'FAILED')).toBe(true);
   });
+
+  it('enforces account switch and Stage 4 authorization when an already-authenticated GPS TL/GL opens Ravi Verma approval email', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<stage4-switch@office365>' }));
+    const config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+      SMTP_AUTH_METHOD: 'relay',
+      SMTP_TEST_MODE: 'true',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config,
+      transporter: { sendMail }
+    });
+    const integrations = createIntegrationRegistry(repo);
+    integrations.notifications = smtp;
+    const app = createApp(repo, integrations);
+
+    const reqToken = await activateAndGetToken(app, 'EMP1001', 'SwitchReqPass1');
+    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'SwitchMgrPass1');
+    const hodToken = await activateAndGetToken(app, 'EMP1003', 'SwitchHodPass1');
+    const tlToken = await activateAndGetToken(app, 'EMP3001', 'SwitchTlPass1');
+    await activateAndGetToken(app, 'EMP3002', 'SwitchRaviPass1');
+
+    // Submit and advance to Stage 4 (GPS DM - Ravi Verma)
+    const submitRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'Account switch verification',
+        changingPoint: 'Spec update',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(201);
+    const reqId = submitRes.body.request.id as string;
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${mgrToken}`)
+          .send({ expectedStage: 1 })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${hodToken}`)
+          .send({ expectedStage: 2 })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${tlToken}`)
+          .send({ expectedStage: 3 })
+      ).status
+    ).toBe(200);
+
+    // Stage 4 email intended for Ravi Verma contains login-first redirect to the exact request
+    const stage4Mail = sendMail.mock.calls.find(
+      (c) =>
+        c[0].subject === '[SMTP TEST] Action Required: DMR Approval – Change' &&
+        c[0].text.includes('Ravi Verma') &&
+        c[0].text.includes('Stage 4')
+    );
+    expect(stage4Mail).toBeDefined();
+    const expectedRedirectParam = encodeURIComponent(`/requests/${reqId}`);
+    expect(stage4Mail![0].text).toContain(`/login?redirect=${expectedRedirectParam}`);
+
+    // Already-authenticated GPS TL/GL (EMP3001) must NOT be able to approve Stage 4
+    const unauthorizedStage4 = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${tlToken}`)
+      .send({ expectedStage: 4 });
+    expect(unauthorizedStage4.status).toBe(403);
+    expect(unauthorizedStage4.body.code).toBe('UNAUTHORIZED_APPROVER');
+
+    // Secure account switch: sign out GPS TL/GL before Ravi Verma signs in
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${tlToken}`);
+    expect(logoutRes.status).toBe(200);
+
+    // GPS TL/GL's previous session token is now revoked and cannot be reused
+    const oldSessionCheck = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${tlToken}`);
+    expect(oldSessionCheck.status).toBe(401);
+
+    // Ravi Verma (EMP3002) signs in with his own credentials
+    const raviLogin = await request(app).post('/api/auth/login').send({
+      employeeId: 'EMP3002',
+      password: 'SwitchRaviPass1'
+    });
+    expect(raviLogin.status).toBe(200);
+    expect(raviLogin.body.status).toBe('AUTHENTICATED');
+    expect(raviLogin.body.user.employeeCode).toBe('EMP3002');
+    expect(raviLogin.body.user.displayName).toBe('Ravi Verma');
+    const raviToken = raviLogin.body.token as string;
+
+    // Ravi accesses the redirected request and approves Stage 4
+    const targetPath = decodeURIComponent(expectedRedirectParam);
+    expect(targetPath).toBe(`/requests/${reqId}`);
+    const raviReqRes = await request(app)
+      .get(`/api${targetPath}`)
+      .set('Authorization', `Bearer ${raviToken}`);
+    expect(raviReqRes.status).toBe(200);
+    expect(raviReqRes.body.request.id).toBe(reqId);
+    expect(raviReqRes.body.request.currentStage).toBe(4);
+
+    const raviApproveRes = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${raviToken}`)
+      .send({ expectedStage: 4, comments: 'Approved by Ravi Verma at Stage 4' });
+    expect(raviApproveRes.status).toBe(200);
+    expect(raviApproveRes.body.request.currentStage).toBe(5);
+  });
 });

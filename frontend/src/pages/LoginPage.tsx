@@ -53,10 +53,11 @@ function getSafeRedirectTarget(search: string): string {
 }
 
 export const LoginPage: React.FC = () => {
-  const { currentUser, loginWithCredentials, activateAccount } = useAuth();
+  const { currentUser, loginWithCredentials, activateAccount, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
+  const hasExplicitRedirect = Boolean(new URLSearchParams(location.search).get('redirect'));
   const redirectTarget = getSafeRedirectTarget(location.search);
 
   const [view, setView] = useState<LoginView>('signin');
@@ -106,7 +107,7 @@ export const LoginPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (currentUser) {
+    if (currentUser && !hasExplicitRedirect) {
       navigate(redirectTarget, { replace: true });
       return;
     }
@@ -124,7 +125,7 @@ export const LoginPage: React.FC = () => {
     apiFetch<AuthStatusResponse>('/auth/status')
       .then((res) => setAuthStatus(res))
       .catch(() => undefined);
-  }, [currentUser, location.pathname, location.search, navigate, redirectTarget, signedOut]);
+  }, [currentUser, hasExplicitRedirect, location.pathname, location.search, navigate, redirectTarget, signedOut]);
 
   useEffect(() => {
     const onPageShow = () => {
@@ -165,6 +166,9 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      if (currentUser) {
+        await logout();
+      }
       const result = await loginWithCredentials(employeeId.trim(), password);
       if (result.status === 'ACTIVATION_REQUIRED') {
         setActivationToken(result.activationToken);
@@ -193,6 +197,9 @@ export const LoginPage: React.FC = () => {
     clearFeedback();
     setSubmitting(true);
     try {
+      if (currentUser) {
+        await logout();
+      }
       await activateAccount(
         view === 'activate-challenge'
           ? { activationToken, newPassword, confirmPassword }
@@ -354,6 +361,44 @@ export const LoginPage: React.FC = () => {
               className="p-3 rounded-lg bg-blue-50/80 border border-blue-200 text-xs text-navy-900 leading-relaxed"
             >
               {infoMessage}
+            </div>
+          )}
+
+          {hasExplicitRedirect && currentUser && (
+            <div
+              role="status"
+              className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed space-y-2"
+            >
+              <div>
+                Currently signed in as{' '}
+                <span className="font-semibold">
+                  {currentUser.displayName} ({currentUser.employeeCode})
+                </span>
+                . To open this DMR request as the intended approver, sign in below with your own
+                credentials (your current session will be signed out first).
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  clearFeedback();
+                  await logout();
+                  resetFormFields();
+                  setInfoMessage('Signed out of the previous account. Please sign in to continue.');
+                }}
+                className="inline-flex items-center px-2.5 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100/70 text-amber-900 font-semibold transition-colors disabled:opacity-50"
+              >
+                Sign out current user
+              </button>
+            </div>
+          )}
+
+          {hasExplicitRedirect && !currentUser && !infoMessage && !error && (
+            <div
+              role="status"
+              className="p-3 rounded-lg bg-blue-50/80 border border-blue-200 text-xs text-navy-900 leading-relaxed"
+            >
+              Please sign in with your Employee ID and password to open the requested DMR.
             </div>
           )}
 
