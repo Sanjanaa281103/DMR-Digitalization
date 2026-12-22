@@ -28,7 +28,7 @@ export const draftChangePointItemSchema = z.object({
 
 export const submitChangePointItemSchema = z.object({
   gpsPartNumber: z.string().trim().min(1, 'GPS Part Number is required.'),
-  itemDescriptionSpec: z.string().trim().min(1, 'Item Description & Specification is required.'),
+  itemDescriptionSpec: z.string().trim().min(1, 'Item Description & Specification is required.').max(300),
   presentValue: z.string().trim().min(1, 'Present value is required.'),
   proposedValue: z.string().trim().min(1, 'Proposed value is required.').max(250),
   remarks: z

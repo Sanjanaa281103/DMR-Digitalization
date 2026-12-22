@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Save, Send, AlertCircle, GitBranch, FileText } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Save, Send, AlertCircle, GitBranch, FileText, Lock } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
@@ -9,6 +9,23 @@ import { ApiError, apiFetch } from '../services/apiClient';
 import { ChangePointRow, ChangeRequest, Department } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
 
+function createEmptyRow(): ChangePointRow {
+  return {
+    slNo: 1,
+    gpsPartNumber: '',
+    itemDescriptionSpec: '',
+    presentValue: '',
+    proposedValue: '',
+    remarks: ''
+  };
+}
+
+function generateIdempotencyKey(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random()}`;
+}
+
 export const RequestFormPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
   const isEditingDraft = Boolean(id);
@@ -16,11 +33,8 @@ export const RequestFormPage: React.FC = () => {
   const { currentUser } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(() =>
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random()}`
-  );
+  const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(generateIdempotencyKey);
+  const [loadedRequestStatus, setLoadedRequestStatus] = useState<ChangeRequest['status'] | null>(null);
   const [requestType, setRequestType] = useState<string>('');
   const [locationDivision, setLocationDivision] = useState<string>('');
   const [line, setLine] = useState<string>('');
@@ -36,16 +50,7 @@ export const RequestFormPage: React.FC = () => {
     currentUser?.email?.trim() ?? ''
   );
 
-  const [rows, setRows] = useState<ChangePointRow[]>([
-    {
-      slNo: 1,
-      gpsPartNumber: '',
-      itemDescriptionSpec: '',
-      presentValue: '',
-      proposedValue: '',
-      remarks: ''
-    }
-  ]);
+  const [rows, setRows] = useState<ChangePointRow[]>([createEmptyRow()]);
 
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -56,9 +61,38 @@ export const RequestFormPage: React.FC = () => {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const submitLockRef = useRef(false);
+  const draftLockRef = useRef(false);
+
+  const resetFormState = useCallback((deptId: string, email: string) => {
+    setLoadedRequestStatus(null);
+    setRequestType('');
+    setLocationDivision('');
+    setLine('');
+    setOperation('');
+    setPurpose('');
+    setChangingPoint('');
+    setRequesterDeptId(deptId);
+    setRequesterPicEmail(email);
+    setRows([createEmptyRow()]);
+    setDirty(false);
+    setBannerError(null);
+    setBannerSuccess(null);
+    setFieldErrors({});
+    setConfirmSubmitOpen(false);
+    setSubmitAttemptKey(generateIdempotencyKey());
+  }, []);
+
+  const isReadOnlyLocked = Boolean(
+    id &&
+      loadedRequestStatus &&
+      loadedRequestStatus !== 'DRAFT' &&
+      loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
+  );
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
     const load = async () => {
       try {
         const deptRes = await apiFetch<{ departments: Department[] }>('/departments');
@@ -72,6 +106,7 @@ export const RequestFormPage: React.FC = () => {
           const reqRes = await apiFetch<{ request: ChangeRequest }>(`/requests/${id}`);
           if (!active) return;
           const r = reqRes.request;
+          setLoadedRequestStatus(r.status);
           setRequestType(r.requestType ?? '');
           setLocationDivision(r.locationDivision ?? '');
           setLine(r.line ?? '');
@@ -83,19 +118,23 @@ export const RequestFormPage: React.FC = () => {
           setRows(
             r.items.length > 0
               ? r.items.map((item) => ({
-                id: item.id,
-                slNo: item.slNo,
-                gpsPartNumber: item.gpsPartNumber,
-                itemDescriptionSpec: item.itemDescriptionSpec,
-                presentValue: item.presentValue,
-                proposedValue: item.proposedValue,
-                remarks: item.remarks ?? ''
-              }))
-              : []
+                  id: item.id,
+                  slNo: item.slNo,
+                  gpsPartNumber: item.gpsPartNumber,
+                  itemDescriptionSpec: item.itemDescriptionSpec,
+                  presentValue: item.presentValue,
+                  proposedValue: item.proposedValue,
+                  remarks: item.remarks ?? ''
+                }))
+              : [createEmptyRow()]
           );
+          setDirty(false);
+          setBannerError(null);
+          setBannerSuccess(null);
+          setFieldErrors({});
+          setSubmitAttemptKey(generateIdempotencyKey());
         } else {
-          setRequesterDeptId(authDeptId);
-          setRequesterPicEmail(authEmail);
+          resetFormState(authDeptId, authEmail);
         }
       } catch (err) {
         if (active) {
@@ -109,7 +148,7 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [id, currentUser?.departmentId, currentUser?.email]);
+  }, [id, currentUser?.departmentId, currentUser?.email, resetFormState]);
 
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -166,6 +205,8 @@ export const RequestFormPage: React.FC = () => {
   };
 
   const handleSaveDraft = async () => {
+    if (draftLockRef.current || savingDraft || submitting || isReadOnlyLocked) return;
+    draftLockRef.current = true;
     setBannerError(null);
     setBannerSuccess(null);
     setFieldErrors({});
@@ -186,6 +227,7 @@ export const RequestFormPage: React.FC = () => {
         });
         saved = res.request;
       }
+      setLoadedRequestStatus(saved.status);
       setDirty(false);
       setBannerSuccess(
         `Saved successfully (Reference ID: ${saved.id}). Official Change No. will be assigned after GPS TL/GL approval.`
@@ -199,11 +241,13 @@ export const RequestFormPage: React.FC = () => {
       }
       setBannerError(err instanceof Error ? err.message : 'Failed to save draft');
     } finally {
+      draftLockRef.current = false;
       setSavingDraft(false);
     }
   };
 
   const handleOpenSubmitConfirm = () => {
+    if (isReadOnlyLocked || submitting || submitLockRef.current) return;
     setBannerError(null);
     setBannerSuccess(null);
     const clientErrors = validateBeforeSubmitClient();
@@ -217,7 +261,8 @@ export const RequestFormPage: React.FC = () => {
   };
 
   const handleConfirmSubmit = async () => {
-    if (submitting) return;
+    if (submitLockRef.current || submitting || isReadOnlyLocked) return;
+    submitLockRef.current = true;
     setSubmitting(true);
     setBannerError(null);
     try {
@@ -230,24 +275,27 @@ export const RequestFormPage: React.FC = () => {
         },
         body: JSON.stringify(payload)
       });
-      setDirty(false);
-      setConfirmSubmitOpen(false);
+      const authDeptId = currentUser?.departmentId?.trim() ?? '';
+      const authEmail = currentUser?.email?.trim() ?? '';
+      resetFormState(authDeptId, authEmail);
       navigate(`/requests/${res.request.id}`, {
+        replace: true,
         state: { justSubmitted: true }
       });
     } catch (err) {
       setConfirmSubmitOpen(false);
-      // Generate a fresh key if validation/business error failed so next attempt isn't cached
-      setSubmitAttemptKey(
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random()}`
-      );
+      setSubmitAttemptKey(generateIdempotencyKey());
+      if (err instanceof ApiError && err.code === 'DUPLICATE_SUBMISSION' && id) {
+        apiFetch<{ request: ChangeRequest }>(`/requests/${id}`)
+          .then((latest) => setLoadedRequestStatus(latest.request.status))
+          .catch(() => undefined);
+      }
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
       }
       setBannerError(err instanceof Error ? err.message : 'Submission failed');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -341,6 +389,43 @@ export const RequestFormPage: React.FC = () => {
         </div>
       </div>
 
+      {isReadOnlyLocked && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900 shadow-[0_1px_4px_rgba(10,22,45,0.05)]"
+        >
+          <div className="flex items-start gap-2.5">
+            <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">
+                {loadedRequestStatus === 'IN_APPROVAL'
+                  ? 'This request is already under approval (IN_APPROVAL).'
+                  : `This request is in status "${loadedRequestStatus}".`}
+              </div>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Editing and resubmission are disabled for requests that have already been submitted.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {id && (
+              <Link
+                to={`/requests/${id}`}
+                className="h-8 inline-flex items-center px-3 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs font-semibold transition-colors"
+              >
+                View Request Details
+              </Link>
+            )}
+            <Link
+              to="/my-requests"
+              className="h-8 inline-flex items-center px-3 rounded-lg border border-amber-300 bg-white hover:bg-amber-100/60 text-amber-900 text-xs font-semibold transition-colors"
+            >
+              My Requests
+            </Link>
+          </div>
+        </div>
+      )}
+
       {bannerError && (
         <div
           role="alert"
@@ -388,6 +473,7 @@ export const RequestFormPage: React.FC = () => {
               changingPoint
             }}
             onChange={(patch) => {
+              if (isReadOnlyLocked) return;
               if (patch.requestType !== undefined) setRequestType(patch.requestType);
               if (patch.locationDivision !== undefined) {
                 setLocationDivision(patch.locationDivision);
@@ -399,6 +485,7 @@ export const RequestFormPage: React.FC = () => {
               setDirty(true);
             }}
             fieldErrors={fieldErrors}
+            disabled={isReadOnlyLocked}
           />
         </section>
 
@@ -406,8 +493,10 @@ export const RequestFormPage: React.FC = () => {
         <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
           <ChangePointTable
             embedded
+            readOnly={isReadOnlyLocked}
             rows={rows}
             onChange={(nextRows) => {
+              if (isReadOnlyLocked) return;
               setRows(nextRows);
               setDirty(true);
             }}
@@ -606,8 +695,8 @@ export const RequestFormPage: React.FC = () => {
             <button
               type="button"
               onClick={handleSaveDraft}
-              disabled={savingDraft || submitting}
-              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg border border-blue-300 bg-[#f0f6fd] hover:bg-[#e2eefb] hover:border-blue-400 text-[#0f4c81] text-xs sm:text-sm font-semibold shadow-sm transition-all duration-150 disabled:opacity-50"
+              disabled={savingDraft || submitting || isReadOnlyLocked}
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg border border-blue-300 bg-[#f0f6fd] hover:bg-[#e2eefb] hover:border-blue-400 text-[#0f4c81] text-xs sm:text-sm font-semibold shadow-sm transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4 shrink-0" />
               {savingDraft ? 'Saving Draft...' : 'Save as Draft'}
@@ -615,11 +704,11 @@ export const RequestFormPage: React.FC = () => {
 
             <button
               type="submit"
-              disabled={savingDraft || submitting}
-              className="h-9 inline-flex items-center gap-1.5 px-5 rounded-lg bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] hover:from-[#0d3f6b] hover:via-[#12548f] hover:to-[#0b7c72] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-150 disabled:opacity-50"
+              disabled={savingDraft || submitting || isReadOnlyLocked}
+              className="h-9 inline-flex items-center gap-1.5 px-5 rounded-lg bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] hover:from-[#0d3f6b] hover:via-[#12548f] hover:to-[#0b7c72] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4 shrink-0" />
-              Submit Request
+              {submitting ? 'Submitting...' : 'Submit Request'}
             </button>
           </div>
         </div>

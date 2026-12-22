@@ -49,7 +49,7 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
     });
   });
 
-  it('accepts free-text Operation, Purpose, and Changing Point and keeps Remarks optional while auto-populating Item Description from Part Master', async () => {
+  it('accepts free-text Operation, Purpose, Changing Point, and editable Item Description while keeping Remarks optional', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
     const service = new RequestService(repo, integrations);
@@ -68,7 +68,7 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
         items: [
           {
             gpsPartNumber: 'MOCK-GPS-002',
-            itemDescriptionSpec: 'Client provided value should be normalized from Part Master',
+            itemDescriptionSpec: 'SAMPLE HINGE CONNECTOR HARD — Revised for Line Head',
             presentValue: '6 Nos',
             proposedValue: '12 Nos',
             remarks: null
@@ -80,7 +80,9 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
 
     expect(submitted.status).toBe('IN_APPROVAL');
     expect(submitted.changeNo).toBeNull();
-    expect(submitted.items[0].itemDescriptionSpec).toBe('SAMPLE HINGE CONNECTOR HARD [MOCK]');
+    expect(submitted.items[0].itemDescriptionSpec).toBe(
+      'SAMPLE HINGE CONNECTOR HARD — Revised for Line Head'
+    );
     expect(submitted.items[0].proposedValue).toBe('12 Nos');
     expect(submitted.items[0].remarks).toBeNull();
   });
@@ -143,5 +145,67 @@ describe('Mandatory Field Validation, Part Master Auto-Population & Excluded Sec
       expect(err).toBeInstanceOf(AppError);
       expect((err as AppError).code).toBe('EXCLUDED_SECTION_REJECTED');
     }
+  });
+
+  it('prevents concurrent duplicate submissions, allows fresh subsequent submissions, and blocks resubmitting IN_APPROVAL requests', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const integrations = createIntegrationRegistry(repo);
+    const service = new RequestService(repo, integrations);
+    const requester = (await repo.getUserById('user-req-assy'))!;
+
+    const validBody = {
+      requestType: 'Change',
+      locationDivision: 'GD',
+      line: 'Head',
+      operation: 'OP-10',
+      purpose: 'New project requirement',
+      changingPoint: 'Part specification revision',
+      requesterDeptId: requester.departmentId,
+      requesterPicEmail: requester.email,
+      items: [
+        {
+          gpsPartNumber: 'MOCK-GPS-001',
+          itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+          presentValue: '10 Nos',
+          proposedValue: '20 Nos'
+        }
+      ]
+    };
+
+    const initialCount = (await repo.listRequests()).length;
+
+    // 1. Concurrent double-submit with the same idempotency key creates only ONE request
+    const [first, second] = await Promise.all([
+      service.submitNewOrDraft(validBody, requester, undefined, 'idem-key-1'),
+      service.submitNewOrDraft(validBody, requester, undefined, 'idem-key-1')
+    ]);
+    expect(first.id).toBe(second.id);
+    expect(first.status).toBe('IN_APPROVAL');
+    expect(await repo.listRequests()).toHaveLength(initialCount + 1);
+
+    // 2. A fresh form submission with a new idempotency key succeeds without duplicate-submission error
+    const nextRequest = await service.submitNewOrDraft(
+      validBody,
+      requester,
+      undefined,
+      'idem-key-2'
+    );
+    expect(nextRequest.id).not.toBe(first.id);
+    expect(nextRequest.status).toBe('IN_APPROVAL');
+    expect(await repo.listRequests()).toHaveLength(initialCount + 2);
+
+    // 3. Attempting to resubmit a request already in IN_APPROVAL status is rejected (409 DUPLICATE_SUBMISSION)
+    await expect(
+      service.submitNewOrDraft(validBody, requester, first.id, 'idem-key-3')
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'DUPLICATE_SUBMISSION'
+    });
+
+    // Existing workflow state and record count remain untouched
+    const reloaded = await service.getRequestById(first.id);
+    expect(reloaded.status).toBe('IN_APPROVAL');
+    expect(reloaded.currentStage).toBe(1);
+    expect(await repo.listRequests()).toHaveLength(initialCount + 2);
   });
 });

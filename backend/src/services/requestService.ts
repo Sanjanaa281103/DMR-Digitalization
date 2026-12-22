@@ -217,6 +217,7 @@ export class RequestService {
   private readonly changeNoService: ChangeNoService;
   private readonly auditService: AuditService;
   private readonly inFlightDraftSubmits = new Set<string>();
+  private readonly inFlightIdempotencySubmissions = new Map<string, Promise<ChangeRequestRecord>>();
   private readonly idempotencyCache = new Map<string, ChangeRequestRecord>();
 
   constructor(
@@ -568,7 +569,7 @@ export class RequestService {
       return {
         slNo: idx + 1,
         gpsPartNumber: part.gpsPartNumber,
-        itemDescriptionSpec: part.descriptionSpec,
+        itemDescriptionSpec: item.itemDescriptionSpec.trim() || part.descriptionSpec,
         presentValue: item.presentValue,
         proposedValue: item.proposedValue,
         remarks: item.remarks ?? null
@@ -673,20 +674,41 @@ export class RequestService {
     if (cacheKey && this.idempotencyCache.has(cacheKey)) {
       return this.idempotencyCache.get(cacheKey)!;
     }
-
-    if (existingRequestId) {
-      if (this.inFlightDraftSubmits.has(existingRequestId)) {
-        throw new AppError(
-          409,
-          'Submission is already in progress for this draft. Duplicate submission blocked.',
-          'DUPLICATE_SUBMISSION'
-        );
-      }
-      this.inFlightDraftSubmits.add(existingRequestId);
+    if (cacheKey && this.inFlightIdempotencySubmissions.has(cacheKey)) {
+      return this.inFlightIdempotencySubmissions.get(cacheKey)!;
     }
 
-    try {
-      const parsed = submitRequestSchema.safeParse(rawBody);
+    const execute = async (): Promise<ChangeRequestRecord> => {
+      if (existingRequestId) {
+        if (this.inFlightDraftSubmits.has(existingRequestId)) {
+          throw new AppError(
+            409,
+            'Submission is already in progress for this draft. Duplicate submission blocked.',
+            'DUPLICATE_SUBMISSION'
+          );
+        }
+        this.inFlightDraftSubmits.add(existingRequestId);
+      }
+
+      try {
+        if (existingRequestId) {
+          const existingCheck = await this.getRequestById(existingRequestId);
+          if (existingCheck.requesterId !== actor.id) {
+            throw new AppError(403, 'Only the requester can submit this request.', 'FORBIDDEN');
+          }
+          if (
+            existingCheck.status !== 'DRAFT' &&
+            existingCheck.status !== 'RETURNED_FOR_CORRECTION'
+          ) {
+            throw new AppError(
+              409,
+              `Duplicate submission prevented: request ${existingCheck.changeNo ?? existingCheck.id} is already in status "${existingCheck.status}".`,
+              'DUPLICATE_SUBMISSION'
+            );
+          }
+        }
+
+        const parsed = submitRequestSchema.safeParse(rawBody);
       if (!parsed.success) {
         throw new AppError(
           400,
@@ -780,7 +802,7 @@ export class RequestService {
         return {
           slNo: idx + 1,
           gpsPartNumber: part.gpsPartNumber,
-          itemDescriptionSpec: part.descriptionSpec,
+          itemDescriptionSpec: item.itemDescriptionSpec.trim() || part.descriptionSpec,
           presentValue: item.presentValue,
           proposedValue: item.proposedValue ?? '',
           remarks: item.remarks ?? null
@@ -995,9 +1017,22 @@ export class RequestService {
       });
 
       return submitted;
+      } finally {
+        if (existingRequestId) {
+          this.inFlightDraftSubmits.delete(existingRequestId);
+        }
+      }
+    };
+
+    const runPromise = execute();
+    if (cacheKey) {
+      this.inFlightIdempotencySubmissions.set(cacheKey, runPromise);
+    }
+    try {
+      return await runPromise;
     } finally {
-      if (existingRequestId) {
-        this.inFlightDraftSubmits.delete(existingRequestId);
+      if (cacheKey) {
+        this.inFlightIdempotencySubmissions.delete(cacheKey);
       }
     }
   }

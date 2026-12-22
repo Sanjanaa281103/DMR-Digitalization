@@ -41,7 +41,7 @@ export function validateRequestFields(
         errs[`items.${idx}.gpsPartNumber`] = 'GPS Part Number is required.';
       }
       if (!row.itemDescriptionSpec.trim()) {
-        errs[`items.${idx}.itemDescriptionSpec`] = 'Select a valid GPS Part Number from the list.';
+        errs[`items.${idx}.itemDescriptionSpec`] = 'Item Description & Specification is required.';
       }
       if (!row.presentValue.trim()) {
         errs[`items.${idx}.presentValue`] = 'Present value is required.';

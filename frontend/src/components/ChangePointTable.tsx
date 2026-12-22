@@ -228,7 +228,10 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
 
   const handleFieldChange = (
     index: number,
-    key: keyof Pick<ChangePointRow, 'presentValue' | 'proposedValue' | 'remarks'>,
+    key: keyof Pick<
+      ChangePointRow,
+      'itemDescriptionSpec' | 'presentValue' | 'proposedValue' | 'remarks'
+    >,
     value: string
   ) => {
     const updated = rows.map((row, idx) => (idx === index ? { ...row, [key]: value } : row));
@@ -513,13 +516,16 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
                         <div>
                           <input
                             type="text"
-                            readOnly
                             autoComplete="off"
+                            maxLength={300}
                             aria-label={`Row ${idx + 1} Item Description & Specification`}
                             value={row.itemDescriptionSpec}
-                            placeholder="Auto-populated from Part Master"
-                            className={`w-full h-10 rounded-lg border px-2.5 text-sm bg-slate-50 text-slate-600 placeholder:text-slate-400 cursor-not-allowed ${
-                              descErr ? 'border-red-500' : 'border-slate-200'
+                            onChange={(e) =>
+                              handleFieldChange(idx, 'itemDescriptionSpec', e.target.value)
+                            }
+                            placeholder="Auto-populated from Part Master (editable)"
+                            className={`w-full h-10 rounded-lg border px-2.5 text-sm text-slate-900 placeholder:text-slate-400 ${rowInputFocus} ${
+                              descErr ? 'border-red-500 bg-red-50' : rowInputBorder
                             }`}
                           />
                           {descErr && <p className="text-xs text-red-700 mt-1">{descErr}</p>}

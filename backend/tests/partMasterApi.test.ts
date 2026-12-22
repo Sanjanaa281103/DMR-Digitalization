@@ -220,25 +220,28 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     expect(integrations.partMaster).toBeInstanceOf(MockGpsPartMasterService);
 
     // Swap in ApiGpsPartMasterService just as PART_MASTER_ADAPTER=api does
+    const apiFetchMock = vi.fn(async (url: string) => {
+      const page = new URL(url).searchParams.get('page');
+      if (page === '1') {
+        return jsonResponse({
+          data: [
+            {
+              PARTNO: 'IT-PART-100',
+              PART_DESCRIPTION: 'CYLINDER HEAD GASKET',
+              SPECIFICATION: 'MLS 3-LAYER',
+              LOCATION: 'GD'
+            }
+          ]
+        });
+      }
+      return jsonResponse({ data: [] });
+    });
+
     integrations.partMaster = new ApiGpsPartMasterService({
       apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
       apiKey: 'api-token-test',
-      fetchFn: vi.fn(async (url: string) => {
-        const page = new URL(url).searchParams.get('page');
-        if (page === '1') {
-          return jsonResponse({
-            data: [
-              {
-                PARTNO: 'IT-PART-100',
-                PART_DESCRIPTION: 'CYLINDER HEAD GASKET',
-                SPECIFICATION: 'MLS 3-LAYER',
-                LOCATION: 'GD'
-              }
-            ]
-          });
-        }
-        return jsonResponse({ data: [] });
-      }) as unknown as typeof fetch
+      cacheTtlMs: 0,
+      fetchFn: apiFetchMock as unknown as typeof fetch
     });
 
     const app = createApp(repo, integrations);
@@ -264,7 +267,8 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     ]);
     expect(JSON.stringify(partsRes.body)).not.toContain('api-token-test');
 
-    // Submitting a request with a valid API part succeeds and populates itemDescriptionSpec
+    // Submitting a request with a requestor-edited description saves the edited value on the request only
+    const editedDescription = 'CYLINDER HEAD GASKET — Custom Line Variant';
     const submitOk = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${reqToken}`)
@@ -278,7 +282,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
         items: [
           {
             gpsPartNumber: 'IT-PART-100',
-            itemDescriptionSpec: 'ignored-client-override',
+            itemDescriptionSpec: editedDescription,
             presentValue: '10',
             proposedValue: '20'
           }
@@ -286,7 +290,50 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
       });
     expect(submitOk.status).toBe(201);
     expect(submitOk.body.request.items[0].gpsPartNumber).toBe('IT-PART-100');
-    expect(submitOk.body.request.items[0].itemDescriptionSpec).toBe('CYLINDER HEAD GASKET');
+    expect(submitOk.body.request.items[0].itemDescriptionSpec).toBe(editedDescription);
+
+    // Reopening the saved request retains the edited description
+    const reopened = await request(app)
+      .get(`/api/requests/${submitOk.body.request.id}`)
+      .set('Authorization', `Bearer ${reqToken}`);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.request.items[0].itemDescriptionSpec).toBe(editedDescription);
+
+    // Saving & editing a draft also retains the edited description on reopen
+    const draftRes = await request(app)
+      .post('/api/requests/drafts')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        items: [
+          {
+            gpsPartNumber: 'IT-PART-100',
+            itemDescriptionSpec: 'Draft Custom Description',
+            presentValue: '5',
+            proposedValue: '10'
+          }
+        ]
+      });
+    expect(draftRes.status).toBe(201);
+    const reopenedDraft = await request(app)
+      .get(`/api/requests/${draftRes.body.request.id}`)
+      .set('Authorization', `Bearer ${reqToken}`);
+    expect(reopenedDraft.status).toBe(200);
+    expect(reopenedDraft.body.request.items[0].itemDescriptionSpec).toBe(
+      'Draft Custom Description'
+    );
+
+    // Selecting the same part for another request still fetches the original master data from the API
+    const freshPartsRes = await request(app)
+      .get('/api/parts/IT-PART-100')
+      .set('Authorization', `Bearer ${reqToken}`);
+    expect(freshPartsRes.status).toBe(200);
+    expect(freshPartsRes.body.part.descriptionSpec).toBe('CYLINDER HEAD GASKET');
+
+    // Confirm the external GPS Part Master API was only ever queried via GET (never modified)
+    for (const call of apiFetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect(call[1].method).toBe('GET');
+    }
 
     // Unknown part number is rejected by backend Part Master validation
     const submitBad = await request(app)

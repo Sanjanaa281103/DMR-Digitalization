@@ -312,7 +312,7 @@ describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
         items: [
           {
             gpsPartNumber: 'MOCK-GPS-002',
-            itemDescriptionSpec: 'Client string should normalize to Part Master',
+            itemDescriptionSpec: 'SAMPLE HINGE CONNECTOR HARD — Manager Revised',
             presentValue: '10 Nos',
             proposedValue: '25 Nos',
             remarks: 'Revised by Dept Manager'
@@ -324,7 +324,7 @@ describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
     expect(mgrEditRes.body.request.locationDivision).toBe('TNGA');
     expect(mgrEditRes.body.request.items[0].gpsPartNumber).toBe('MOCK-GPS-002');
     expect(mgrEditRes.body.request.items[0].itemDescriptionSpec).toBe(
-      'SAMPLE HINGE CONNECTOR HARD [MOCK]'
+      'SAMPLE HINGE CONNECTOR HARD — Manager Revised'
     );
     expect(mgrEditRes.body.request.requesterDeptId).toBe('dept-assy');
 

@@ -9,6 +9,7 @@ interface SpecificationChangeFieldsProps {
   fieldErrors?: Record<string, string>;
   changeNo?: string | null;
   showChangeNoCard?: boolean;
+  disabled?: boolean;
 }
 
 export const SpecificationChangeFields: React.FC<SpecificationChangeFieldsProps> = ({
@@ -16,13 +17,14 @@ export const SpecificationChangeFields: React.FC<SpecificationChangeFieldsProps>
   onChange,
   fieldErrors = {},
   changeNo,
-  showChangeNoCard = false
+  showChangeNoCard = false,
+  disabled = false
 }) => {
   const inputBaseClasses =
     'w-full h-10 rounded-lg border px-3 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#1565a8]/20 focus:border-[#1565a8] hover:border-slate-400';
 
   return (
-    <div className="p-4 sm:p-5 space-y-4 bg-white">
+    <fieldset disabled={disabled} className="p-4 sm:p-5 space-y-4 bg-white disabled:opacity-75">
       {/* 1. Type* and Note or Change Number */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
         <div className="md:col-span-4">
@@ -239,6 +241,6 @@ export const SpecificationChangeFields: React.FC<SpecificationChangeFieldsProps>
           )}
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 };
