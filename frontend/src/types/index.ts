@@ -120,6 +120,9 @@ export interface ApprovalMapping {
 export interface PartCatalogItem {
   gpsPartNumber: string;
   descriptionSpec: string;
+  description?: string;
+  specification?: string;
+  location?: string;
   category: string;
   defaultUnit: string;
   source: 'mock' | 'company-api';

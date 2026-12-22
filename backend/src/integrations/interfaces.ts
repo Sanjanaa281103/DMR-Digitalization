@@ -10,6 +10,9 @@ import {
 export interface PartMasterItem {
   gpsPartNumber: string;
   descriptionSpec: string;
+  description?: string;
+  specification?: string;
+  location?: string;
   category: string;
   defaultUnit: string;
   source: 'mock' | 'company-api';

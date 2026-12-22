@@ -15,14 +15,18 @@ interface PartComboboxProps {
   rowIndex: number;
   value: string;
   catalog: PartCatalogItem[];
+  loadingCatalog?: boolean;
   hasError?: boolean;
   onSelect: (partNumber: string) => void;
 }
+
+const MAX_RENDERED_PART_OPTIONS = 100;
 
 const PartCombobox: React.FC<PartComboboxProps> = ({
   rowIndex,
   value,
   catalog,
+  loadingCatalog = false,
   hasError,
   onSelect
 }) => {
@@ -51,9 +55,11 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
         (p) =>
           p.gpsPartNumber.toLowerCase().includes(trimmed) ||
           p.descriptionSpec.toLowerCase().includes(trimmed) ||
-          p.category.toLowerCase().includes(trimmed)
+          p.category.toLowerCase().includes(trimmed) ||
+          (p.location?.toLowerCase().includes(trimmed) ?? false)
       )
     : catalog;
+  const visibleParts = filtered.slice(0, MAX_RENDERED_PART_OPTIONS);
 
   return (
     <div ref={containerRef} className="relative">
@@ -97,39 +103,49 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
           role="listbox"
           className="mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg text-xs divide-y divide-slate-100"
         >
-          {filtered.length === 0 ? (
+          {loadingCatalog ? (
+            <li className="px-3 py-2 text-slate-500">Loading Part Master catalog...</li>
+          ) : visibleParts.length === 0 ? (
             <li className="px-3 py-2 text-slate-500">No matching parts in Part Master</li>
           ) : (
-            filtered.map((part) => (
-              <li key={part.gpsPartNumber}>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setQuery(part.gpsPartNumber);
-                    onSelect(part.gpsPartNumber);
-                    setOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2 hover:bg-navy-50 transition-colors ${
-                    part.gpsPartNumber === value
-                      ? 'bg-blue-50 font-semibold text-navy-900'
-                      : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-navy-900">
-                      {part.gpsPartNumber}
-                    </span>
-                    <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                      {part.category}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-600 truncate mt-0.5">
-                    {part.descriptionSpec}
-                  </div>
-                </button>
-              </li>
-            ))
+            <>
+              {visibleParts.map((part) => (
+                <li key={part.gpsPartNumber}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setQuery(part.gpsPartNumber);
+                      onSelect(part.gpsPartNumber);
+                      setOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 hover:bg-navy-50 transition-colors ${
+                      part.gpsPartNumber === value
+                        ? 'bg-blue-50 font-semibold text-navy-900'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-navy-900">
+                        {part.gpsPartNumber}
+                      </span>
+                      <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                        {part.location || part.category}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                      {part.descriptionSpec}
+                    </div>
+                  </button>
+                </li>
+              ))}
+              {filtered.length > MAX_RENDERED_PART_OPTIONS && (
+                <li className="px-3 py-1.5 text-[11px] text-slate-500 bg-slate-50">
+                  Showing first {MAX_RENDERED_PART_OPTIONS} of {filtered.length} matching parts —
+                  type to narrow results
+                </li>
+              )}
+            </>
           )}
         </ul>
       )}
@@ -145,17 +161,29 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
   embedded = false
 }) => {
   const [catalog, setCatalog] = useState<PartCatalogItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
   useEffect(() => {
     if (readOnly) return;
     let active = true;
+    setCatalogLoading(true);
+    setCatalogError(null);
     partCatalogService
       .searchParts()
       .then((res) => {
         if (!active) return;
         setCatalog(res.parts);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (!active) return;
+        setCatalogError(
+          err instanceof Error ? err.message : 'Unable to load GPS Part Master catalog.'
+        );
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -336,6 +364,17 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
         )}
       </div>
 
+      {catalogError && (
+        <div
+          role="alert"
+          className={`p-3 text-xs sm:text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg ${
+            embedded ? 'mx-5 mt-3.5 mb-1' : ''
+          }`}
+        >
+          {catalogError}
+        </div>
+      )}
+
       {fieldErrors['items'] && (
         <div
           role="alert"
@@ -457,6 +496,7 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
                             rowIndex={idx}
                             value={row.gpsPartNumber}
                             catalog={catalog}
+                            loadingCatalog={catalogLoading}
                             hasError={Boolean(partErr)}
                             onSelect={(partNum) => handlePartSelect(idx, partNum)}
                           />

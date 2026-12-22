@@ -8,6 +8,7 @@ import {
   INotificationService
 } from './interfaces';
 import { AppError } from '../utils/errors';
+import { ApiGpsPartMasterService } from './api/apiPartMaster';
 import { MockApprovalMappingService } from './mock/mockApprovalMapping';
 import { MockDevAuthService } from './mock/mockAuthService';
 import { MockEmployeeDirectoryService } from './mock/mockEmployeeDirectory';
@@ -58,8 +59,13 @@ export function createIntegrationRegistry(repo: IDataRepository): IntegrationReg
       ? new EntraSsoAuthService({ issuerUrl: ssoIssuerUrl, clientId: ssoClientId })
       : new MockDevAuthService(repo, directory, notifications);
 
+  const partMaster: IGpsPartMasterService =
+    env.PART_MASTER_ADAPTER === 'api'
+      ? new ApiGpsPartMasterService()
+      : new MockGpsPartMasterService(repo);
+
   return {
-    partMaster: new MockGpsPartMasterService(repo),
+    partMaster,
     directory,
     approvalMapping: new MockApprovalMappingService(repo),
     auth,

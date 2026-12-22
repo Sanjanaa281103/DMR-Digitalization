@@ -1,0 +1,316 @@
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app';
+import { env } from '../src/config/env';
+import { ApiGpsPartMasterService } from '../src/integrations/api/apiPartMaster';
+import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
+import { createIntegrationRegistry } from '../src/integrations/registry';
+import { LocalDevRepository } from '../src/repositories/localDevRepository';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+async function activateAndGetToken(
+  app: ReturnType<typeof createApp>,
+  employeeId: string,
+  newPassword: string
+): Promise<string> {
+  const res = await request(app).post('/api/auth/activate').send({
+    employeeId,
+    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    newPassword,
+    confirmPassword: newPassword
+  });
+  expect(res.status).toBe(200);
+  return res.body.token as string;
+}
+
+describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
+  it('validates required URL and Bearer token configuration', () => {
+    expect(
+      () => new ApiGpsPartMasterService({ apiUrl: '', apiKey: 'token-123' })
+    ).toThrow(/PART_MASTER_API_URL is required/);
+
+    expect(
+      () => new ApiGpsPartMasterService({ apiUrl: 'ftp://bad-host/parts', apiKey: 'token-123' })
+    ).toThrow(/valid HTTP\/HTTPS URL/);
+
+    expect(
+      () =>
+        new ApiGpsPartMasterService({
+          apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+          apiKey: ''
+        })
+    ).toThrow(/PART_MASTER_API_KEY is required/);
+  });
+
+  it('sends GET with Bearer token, maps PARTNO/PART_DESCRIPTION/SPECIFICATION/LOCATION, and caches results', async () => {
+    const secretToken = 'super-secret-it-token-999';
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        data: [
+          {
+            PARTNO: 'GPS-9001',
+            PART_DESCRIPTION: 'O-RING SEAL',
+            SPECIFICATION: 'VITON 25MM',
+            LOCATION: 'GD-LINE1'
+          },
+          {
+            PARTNO: 'GPS-9002',
+            PART_DESCRIPTION: 'BOLT M8',
+            SPECIFICATION: 'BOLT M8',
+            LOCATION: 'TNGA'
+          },
+          {
+            PARTNO: 'GPS-9003',
+            PART_DESCRIPTION: '',
+            SPECIFICATION: 'STEEL WASHER 10MM',
+            LOCATION: ''
+          }
+        ]
+      })
+    );
+
+    const adapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&db_conn_id=1',
+      apiKey: secretToken,
+      cacheTtlMs: 60_000,
+      fetchFn: fetchMock as unknown as typeof fetch
+    });
+
+    const all = await adapter.searchParts();
+    expect(all).toHaveLength(3);
+    expect(all[0]).toEqual({
+      gpsPartNumber: 'GPS-9001',
+      descriptionSpec: 'O-RING SEAL — VITON 25MM',
+      description: 'O-RING SEAL',
+      specification: 'VITON 25MM',
+      location: 'GD-LINE1',
+      category: 'GD-LINE1',
+      defaultUnit: '',
+      source: 'company-api'
+    });
+    expect(all[1].descriptionSpec).toBe('BOLT M8');
+    expect(all[1].category).toBe('TNGA');
+    expect(all[2].descriptionSpec).toBe('STEEL WASHER 10MM');
+    expect(all[2].category).toBe('GPS');
+
+    // Verify GET + Bearer header
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(calledUrl).toContain('/API_PART_DETAILS');
+    expect(calledInit.method).toBe('GET');
+    expect((calledInit.headers as Record<string, string>).Authorization).toBe(
+      `Bearer ${secretToken}`
+    );
+
+    // Search filter + single lookup reuse cache (still 1 fetch call)
+    const filtered = await adapter.searchParts('viton');
+    expect(filtered.map((p) => p.gpsPartNumber)).toEqual(['GPS-9001']);
+
+    const exact = await adapter.getPartByNumber('gps-9001');
+    expect(exact?.gpsPartNumber).toBe('GPS-9001');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles multi-page responses, empty pages, and duplicate-page stops safely', async () => {
+    // 1. Page-based pagination stopping on empty data array
+    const pagedFetch = vi.fn(async (url: string) => {
+      const page = new URL(url).searchParams.get('page');
+      if (page === '1') {
+        return jsonResponse({
+          data: [{ PARTNO: 'P-1', PART_DESCRIPTION: 'Part 1', SPECIFICATION: 'Spec 1', LOCATION: 'L1' }]
+        });
+      }
+      if (page === '2') {
+        return jsonResponse({
+          data: [{ PARTNO: 'P-2', PART_DESCRIPTION: 'Part 2', SPECIFICATION: 'Spec 2', LOCATION: 'L2' }]
+        });
+      }
+      return jsonResponse({ data: [] });
+    });
+
+    const pagedAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
+      apiKey: 'token-1',
+      cacheTtlMs: 0,
+      fetchFn: pagedFetch as unknown as typeof fetch
+    });
+
+    const pagedItems = await pagedAdapter.searchParts();
+    expect(pagedItems.map((p) => p.gpsPartNumber)).toEqual(['P-1', 'P-2']);
+    expect(pagedFetch).toHaveBeenCalledTimes(3);
+
+    // 2. If server ignores `?page=` and repeats the same rows, stop immediately on page 2
+    const repeatFetch = vi.fn(async () =>
+      jsonResponse({
+        data: [{ PARTNO: 'ONLY-1', PART_DESCRIPTION: 'Only Part', SPECIFICATION: 'S', LOCATION: 'L' }]
+      })
+    );
+    const repeatAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+      apiKey: 'token-2',
+      cacheTtlMs: 0,
+      fetchFn: repeatFetch as unknown as typeof fetch
+    });
+    const repeatItems = await repeatAdapter.searchParts();
+    expect(repeatItems).toHaveLength(1);
+    expect(repeatFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles empty responses, auth errors, HTTP errors, timeouts, and invalid JSON without leaking secrets', async () => {
+    const secret = 'TOP_SECRET_API_KEY_VALUE';
+
+    // Empty data
+    const emptyAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => jsonResponse({ data: [] })) as unknown as typeof fetch
+    });
+    expect(await emptyAdapter.searchParts()).toEqual([]);
+    expect(await emptyAdapter.getPartByNumber('NONE')).toBeNull();
+
+    // 401 auth failure
+    const authFailAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => jsonResponse({ error: 'Unauthorized' }, 401)) as unknown as typeof fetch
+    });
+    await expect(authFailAdapter.searchParts()).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'PART_MASTER_AUTH_ERROR'
+    });
+
+    // Timeout
+    const timeoutErr = new Error('The operation timed out');
+    timeoutErr.name = 'TimeoutError';
+    const timeoutAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => {
+        throw timeoutErr;
+      }) as unknown as typeof fetch
+    });
+    await expect(timeoutAdapter.searchParts()).rejects.toMatchObject({
+      statusCode: 504,
+      code: 'PART_MASTER_TIMEOUT'
+    });
+
+    // Invalid response structure
+    const badShapeAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => jsonResponse({ status: 'ok' })) as unknown as typeof fetch
+    });
+    await expect(badShapeAdapter.searchParts()).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'PART_MASTER_INVALID_RESPONSE'
+    });
+  });
+
+  it('powers GET /api/parts and validates request submission against real API parts while preserving mock mode', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const integrations = createIntegrationRegistry(repo);
+
+    // Default test env keeps mock adapter intact
+    expect(integrations.partMaster).toBeInstanceOf(MockGpsPartMasterService);
+
+    // Swap in ApiGpsPartMasterService just as PART_MASTER_ADAPTER=api does
+    integrations.partMaster = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+      apiKey: 'api-token-test',
+      fetchFn: vi.fn(async (url: string) => {
+        const page = new URL(url).searchParams.get('page');
+        if (page === '1') {
+          return jsonResponse({
+            data: [
+              {
+                PARTNO: 'IT-PART-100',
+                PART_DESCRIPTION: 'CYLINDER HEAD GASKET',
+                SPECIFICATION: 'MLS 3-LAYER',
+                LOCATION: 'GD'
+              }
+            ]
+          });
+        }
+        return jsonResponse({ data: [] });
+      }) as unknown as typeof fetch
+    });
+
+    const app = createApp(repo, integrations);
+    const reqToken = await activateAndGetToken(app, 'EMP1001', 'PartApiPass1');
+
+    // Dropdown API endpoint returns mapped real parts without exposing API key
+    const partsRes = await request(app)
+      .get('/api/parts')
+      .set('Authorization', `Bearer ${reqToken}`);
+    expect(partsRes.status).toBe(200);
+    expect(partsRes.body.adapter).toContain('ApiGpsPartMasterService');
+    expect(partsRes.body.parts).toEqual([
+      {
+        gpsPartNumber: 'IT-PART-100',
+        descriptionSpec: 'CYLINDER HEAD GASKET — MLS 3-LAYER',
+        description: 'CYLINDER HEAD GASKET',
+        specification: 'MLS 3-LAYER',
+        location: 'GD',
+        category: 'GD',
+        defaultUnit: '',
+        source: 'company-api'
+      }
+    ]);
+    expect(JSON.stringify(partsRes.body)).not.toContain('api-token-test');
+
+    // Submitting a request with a valid API part succeeds and populates itemDescriptionSpec
+    const submitOk = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Part specification revision',
+        items: [
+          {
+            gpsPartNumber: 'IT-PART-100',
+            itemDescriptionSpec: 'ignored-client-override',
+            presentValue: '10',
+            proposedValue: '20'
+          }
+        ]
+      });
+    expect(submitOk.status).toBe(201);
+    expect(submitOk.body.request.items[0].gpsPartNumber).toBe('IT-PART-100');
+    expect(submitOk.body.request.items[0].itemDescriptionSpec).toBe(
+      'CYLINDER HEAD GASKET — MLS 3-LAYER'
+    );
+
+    // Unknown part number is rejected by backend Part Master validation
+    const submitBad = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Part specification revision',
+        items: [
+          {
+            gpsPartNumber: 'NON-EXISTENT-PART',
+            itemDescriptionSpec: 'Fake',
+            presentValue: '10',
+            proposedValue: '20'
+          }
+        ]
+      });
+    expect(submitBad.status).toBe(400);
+    expect(submitBad.body.code).toBe('VALIDATION_ERROR');
+  });
+});
