@@ -86,7 +86,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     expect(all).toHaveLength(3);
     expect(all[0]).toEqual({
       gpsPartNumber: 'GPS-9001',
-      descriptionSpec: 'O-RING SEAL — VITON 25MM',
+      descriptionSpec: 'O-RING SEAL',
       description: 'O-RING SEAL',
       specification: 'VITON 25MM',
       location: 'GD-LINE1',
@@ -109,7 +109,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     );
 
     // Search filter + single lookup reuse cache (still 1 fetch call)
-    const filtered = await adapter.searchParts('viton');
+    const filtered = await adapter.searchParts('o-ring');
     expect(filtered.map((p) => p.gpsPartNumber)).toEqual(['GPS-9001']);
 
     const exact = await adapter.getPartByNumber('gps-9001');
@@ -253,7 +253,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     expect(partsRes.body.parts).toEqual([
       {
         gpsPartNumber: 'IT-PART-100',
-        descriptionSpec: 'CYLINDER HEAD GASKET — MLS 3-LAYER',
+        descriptionSpec: 'CYLINDER HEAD GASKET',
         description: 'CYLINDER HEAD GASKET',
         specification: 'MLS 3-LAYER',
         location: 'GD',
@@ -286,9 +286,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
       });
     expect(submitOk.status).toBe(201);
     expect(submitOk.body.request.items[0].gpsPartNumber).toBe('IT-PART-100');
-    expect(submitOk.body.request.items[0].itemDescriptionSpec).toBe(
-      'CYLINDER HEAD GASKET — MLS 3-LAYER'
-    );
+    expect(submitOk.body.request.items[0].itemDescriptionSpec).toBe('CYLINDER HEAD GASKET');
 
     // Unknown part number is rejected by backend Part Master validation
     const submitBad = await request(app)

@@ -52,9 +52,6 @@ function readRowField(row: Record<string, unknown>, candidates: string[]): strin
 export function formatPartDescriptionSpec(description: string, specification: string): string {
   const desc = description.trim();
   const spec = specification.trim();
-  if (desc && spec && desc.toLowerCase() !== spec.toLowerCase()) {
-    return `${desc} — ${spec}`;
-  }
   return desc || spec || '';
 }
 
@@ -352,6 +349,7 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
       (p) =>
         p.gpsPartNumber.toLowerCase().includes(q) ||
         p.descriptionSpec.toLowerCase().includes(q) ||
+        (p.specification?.toLowerCase().includes(q) ?? false) ||
         p.category.toLowerCase().includes(q) ||
         (p.location?.toLowerCase().includes(q) ?? false)
     );

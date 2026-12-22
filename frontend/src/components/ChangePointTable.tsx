@@ -55,6 +55,7 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
         (p) =>
           p.gpsPartNumber.toLowerCase().includes(trimmed) ||
           p.descriptionSpec.toLowerCase().includes(trimmed) ||
+          (p.specification?.toLowerCase().includes(trimmed) ?? false) ||
           p.category.toLowerCase().includes(trimmed) ||
           (p.location?.toLowerCase().includes(trimmed) ?? false)
       )
