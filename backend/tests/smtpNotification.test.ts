@@ -412,6 +412,17 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       expect(mail.text).toContain('Intended Recipient:');
       expect(mail.text).toContain('Approval Stage:');
       expect(mail.text).not.toContain('Change Number:');
+      expect(mail.text).not.toContain('Request Number:');
+      expect(mail.text).not.toContain('Request Type:');
+      expect(mail.text).not.toContain('Change Type:');
+      expect(mail.text).not.toContain('Department:');
+      expect(mail.html).not.toContain('>Request Number<');
+      expect(mail.html).not.toContain('>Change Number<');
+      expect(mail.html).not.toContain('>Request Type<');
+      expect(mail.html).not.toContain('>Change Type<');
+      expect(mail.html).not.toContain('>Department<');
+      expect(mail.text).not.toContain(afterS3.changeNo!);
+      expect(mail.html).not.toContain(afterS3.changeNo!);
       expect(mail.text).not.toContain('Request Reference:');
       expect(mail.text).not.toContain('MOCK-GPS-001');
       expect(mail.text).not.toContain('MOCK-GPS-002');

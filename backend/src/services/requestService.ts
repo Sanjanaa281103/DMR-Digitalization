@@ -999,8 +999,6 @@ export class RequestService {
               'Your DMR change request has been submitted and routed for approval.',
               '',
               `Requestor: ${actor.displayName}`,
-              `Department: ${dept.name}`,
-              `Change Type: ${changeType}`,
               `Current Stage: ${stage1Label}`,
               '',
               `Open DMR Digitalization: ${linkInfo.url}`,

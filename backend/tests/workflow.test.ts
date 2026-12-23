@@ -117,7 +117,8 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(stage1ReqNotif.recipientEmail).toBe(machMgr.email);
     expect(submitted.changeNo).toBeNull();
     expect(stage1ReqNotif.messageBody).toContain(submitted.id);
-    expect(stage1ReqNotif.messageBody).toContain('Precision Machining');
+    expect(stage1ReqNotif.messageBody).not.toContain('Department:');
+    expect(stage1ReqNotif.messageBody).not.toContain('Change Type:');
     expect(stage1ReqNotif.messageBody).toContain('Stage 1');
     expect(stage1ReqNotif.messageBody).toContain(machMgr.displayName);
     expect(stage1ReqNotif.messageBody).toContain(`/login?redirect=${encodeURIComponent(`/requests/${submitted.id}`)}`);

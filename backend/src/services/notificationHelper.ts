@@ -90,8 +90,6 @@ export async function sendApprovalRequestPreview(
     introLine,
     '',
     `Requestor: ${requestorName}`,
-    `Department: ${request.requesterDepartmentName}`,
-    `Change Type: ${changeType}`,
     `Current Stage: ${stageLabel}`,
     '',
     'Please sign in to the DMR Digitalization application using the link below to review the request and take the appropriate approval action.',
