@@ -74,30 +74,18 @@ export async function sendApprovalRequestPreview(
     previousApprovalStatus: string;
   }
 ): Promise<NotificationLogRecord | null> {
-  const { request, stageNumber, stageName, approver } = params;
+  const { request, stageNumber, approver } = params;
   const linkInfo = buildRequestPreviewUrl(request.id);
-  const changeType = request.requestType ?? 'Change';
-  const stageLabel = `Stage ${stageNumber} — ${stageName}`;
-  const requestorName = request.requesterName ?? 'Requester';
-  const introLine =
-    stageNumber === 1
-      ? 'A new DMR change request has been submitted and is now awaiting your review.'
-      : 'A DMR change request has been approved by the previous approval stage and is now awaiting your review.';
 
   const messageBody = [
     `Hello ${approver.displayName},`,
     '',
-    introLine,
-    '',
-    `Requestor: ${requestorName}`,
-    `Current Stage: ${stageLabel}`,
-    '',
-    'Please sign in to the DMR Digitalization application using the link below to review the request and take the appropriate approval action.',
+    'A new DMR change request is awaiting your review. Could you please review it and take the necessary action at your convenience?',
     '',
     `Open DMR Digitalization: ${linkInfo.url}`,
     '',
     'Thank you,',
-    'DMR Digitalization Team'
+    'IS Digitalization'
   ].join('\n');
 
   return dispatchNotificationOnce(integrations, {
@@ -107,7 +95,7 @@ export async function sendApprovalRequestPreview(
     eventType: 'APPROVAL_REQUEST',
     recipientEmail: approver.email,
     recipientName: approver.displayName,
-    subject: `Action Required: DMR Approval – ${changeType}`,
+    subject: 'DMR Approval Required',
     messageBody
   });
 }

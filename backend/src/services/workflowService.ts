@@ -301,7 +301,7 @@ export class WorkflowService {
               `Open DMR Digitalization: ${linkInfo.url}`,
               '',
               'Thank you,',
-              'DMR Digitalization Team'
+              'IS Digitalization'
             ].join('\n')
           }),
         ...nextApprovers.map(
@@ -392,7 +392,7 @@ export class WorkflowService {
             `Open DMR Digitalization: ${linkInfo.url}`,
             '',
             'Thank you,',
-            'DMR Digitalization Team'
+            'IS Digitalization'
           ].join('\n')
         })
     ]);
@@ -554,7 +554,7 @@ export class WorkflowService {
             `Open DMR Digitalization: ${linkInfo.url}`,
             '',
             'Thank you,',
-            'DMR Digitalization Team'
+            'IS Digitalization'
           ].join('\n')
         })
     ]);

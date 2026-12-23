@@ -966,7 +966,6 @@ export class RequestService {
 
       const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;
       const changeType = submitted.requestType ?? 'Change';
-      const stage1Label = `Stage 1 — ${WORKFLOW_STAGES[0].stageName}`;
       const linkInfo = buildRequestPreviewUrl(submitted.id);
 
       await this.auditService.record({
@@ -998,13 +997,10 @@ export class RequestService {
               '',
               'Your DMR change request has been submitted and routed for approval.',
               '',
-              `Requestor: ${actor.displayName}`,
-              `Current Stage: ${stage1Label}`,
-              '',
               `Open DMR Digitalization: ${linkInfo.url}`,
               '',
               'Thank you,',
-              'DMR Digitalization Team'
+              'IS Digitalization'
             ].join('\n')
           }),
         () =>

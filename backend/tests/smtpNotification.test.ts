@@ -403,14 +403,23 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     );
     expect(rejected.status).toBe('REJECTED');
 
-    // Verify EVERY single email sent went exclusively to the authorized test recipient
+    // Verify EVERY single email sent went exclusively to the authorized test recipient with clean simple content
     expect(sendMail.mock.calls.length).toBeGreaterThanOrEqual(15);
     for (const call of sendMail.mock.calls) {
       const mail = call[0];
       expect(mail.to).toBe(AUTHORIZED_TEST_RECIPIENT);
       expect(mail.subject).toMatch(/^\[SMTP TEST\] /);
-      expect(mail.text).toContain('Intended Recipient:');
-      expect(mail.text).toContain('Approval Stage:');
+      expect(mail.text).not.toContain('=== SMTP TEST MODE REDIRECTION ===');
+      expect(mail.text).not.toContain('Test Recipient:');
+      expect(mail.text).not.toContain('Intended Recipient:');
+      expect(mail.text).not.toContain('Approval Stage:');
+      expect(mail.text).not.toContain('Submission / General');
+      expect(mail.html).not.toContain('[SMTP TEST MODE]');
+      expect(mail.html).not.toContain('Approval Action Required');
+      expect(mail.html).not.toContain('Request Submission Confirmation');
+      expect(mail.html).not.toContain('DMR Digitalization — Automated Notification');
+      expect(mail.html).not.toContain('background-color:#0f4c81');
+      expect(mail.html).not.toContain('background-color:#fffbeb');
       expect(mail.text).not.toContain('Change Number:');
       expect(mail.text).not.toContain('Request Number:');
       expect(mail.text).not.toContain('Request Type:');
@@ -428,29 +437,56 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       expect(mail.text).not.toContain('MOCK-GPS-002');
       expect(mail.text).not.toContain('[DEV PREVIEW]');
       expect(mail.text).toContain('/login?redirect=%2Frequests%2F');
+      expect(mail.text).toContain('IS Digitalization');
+      expect(mail.html).toContain('Open DMR Digitalization</a>');
     }
 
-    // Verify Stage 3 multi-approver notifications sent for both TL1 and TL2 with clean subject
-    const stage3Calls = sendMail.mock.calls.filter(
+    // Verify submission confirmation matches requested clean wording without Requestor/Current Stage rows
+    const submitCall = sendMail.mock.calls.find(
       (c) =>
-        c[0].subject === '[SMTP TEST] Action Required: DMR Approval – Change' &&
-        c[0].text.includes('Stage 3 —') &&
+        c[0].subject === '[SMTP TEST] DMR Request Submitted – Change' &&
         c[0].text.includes(encodeURIComponent(`/requests/${submitted.id}`))
     );
-    expect(stage3Calls.some((c) => c[0].text.includes(tl1.email))).toBe(true);
-    expect(stage3Calls.some((c) => c[0].text.includes(tl2.email))).toBe(true);
+    expect(submitCall).toBeDefined();
+    expect(submitCall![0].text).toContain(`Hello ${requester.displayName},`);
+    expect(submitCall![0].text).toContain(
+      'Your DMR change request has been submitted and routed for approval.'
+    );
+    expect(submitCall![0].text).not.toContain('Requestor:');
+    expect(submitCall![0].text).not.toContain('Current Stage:');
+
+    // Verify Stage 3 multi-approver notifications sent for both TL1 and TL2 with clean subject & wording
+    const stage3Calls = sendMail.mock.calls.filter(
+      (c) =>
+        c[0].subject === '[SMTP TEST] DMR Approval Required' &&
+        c[0].text.includes(encodeURIComponent(`/requests/${submitted.id}`)) &&
+        (c[0].text.includes(`Hello ${tl1.displayName},`) ||
+          c[0].text.includes(`Hello ${tl2.displayName},`))
+    );
+    expect(stage3Calls.some((c) => c[0].text.includes(`Hello ${tl1.displayName},`))).toBe(true);
+    expect(stage3Calls.some((c) => c[0].text.includes(`Hello ${tl2.displayName},`))).toBe(true);
+    expect(
+      stage3Calls.every(
+        (c) =>
+          c[0].text.includes(
+            'A new DMR change request is awaiting your review. Could you please review it and take the necessary action at your convenience?'
+          ) &&
+          !c[0].text.includes('Requestor:') &&
+          !c[0].text.includes('Current Stage:')
+      )
+    ).toBe(true);
 
     // Verify Stage 3 Change No. was still generated in the domain record
     expect(afterS3.changeNo).toBeTruthy();
 
-    // Verify Final Approval email uses simplified subject and clean body
+    // Verify Final Approval email uses clean body without yellow banner / footer
     const finalCall = sendMail.mock.calls.find(
       (c) =>
         c[0].subject === '[SMTP TEST] DMR Final Approved – Change' &&
         c[0].text.includes(encodeURIComponent(`/requests/${submitted.id}`))
     );
     expect(finalCall).toBeDefined();
-    expect(finalCall![0].text).toContain(requester.email);
+    expect(finalCall![0].text).toContain(`Hello ${requester.displayName},`);
 
     // Verify rejection flow sent submission + S1 approval + S1 completed + S2 approval + REJECTED, and NO S3..S5 calls
     const rejectFlowCalls = sendMail.mock.calls.slice(callsBeforeRejectFlow);
@@ -616,9 +652,8 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     // Stage 4 email intended for Ravi Verma contains login-first redirect to the exact request
     const stage4Mail = sendMail.mock.calls.find(
       (c) =>
-        c[0].subject === '[SMTP TEST] Action Required: DMR Approval – Change' &&
-        c[0].text.includes('Ravi Verma') &&
-        c[0].text.includes('Stage 4')
+        c[0].subject === '[SMTP TEST] DMR Approval Required' &&
+        c[0].text.includes('Hello Ravi Verma,')
     );
     expect(stage4Mail).toBeDefined();
     const expectedRedirectParam = encodeURIComponent(`/requests/${reqId}`);
