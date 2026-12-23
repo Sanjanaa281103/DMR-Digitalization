@@ -285,7 +285,14 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(pendingText).toContain('MOCK-GPS-002');
     expect(pendingText).toContain('Alex Carter (EMP1001)');
     expect(pendingText).toContain('Engine Assembly');
-    expect(pendingText).toContain('Authorization & Approval Sign-Off Summary (DMR1213 Workflow)');
+    expect(pendingText).toContain('Authorization & Approval Sign-Off Summary');
+    expect(pendingText).toContain('3. Content:');
+    expect(pendingText).toContain('1) Location:');
+    expect(pendingText).toContain('3) Changing point:');
+    expect(pendingText).toContain('IST');
+    expect(pendingText).not.toContain('DMR1213');
+    expect(pendingText).not.toContain('UTC');
+    expect(pendingText).not.toContain('3) Changing point *:');
     expect(pendingText).toContain('SUBMITTED');
     expect(pendingText).toContain('APPROVED');
     expect(pendingText).toContain('PENDING');

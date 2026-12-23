@@ -53,7 +53,8 @@ async function defaultMicrosoftClientCredentialsTokenFetcher(
   const response = await fetch(oauth2.accessUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
+    body: body.toString(),
+    signal: AbortSignal.timeout(10_000)
   });
 
   const json = (await response.json().catch(() => ({}))) as {
@@ -103,6 +104,12 @@ export class CompanyEmailNotificationService implements INotificationService {
       port: config.port,
       secure: config.secure,
       requireTLS: config.requireTLS,
+      pool: true,
+      maxConnections: 1,
+      maxMessages: 50,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
       tls: {
         minVersion: 'TLSv1.2' as const
       }

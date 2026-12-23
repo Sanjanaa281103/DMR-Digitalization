@@ -17,9 +17,15 @@ const FOOTER_LINE_Y = 562;
 const FOOTER_TEXT_Y = 568;
 
 const COLORS = {
-  navyDark: '#0F2744',
-  navyMid: '#1E3A5F',
-  navySoft: '#EFF6FF',
+  navyDark: '#0F4C81',
+  navyMid: '#1565A8',
+  tealAccent: '#0D9488',
+  navySoft: '#DBEAFE',
+  tableHeaderBg: '#EEF5FB',
+  tableHeaderText: '#0F3554',
+  tableHeaderBorder: '#CBDCEB',
+  cardTint: '#F8FBFE',
+  cardBorder: '#BFDBFE',
   slate900: '#0F172A',
   slate700: '#334155',
   slate600: '#475569',
@@ -67,25 +73,59 @@ function sanitizePdfText(value: string | null | undefined): string {
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF\u2013\u2014\u2022]/g, '?');
 }
 
+const istFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false
+});
+
+function getIstParts(date: Date) {
+  const parts = istFormatter.formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    map[part.type] = part.value;
+  }
+  const hour24 = Number(map.hour === '24' ? '00' : map.hour ?? '0');
+  const ampm = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12Num = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return {
+    day: map.day ?? '01',
+    month: map.month ?? '01',
+    year: map.year ?? '1970',
+    hour12: String(hour12Num).padStart(2, '0'),
+    minute: map.minute ?? '00',
+    second: map.second ?? '00',
+    ampm
+  };
+}
+
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return sanitizePdfText(iso);
-  return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const p = getIstParts(date);
+  return `${p.day}/${p.month}/${p.year}, ${p.hour12}:${p.minute}:${p.second} ${p.ampm} IST`;
 }
 
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return sanitizePdfText(iso);
-  return date.toISOString().slice(0, 10);
+  const p = getIstParts(date);
+  return `${p.day}/${p.month}/${p.year}`;
 }
 
 function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return sanitizePdfText(iso);
-  return date.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const p = getIstParts(date);
+  return `${p.day}/${p.month}/${p.year}, ${p.hour12}:${p.minute} ${p.ampm} IST`;
 }
 
 function resolveActiveStageNumber(request: ChangeRequestRecord): number {
@@ -251,11 +291,11 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       margin: 0,
       bufferPages: true,
       info: {
-        Title: `DMR1213 - ${
+        Title: `GPS Part Spec Change - ${
           request.changeNo || (request.status === 'DRAFT' ? 'Draft' : 'Pending Change Request')
         }`,
         Author: 'GPS Part Spec Change Management System',
-        Subject: 'GPS Part Spec Change & Change Point Information Sheet (DMR1213)'
+        Subject: 'GPS Part Spec Change & Change Point Information Sheet'
       }
     });
 
@@ -282,6 +322,27 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         doc.rect(x, ry, w, h).fill(fill);
       } else if (stroke) {
         doc.lineWidth(lineWidth).rect(x, ry, w, h).stroke(stroke);
+      }
+      doc.restore();
+    };
+
+    const drawRoundedRect = (
+      x: number,
+      ry: number,
+      w: number,
+      h: number,
+      radius: number,
+      fill?: string,
+      stroke?: string,
+      lineWidth = 0.75
+    ) => {
+      doc.save();
+      if (fill && stroke) {
+        doc.lineWidth(lineWidth).roundedRect(x, ry, w, h, radius).fillAndStroke(fill, stroke);
+      } else if (fill) {
+        doc.roundedRect(x, ry, w, h, radius).fill(fill);
+      } else if (stroke) {
+        doc.lineWidth(lineWidth).roundedRect(x, ry, w, h, radius).stroke(stroke);
       }
       doc.restore();
     };
@@ -333,12 +394,13 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       if (isContinuation) {
         drawRect(MARGIN_X, y, CONTENT_WIDTH, 28, COLORS.navyDark, COLORS.navyDark);
+        drawRect(MARGIN_X, y, 4, 28, COLORS.tealAccent);
         doc
           .font('Helvetica-Bold')
           .fontSize(10)
           .fillColor(COLORS.white)
           .text(
-            'GPS part spec change & change point information sheet (DMR1213) — Continuation',
+            'GPS part spec change & change point information sheet — Continuation',
             MARGIN_X + 10,
             y + 8,
             { width: 470, lineBreak: false }
@@ -352,7 +414,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
             align: 'right',
             lineBreak: false
           });
-        drawRect(MARGIN_X + 668, y + 5, 110, 18, statusInfo.bg, statusInfo.border, 0.75);
+        drawRoundedRect(MARGIN_X + 668, y + 5, 110, 18, 4, statusInfo.bg, statusInfo.border, 0.75);
         doc
           .font('Helvetica-Bold')
           .fontSize(6.8)
@@ -366,14 +428,15 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         return;
       }
 
-      // Page 1 Full DMR1213 Header Block
+      // Page 1 Full Sheet Header Block
       const headerHeight = 58;
       const leftWidth = 486;
       const rightWidth = CONTENT_WIDTH - leftWidth;
 
       drawRect(MARGIN_X, y, CONTENT_WIDTH, headerHeight, COLORS.white, COLORS.navyDark, 1);
-      // Left accent bar
+      // Left dual-tone corporate accent bar
       drawRect(MARGIN_X, y, 5, headerHeight, COLORS.navyDark);
+      drawRect(MARGIN_X, y + headerHeight - 16, 5, 16, COLORS.tealAccent);
 
       doc
         .font('Helvetica-Bold')
@@ -397,13 +460,13 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           { width: leftWidth - 22, lineGap: 1.4 }
         );
 
-      // Right 2x2 DMR1213 Metadata Grid
+      // Right 2x2 Sheet Metadata Grid
       const rx = MARGIN_X + leftWidth;
       const colW = rightWidth / 2;
       const rowH = headerHeight / 2;
 
       const metaCells = [
-        { x: rx, cy: y, label: 'Form Ref / Year of Est.', value: 'DMR1213  |  2016' },
+        { x: rx, cy: y, label: 'Year of Est.', value: '2016' },
         { x: rx + colW, cy: y, label: 'Date of Rev / No. of Rev', value: '—  |  Rev. 0' },
         { x: rx, cy: y + rowH, label: 'Retention Period', value: '5 years' },
         {
@@ -415,74 +478,74 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       ];
 
       for (const cell of metaCells) {
-        drawRect(cell.x, cell.cy, colW, rowH, COLORS.slate50, COLORS.slate300, 0.75);
+        drawRect(cell.x, cell.cy, colW, rowH, COLORS.cardTint, COLORS.tableHeaderBorder, 0.75);
         doc
           .font('Helvetica-Bold')
-          .fontSize(6.6)
+          .fontSize(6.5)
           .fillColor(COLORS.slate500)
-          .text(cell.label.toUpperCase(), cell.x + 6, cell.cy + 4, {
-            width: colW - 12,
+          .text(cell.label.toUpperCase(), cell.x + 7, cell.cy + 4.5, {
+            width: colW - 14,
             lineBreak: false
           });
         doc
           .font('Helvetica-Bold')
-          .fontSize(8.3)
+          .fontSize(8.4)
           .fillColor(COLORS.navyDark)
-          .text(sanitizePdfText(cell.value), cell.x + 6, cell.cy + 14.5, {
-            width: colW - 12,
+          .text(sanitizePdfText(cell.value), cell.x + 7, cell.cy + 14.5, {
+            width: colW - 14,
             lineBreak: false
           });
       }
 
-      y += headerHeight + 4;
+      y += headerHeight + 5;
 
       // Status & Change No. Summary Bar
-      const barH = 24;
-      drawRect(MARGIN_X, y, CONTENT_WIDTH, barH, COLORS.slate100, COLORS.slate300, 0.75);
+      const barH = 26;
+      drawRect(MARGIN_X, y, CONTENT_WIDTH, barH, COLORS.tableHeaderBg, COLORS.tableHeaderBorder, 0.75);
 
       doc
         .font('Helvetica-Bold')
         .fontSize(8)
-        .fillColor(COLORS.slate700)
-        .text('1. Change No.:', MARGIN_X + 8, y + 7.5, { lineBreak: false });
+        .fillColor(COLORS.tableHeaderText)
+        .text('1. Change No.:', MARGIN_X + 9, y + 8.5, { lineBreak: false });
 
       doc
         .font(request.changeNo ? 'Courier-Bold' : 'Helvetica-Oblique')
-        .fontSize(request.changeNo ? 10.2 : 8.1)
+        .fontSize(request.changeNo ? 10.4 : 8.1)
         .fillColor(request.changeNo ? COLORS.navyDark : COLORS.slate600)
         .text(
           sanitizePdfText(getChangeNoPdfDisplay(request)),
-          MARGIN_X + 76,
-          y + (request.changeNo ? 6.5 : 7.8),
+          MARGIN_X + 78,
+          y + (request.changeNo ? 7.5 : 8.8),
           { width: 275, height: 12, ellipsis: true }
         );
 
       doc
         .font('Helvetica')
-        .fontSize(7.2)
-        .fillColor(COLORS.slate600)
+        .fontSize(7.1)
+        .fillColor(COLORS.slate500)
         .text(
           'Rule: GPS+MMYY+Serial (assigned at GPS TL/GL approval)',
-          MARGIN_X + 356,
-          y + 8,
-          { width: 222, lineBreak: false }
+          MARGIN_X + 358,
+          y + 9,
+          { width: 220, lineBreak: false }
         );
 
       // Status Pill on Right
       const pillW = 190;
       const pillX = MARGIN_X + CONTENT_WIDTH - pillW - 6;
-      drawRect(pillX, y + 3, pillW, 18, statusInfo.bg, statusInfo.border, 0.85);
+      drawRoundedRect(pillX, y + 4, pillW, 18, 4, statusInfo.bg, statusInfo.border, 0.85);
       doc
         .font('Helvetica-Bold')
         .fontSize(7.5)
         .fillColor(statusInfo.text)
-        .text(statusInfo.label, pillX + 4, y + 8.2, {
+        .text(statusInfo.label, pillX + 4, y + 9.2, {
           width: pillW - 8,
           align: 'center',
           lineBreak: false
         });
 
-      y += barH + 5;
+      y += barH + 6;
     };
 
     const drawSpecificationAndRequesterPanels = () => {
@@ -509,12 +572,12 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       const opColW = locGridW - locCol1W - locCol2W;
       const purposeH = Math.max(
         18,
-        doc.font('Helvetica').fontSize(8.2).heightOfString(purposeText, { width: leftW - 102 }) + 6
+        doc.font('Helvetica').fontSize(8.2).heightOfString(purposeText, { width: leftW - 112 }) + 6
       );
       const changingPointH = Math.max(
         18,
         doc.font('Helvetica-Bold').fontSize(8.2).heightOfString(changingPointText, {
-          width: leftW - 116
+          width: leftW - 112
         }) + 6
       );
       const locTextH = Math.max(
@@ -522,7 +585,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         doc.font('Helvetica').fontSize(8).heightOfString(operationText, { width: opColW - 10 }) + 18
       );
 
-      const leftBodyH = 6 + 20 + 14 + locTextH + 6 + purposeH + changingPointH + 6;
+      const leftBodyH = 6 + 20 + 13 + 13 + locTextH + 8 + purposeH + changingPointH + 6;
 
       const requesterDisplay = sanitizePdfText(
         `${request.requesterName || '—'}${requesterEmployeeCode ? ` (${requesterEmployeeCode})` : ''}`
@@ -542,13 +605,14 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       // Left Panel: Specification Change Information
       drawRect(leftX, y, leftW, panelHeaderH, COLORS.navyDark, COLORS.navyDark);
+      drawRect(leftX, y, 4, panelHeaderH, COLORS.tealAccent);
       doc
         .font('Helvetica-Bold')
         .fontSize(8.5)
         .fillColor(COLORS.white)
-        .text('Specification Change Information', leftX + 8, y + 5, { lineBreak: false });
+        .text('Specification Change Information', leftX + 10, y + 5, { lineBreak: false });
 
-      drawRect(leftX, y + panelHeaderH, leftW, bodyH, COLORS.white, COLORS.slate300, 0.75);
+      drawRect(leftX, y + panelHeaderH, leftW, bodyH, COLORS.white, COLORS.tableHeaderBorder, 0.75);
 
       let ly = y + panelHeaderH + 6;
       // 2. Type
@@ -556,21 +620,28 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .font('Helvetica-Bold')
         .fontSize(8.2)
         .fillColor(COLORS.navyDark)
-        .text('2. Type:', leftX + 8, ly + 1, { lineBreak: false });
+        .text('2. Type:', leftX + 9, ly + 1, { lineBreak: false });
 
       const reqTypeLower = (request.requestType ?? '').trim().toLowerCase();
-      drawCheckbox(leftX + 78, ly, 'Change', reqTypeLower === 'change');
-      drawCheckbox(leftX + 160, ly, 'Disuse', reqTypeLower === 'disuse');
+      drawCheckbox(leftX + 102, ly, 'Change', reqTypeLower === 'change');
+      drawCheckbox(leftX + 180, ly, 'Disuse', reqTypeLower === 'disuse');
 
       ly += 20;
 
-      // 3. Content -> 1) Location
+      // 3. Content followed by 1) Location on a new line
       doc
         .font('Helvetica-Bold')
         .fontSize(8.2)
         .fillColor(COLORS.navyDark)
-        .text('3. Content  —  1) Location:', leftX + 8, ly + 2, { lineBreak: false });
-      ly += 14;
+        .text('3. Content:', leftX + 9, ly, { lineBreak: false });
+      ly += 13;
+
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.2)
+        .fillColor(COLORS.navyDark)
+        .text('1) Location:', leftX + 14, ly, { lineBreak: false });
+      ly += 13;
 
       const locGridX = leftX + 14;
       const locCols = [
@@ -580,21 +651,21 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       ];
       let lx = locGridX;
       for (const lc of locCols) {
-        drawRect(lx, ly, lc.w, locTextH, COLORS.slate50, COLORS.slate300, 0.6);
+        drawRect(lx, ly, lc.w, locTextH, COLORS.cardTint, COLORS.tableHeaderBorder, 0.65);
         doc
           .font('Helvetica-Bold')
-          .fontSize(6.8)
+          .fontSize(6.6)
           .fillColor(COLORS.slate500)
-          .text(lc.title.toUpperCase(), lx + 5, ly + 4, { width: lc.w - 10, lineBreak: false });
+          .text(lc.title.toUpperCase(), lx + 6, ly + 4, { width: lc.w - 12, lineBreak: false });
         doc
           .font('Helvetica')
           .fontSize(8)
           .fillColor(COLORS.slate900)
-          .text(lc.val, lx + 5, ly + 14, { width: lc.w - 10 });
+          .text(lc.val, lx + 6, ly + 14, { width: lc.w - 12 });
         lx += lc.w;
       }
 
-      ly += locTextH + 6;
+      ly += locTextH + 8;
 
       // 2) Purpose
       doc
@@ -606,30 +677,31 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .font('Helvetica')
         .fontSize(8.2)
         .fillColor(COLORS.slate900)
-        .text(purposeText, leftX + 94, ly, { width: leftW - 102 });
+        .text(purposeText, leftX + 102, ly, { width: leftW - 112 });
       ly += purposeH;
 
-      // 3) Changing point *
+      // 3) Changing point
       doc
         .font('Helvetica-Bold')
         .fontSize(8.2)
         .fillColor(COLORS.navyDark)
-        .text('3) Changing point *:', leftX + 14, ly, { lineBreak: false });
+        .text('3) Changing point:', leftX + 14, ly, { lineBreak: false });
       doc
         .font('Helvetica-Bold')
         .fontSize(8.2)
         .fillColor(COLORS.navyDark)
-        .text(changingPointText, leftX + 108, ly, { width: leftW - 116 });
+        .text(changingPointText, leftX + 102, ly, { width: leftW - 112 });
 
-      // Right Panel: Requester & Department (evenly fills body height with zero wasted whitespace)
+      // Right Panel: Requester & Department
       drawRect(rightX, y, rightW, panelHeaderH, COLORS.navyMid, COLORS.navyMid);
+      drawRect(rightX, y, 4, panelHeaderH, COLORS.tealAccent);
       doc
         .font('Helvetica-Bold')
         .fontSize(8.5)
         .fillColor(COLORS.white)
-        .text('Requester Information', rightX + 8, y + 5, { lineBreak: false });
+        .text('Requester Information', rightX + 10, y + 5, { lineBreak: false });
 
-      drawRect(rightX, y + panelHeaderH, rightW, bodyH, COLORS.white, COLORS.slate300, 0.75);
+      drawRect(rightX, y + panelHeaderH, rightW, bodyH, COLORS.white, COLORS.tableHeaderBorder, 0.75);
 
       const cardGap = 6;
       const cardPad = 6;
@@ -641,21 +713,22 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
       rightFields.forEach((field, idx) => {
         const cy = y + panelHeaderH + cardPad + idx * (cardH + cardGap);
-        drawRect(rightX + 8, cy, rightW - 16, cardH, COLORS.slate50, COLORS.slate300, 0.6);
+        drawRect(rightX + 8, cy, rightW - 16, cardH, COLORS.cardTint, COLORS.cardBorder, 0.65);
+        drawRect(rightX + 8, cy, 3, cardH, COLORS.navyMid);
         doc
           .font('Helvetica-Bold')
-          .fontSize(6.8)
+          .fontSize(6.6)
           .fillColor(COLORS.slate500)
-          .text(field.label.toUpperCase(), rightX + 15, cy + 7, {
-            width: cardInnerW,
+          .text(field.label.toUpperCase(), rightX + 17, cy + 8, {
+            width: cardInnerW - 2,
             lineBreak: false
           });
         doc
           .font('Helvetica-Bold')
           .fontSize(8.8)
           .fillColor(COLORS.navyDark)
-          .text(field.value, rightX + 15, cy + 19, {
-            width: cardInnerW
+          .text(field.value, rightX + 17, cy + 20, {
+            width: cardInnerW - 2
           });
       });
 
@@ -681,12 +754,12 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           align: 'left' as const,
           mono: false
         },
-        { key: 'presentValue', label: 'Present', width: 145, align: 'left' as const, mono: false },
+        { key: 'presentValue', label: 'Present', width: 145, align: 'center' as const, mono: false },
         {
           key: 'proposedValue',
           label: 'Proposed',
           width: 145,
-          align: 'left' as const,
+          align: 'center' as const,
           mono: false
         },
         { key: 'remarks', label: 'Remarks', width: CONTENT_WIDTH - 651, align: 'left' as const, mono: false }
@@ -695,13 +768,14 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       const drawSectionAndTableHeader = (continued: boolean) => {
         const secH = 18;
         drawRect(MARGIN_X, y, CONTENT_WIDTH, secH, COLORS.navyDark, COLORS.navyDark);
+        drawRect(MARGIN_X, y, 4, secH, COLORS.tealAccent);
         doc
           .font('Helvetica-Bold')
           .fontSize(8.5)
           .fillColor(COLORS.white)
           .text(
             continued ? 'Change Point Information (Continued)' : 'Change Point Information',
-            MARGIN_X + 8,
+            MARGIN_X + 10,
             y + 5,
             { lineBreak: false }
           );
@@ -719,11 +793,11 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         const thH = 20;
         let cx = MARGIN_X;
         for (const col of cols) {
-          drawRect(cx, y, col.width, thH, COLORS.slate200, COLORS.slate300, 0.75);
+          drawRect(cx, y, col.width, thH, COLORS.tableHeaderBg, COLORS.tableHeaderBorder, 0.75);
           doc
             .font('Helvetica-Bold')
             .fontSize(7.6)
-            .fillColor(COLORS.navyDark)
+            .fillColor(COLORS.tableHeaderText)
             .text(col.label, cx + 4, y + 6, {
               width: col.width - 8,
               align: col.align,
@@ -841,13 +915,14 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       }
 
       drawRect(MARGIN_X, y, CONTENT_WIDTH, stripHeaderH, COLORS.navyDark, COLORS.navyDark);
+      drawRect(MARGIN_X, y, 4, stripHeaderH, COLORS.tealAccent);
       doc
         .font('Helvetica-Bold')
         .fontSize(8.5)
         .fillColor(COLORS.white)
         .text(
-          'Authorization & Approval Sign-Off Summary (DMR1213 Workflow)',
-          MARGIN_X + 8,
+          'Authorization & Approval Sign-Off Summary',
+          MARGIN_X + 10,
           y + 5,
           { lineBreak: false }
         );
@@ -859,8 +934,8 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       {
         const bx = MARGIN_X;
         const submitted = Boolean(request.submittedAt);
-        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.slate300, 0.75);
-        drawRect(bx, y, boxW, 22, COLORS.slate100, COLORS.slate300, 0.65);
+        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.tableHeaderBorder, 0.75);
+        drawRect(bx, y, boxW, 22, COLORS.tableHeaderBg, COLORS.tableHeaderBorder, 0.65);
 
         doc
           .font('Helvetica-Bold')
@@ -881,11 +956,12 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
             lineBreak: false
           });
 
-        drawRect(
+        drawRoundedRect(
           bx + 12,
           y + 26,
           boxW - 24,
           13,
+          3.5,
           submitted ? COLORS.emeraldBg : COLORS.slate100,
           submitted ? COLORS.emeraldBorder : COLORS.slate300,
           0.6
@@ -943,14 +1019,14 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           request.status === 'IN_APPROVAL' &&
           (stage?.status === 'PENDING' || stageDef.stageNumber === activeStageNumber);
 
-        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.slate300, 0.75);
+        drawRect(bx, y, boxW, stripBoxH, COLORS.white, COLORS.tableHeaderBorder, 0.75);
         drawRect(
           bx,
           y,
           boxW,
           22,
-          isCurrentPending ? COLORS.navySoft : COLORS.slate100,
-          COLORS.slate300,
+          isCurrentPending ? COLORS.navySoft : COLORS.tableHeaderBg,
+          COLORS.tableHeaderBorder,
           0.65
         );
 
@@ -976,7 +1052,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           });
 
         if (!stage) {
-          drawRect(bx + 12, y + 26, boxW - 24, 13, COLORS.slate100, COLORS.slate300, 0.6);
+          drawRoundedRect(bx + 12, y + 26, boxW - 24, 13, 3.5, COLORS.slate100, COLORS.slate300, 0.6);
           doc
             .font('Helvetica-Bold')
             .fontSize(6.3)
@@ -999,7 +1075,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         }
 
         const stInfo = getStageStatusDisplay(stage.status);
-        drawRect(bx + 12, y + 26, boxW - 24, 13, stInfo.bg, stInfo.border, 0.6);
+        drawRoundedRect(bx + 12, y + 26, boxW - 24, 13, 3.5, stInfo.bg, stInfo.border, 0.6);
         doc
           .font('Helvetica-Bold')
           .fontSize(6.5)
@@ -1100,7 +1176,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           .fontSize(7.2)
           .fillColor(COLORS.slate500)
           .text(
-            `GPS Part Spec Change Management (Ref: DMR1213)  |  Request: ${reqLabel}`,
+            `GPS Part Spec Change Management  |  Request: ${reqLabel}`,
             MARGIN_X,
             FOOTER_TEXT_Y,
             { width: 420, lineBreak: false }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,8 +11,9 @@ import {
   AlertCircle,
   MinusCircle,
   Download,
-  Table2,
+  Loader2,
   Lock,
+  RotateCcw,
   Save,
   X
 } from 'lucide-react';
@@ -74,6 +75,16 @@ export const RequestDetailPage: React.FC = () => {
   const [pendingDecision, setPendingDecision] = useState<'approve' | 'reject' | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const commentsRef = useRef<HTMLTextAreaElement>(null);
+
+  const handleBack = () => {
+    const historyIdx = (window.history.state as { idx?: number } | null)?.idx;
+    if (typeof historyIdx === 'number' && historyIdx > 0) {
+      navigate(-1);
+    } else {
+      navigate('/dashboard');
+    }
+  };
 
   // Stage 1 / Stage 2 approver inline edit state
   const [isEditing, setIsEditing] = useState(false);
@@ -116,6 +127,9 @@ export const RequestDetailPage: React.FC = () => {
   const activeStage = request?.approvalStages.find(
     (s) => s.stageNumber === request.currentStage && s.status === 'PENDING'
   );
+  const nextApprovalStage = activeStage
+    ? request?.approvalStages.find((s) => s.stageNumber === activeStage.stageNumber + 1)
+    : undefined;
   const activeStageEligibleIds = activeStage
     ? activeStage.assignedApproverIds && activeStage.assignedApproverIds.length > 0
       ? activeStage.assignedApproverIds
@@ -221,6 +235,7 @@ export const RequestDetailPage: React.FC = () => {
     setActionError(null);
     if (mode === 'reject' && !comments.trim()) {
       setActionError('Rejection comments are mandatory.');
+      commentsRef.current?.focus();
       return;
     }
     setPendingDecision(mode);
@@ -280,7 +295,7 @@ export const RequestDetailPage: React.FC = () => {
       <div className="space-y-4">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={handleBack}
           className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-navy-900 hover:bg-slate-50 transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -288,9 +303,22 @@ export const RequestDetailPage: React.FC = () => {
         </button>
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
+          className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
         >
-          {error || 'Request not found'}
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {error || 'Request not found'}
+          </span>
+          {error && (
+            <button
+              type="button"
+              onClick={loadAll}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100/60 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          )}
         </div>
       </div>
     );
@@ -315,7 +343,7 @@ export const RequestDetailPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => navigate(-1)}
+              onClick={handleBack}
               className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-blue-200 text-[#0f4c81] hover:bg-blue-50 hover:border-blue-300 text-xs font-semibold shadow-sm transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -416,9 +444,13 @@ export const RequestDetailPage: React.FC = () => {
               type="button"
               onClick={handleDownloadPdf}
               disabled={downloadingPdf}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" />
+              {downloadingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
               {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
             </button>
           </div>
@@ -468,11 +500,11 @@ export const RequestDetailPage: React.FC = () => {
       )}
 
       {justSubmitted && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 shadow-sm">
-          <strong>Request Submitted:</strong> Notification recorded for{' '}
-          <span className="font-mono">{request.requesterPicEmail}</span> and Stage 1 approval routed
-          to <strong>{activeStage?.assignedApproverName ?? "Requester's Department Manager"}</strong>.
-          The official Change No. will be generated upon Stage 3 (GPS Department TL/GL) approval.
+        <div
+          role="status"
+          className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-900 shadow-sm"
+        >
+          Request submitted successfully.
         </div>
       )}
 
@@ -480,12 +512,12 @@ export const RequestDetailPage: React.FC = () => {
       {activeTab === 'details' && (
         <div className="space-y-4">
           <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-            <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                  <FileText className="w-4 h-4" aria-hidden="true" />
                 </div>
-                <h3 className="text-sm font-bold tracking-tight">
+                <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
                   1. Specification Change Information
                 </h3>
               </div>
@@ -556,6 +588,34 @@ export const RequestDetailPage: React.FC = () => {
                         Auto-generated after GPS TL/GL approval
                       </span>
                     )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Requester & Submission Summary Row */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Requester
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                    {request.requesterName || '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Department
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                    {request.requesterDepartmentName || '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Submitted Date
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center tabular-nums">
+                    {request.submittedAt ? new Date(request.submittedAt).toLocaleString() : 'Draft (Not submitted)'}
                   </div>
                 </div>
               </div>
@@ -667,82 +727,21 @@ export const RequestDetailPage: React.FC = () => {
             </>
           ) : (
             <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-            <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white border-b border-blue-900/15 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                  <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
-                </div>
-                <h3 className="text-sm font-bold tracking-tight">2. Change Point Information</h3>
-              </div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white tabular-nums">
-                {request.items.length} {request.items.length === 1 ? 'Row' : 'Rows'}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto bg-white">
-              <table className="w-full min-w-[920px] table-fixed divide-y divide-slate-200/80 text-sm">
-                <colgroup>
-                  <col className="w-[7%]" />
-                  <col className="w-[19%]" />
-                  <col className="w-[32%]" />
-                  <col className="w-[13%]" />
-                  <col className="w-[13%]" />
-                  <col className="w-[16%]" />
-                </colgroup>
-                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-[11.5px] font-semibold uppercase tracking-[0.03em] border-b border-[#D2E4EE]">
-                  <tr>
-                    <th className="px-2 py-3 text-center font-bold whitespace-nowrap">Sl. No.</th>
-                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">
-                      GPS Part Number
-                    </th>
-                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">
-                      Item Description &amp; Specification
-                    </th>
-                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Present</th>
-                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Proposed</th>
-                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Remarks</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/75 bg-white">
-                  {request.items.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">
-                        No Change Point Information rows recorded.
-                      </td>
-                    </tr>
-                  ) : (
-                    request.items.map((item, idx) => (
-                      <tr
-                        key={item.id ?? `${item.slNo}-${idx}`}
-                        className="bg-white hover:bg-[#f5f9fd] transition-colors"
-                      >
-                        <td className="px-2 py-3 align-middle text-center whitespace-nowrap">
-                          <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-blue-50 text-[#0f4c81] border border-blue-200/80 text-xs font-bold tabular-nums">
-                            {item.slNo ?? idx + 1}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 align-middle font-mono text-xs sm:text-[13px] font-semibold text-navy-900 break-words">
-                          {item.gpsPartNumber || '—'}
-                        </td>
-                        <td className="px-3 py-3 align-middle text-[13px] text-slate-800 leading-snug break-words">
-                          {item.itemDescriptionSpec || '—'}
-                        </td>
-                        <td className="px-3 py-3 align-middle text-[13px] text-slate-700 break-words">
-                          {item.presentValue || '—'}
-                        </td>
-                        <td className="px-3 py-3 align-middle text-[13px] font-semibold text-navy-900 break-words">
-                          {item.proposedValue || '—'}
-                        </td>
-                        <td className="px-3 py-3 align-middle text-[13px] text-slate-600 break-words">
-                          {item.remarks || '—'}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+              <ChangePointTable
+                embedded
+                readOnly
+                rows={request.items.map((item) => ({
+                  id: item.id,
+                  slNo: item.slNo,
+                  gpsPartNumber: item.gpsPartNumber,
+                  itemDescriptionSpec: item.itemDescriptionSpec,
+                  presentValue: item.presentValue,
+                  proposedValue: item.proposedValue,
+                  remarks: item.remarks ?? ''
+                }))}
+                onChange={() => undefined}
+              />
+            </section>
           )}
         </div>
       )}
@@ -750,12 +749,12 @@ export const RequestDetailPage: React.FC = () => {
       {/* Tab 2: 5-Stage Sequential Approval Timeline */}
       {activeTab === 'timeline' && (
         <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-3">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                <Clock className="w-4 h-4" aria-hidden="true" />
               </div>
-              <h3 className="text-sm font-bold tracking-tight">
+              <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
                 Sequential Approval Timeline (Stages 1–5)
               </h3>
             </div>
@@ -924,12 +923,12 @@ export const RequestDetailPage: React.FC = () => {
       {/* Tab 3: Audit History */}
       {activeTab === 'audit' && (
         <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                <History className="w-4 h-4" aria-hidden="true" />
               </div>
-              <h3 className="text-sm font-bold tracking-tight">Audit History</h3>
+              <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">Audit History</h3>
             </div>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white tabular-nums">
               {auditEvents.length} {auditEvents.length === 1 ? 'Event' : 'Events'}
@@ -968,8 +967,10 @@ export const RequestDetailPage: React.FC = () => {
                         <div className="font-semibold text-navy-900">{ev.actorName}</div>
                         <div className="text-slate-500">{ev.actorRole}</div>
                       </td>
-                      <td className="px-3.5 py-3.5 align-middle font-mono text-xs font-semibold text-[#0f4c81] break-words">
-                        {ev.action}
+                      <td className="px-3.5 py-3.5 align-middle break-words">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#eef5fe] border border-blue-200/80 font-mono text-[11.5px] font-semibold text-[#0f4c81]">
+                          {ev.action}
+                        </span>
                       </td>
                       <td className="pl-3.5 pr-5 py-3.5 align-middle text-[13px] text-slate-700 break-words">
                         {ev.summary}
@@ -989,18 +990,14 @@ export const RequestDetailPage: React.FC = () => {
           aria-labelledby="decision-required-heading"
           className="bg-white border border-blue-300 rounded-xl shadow-[0_4px_16px_-4px_rgba(10,35,75,0.1)] overflow-hidden"
         >
-          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-white/20 border border-white/30 text-white">
-                Decision Required
-              </span>
-              <h3 id="decision-required-heading" className="text-sm font-bold tracking-tight">
-                Stage {activeStage.stageNumber} — {activeStage.stageName}
-              </h3>
-            </div>
-            <span className="text-xs text-blue-100">
-              Assigned Role: <strong className="text-white">{activeStage.expectedRoleLabel}</strong> ({currentUser?.displayName})
-            </span>
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+            <h3 id="decision-required-heading" className="text-sm sm:text-[15px] font-bold tracking-tight">
+              {activeStage.stageNumber === 1
+                ? 'Stage 1-User Manager Approval'
+                : activeStage.stageNumber === 2
+                ? 'Stage 2 — User Department HOD'
+                : `Stage ${activeStage.stageNumber} — ${activeStage.stageName}`}
+            </h3>
           </div>
 
           <div className="p-4 sm:p-5 space-y-4 bg-[#f8fbfe]/50">
@@ -1022,12 +1019,20 @@ export const RequestDetailPage: React.FC = () => {
                 </span>
               </label>
               <textarea
+                ref={commentsRef}
                 id="approver-comments"
                 rows={3}
                 value={comments}
-                onChange={(e) => setComments(e.target.value)}
+                onChange={(e) => {
+                  setComments(e.target.value);
+                  if (actionError) setActionError(null);
+                }}
                 placeholder="Enter approval remarks or rejection reason..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8]"
+                className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 ${
+                  actionError
+                    ? 'border-red-500 bg-red-50/40 focus:ring-red-500/20 focus:border-red-600'
+                    : 'border-slate-300 bg-white focus:ring-[#185fa8]/20 focus:border-[#185fa8]'
+                }`}
               />
             </div>
 
@@ -1074,7 +1079,15 @@ export const RequestDetailPage: React.FC = () => {
         }
         description={
           pendingDecision === 'approve'
-            ? `Approve ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber} (${activeStage?.stageName})?`
+            ? nextApprovalStage
+              ? nextApprovalStage.stageNumber === 5
+                ? 'Upon confirmation, the request will be forwarded to GPS Manager/HOD for Final Approval.'
+                : `Upon confirmation, the request will be forwarded to ${
+                    nextApprovalStage.stageNumber === 2
+                      ? 'Department HOD'
+                      : nextApprovalStage.stageName
+                  } for approval.`
+              : 'Upon confirmation, final approval will be completed for this request.'
             : `Reject ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber}? This will stop the approval workflow and notify the requester.`
         }
         confirmLabel={pendingDecision === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}

@@ -175,7 +175,7 @@ export const SpecificationChangeFields: React.FC<SpecificationChangeFieldsProps>
               autoComplete="off"
               value={values.operation}
               onChange={(e) => onChange({ operation: e.target.value })}
-              placeholder="e.g. OP-20 / Sub-Assembly"
+              placeholder="Enter operation"
               className={`${inputBaseClasses} ${
                 fieldErrors['operation']
                   ? 'border-red-500 bg-red-50'

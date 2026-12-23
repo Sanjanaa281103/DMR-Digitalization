@@ -46,15 +46,19 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
     >
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 bg-navy-900 text-white">
+      <div className="bg-white rounded-xl shadow-[0_20px_50px_-12px_rgba(10,35,75,0.28)] border border-blue-200/90 max-w-lg w-full overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white">
           <div className="flex items-center gap-2.5">
             {variant === 'danger' ? (
-              <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0" />
+              <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+              </div>
             ) : (
-              <CheckCircle2 className="w-5 h-5 text-blue-300 shrink-0" />
+              <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+              </div>
             )}
-            <h3 id="confirm-modal-title" className="text-base font-semibold tracking-tight">
+            <h3 id="confirm-modal-title" className="text-sm sm:text-base font-bold tracking-tight">
               {title}
             </h3>
           </div>
@@ -62,24 +66,24 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="text-slate-300 hover:text-white rounded-md p-1 transition-colors disabled:opacity-50"
+            className="text-white/80 hover:text-white hover:bg-white/10 rounded-md p-1 transition-colors disabled:opacity-50"
             aria-label="Close dialog"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-3">
+        <div className="p-5 space-y-3 bg-white">
           <p className="text-sm text-slate-700 leading-relaxed">{description}</p>
           {children}
         </div>
 
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-3">
+        <div className="px-5 py-3.5 bg-[#f8fbfe] border-t border-blue-100 flex justify-end gap-2.5">
           <button
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors disabled:opacity-50"
+            className="h-9 px-4 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:border-slate-400 shadow-sm transition-colors disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -87,10 +91,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className={`px-4 py-2 text-sm font-semibold text-white rounded-lg shadow-sm transition-colors disabled:opacity-50 ${
+            className={`h-9 px-4 text-xs sm:text-sm font-semibold text-white rounded-lg transition-all duration-150 disabled:opacity-50 ${
               variant === 'danger'
-                ? 'bg-red-700 hover:bg-red-800'
-                : 'bg-navy-800 hover:bg-navy-700'
+                ? 'bg-gradient-to-b from-red-600 to-red-700 hover:from-red-700 hover:to-red-800 shadow-sm'
+                : 'bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow'
             }`}
           >
             {loading ? 'Processing...' : confirmLabel}

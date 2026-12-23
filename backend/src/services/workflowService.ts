@@ -18,6 +18,7 @@ import { ChangeNoService } from './changeNoService';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
+  runNotificationTasks,
   sendApprovalRequestPreview
 } from './notificationHelper';
 
@@ -247,50 +248,12 @@ export class WorkflowService {
       const completedStageLabel = `Stage ${actedStageNumber} — ${activeStage.stageName}`;
       const nextStageLabel = `Stage ${nextStageNumber} — ${nextStage.stageName}`;
 
-      // Notify requester of completed stage AFTER workflow state update succeeds
-      await dispatchNotificationOnce(this.integrations, {
-        requestId: request.id,
-        changeNo: changeNoLabel,
-        stageNumber: actedStageNumber,
-        eventType: 'STAGE_COMPLETED',
-        recipientEmail: request.requesterPicEmail,
-        recipientName: request.requesterName ?? 'Requester',
-        subject: `DMR Approval Update – ${changeType}`,
-        messageBody: [
-          `Hello ${request.requesterName ?? 'Requester'},`,
-          '',
-          `Your DMR change request has been approved by ${actor.displayName} (${actor.roleTitle}, ${actor.department.name}) and has progressed to ${nextStageLabel}.`,
-          '',
-          `Department: ${request.requesterDepartmentName}`,
-          `Change Type: ${changeType}`,
-          `Approved By: ${actor.displayName} (${actor.roleTitle})`,
-          `Completed Stage: ${completedStageLabel}`,
-          `Current Stage: ${nextStageLabel}`,
-          ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
-          '',
-          `Open DMR Digitalization: ${linkInfo.url}`,
-          '',
-          'Thank you,',
-          'DMR Digitalization Team'
-        ].join('\n')
-      });
-
-      // Notify ALL eligible approvers for the newly active next stage
+      // Resolve ALL eligible approvers for the newly active next stage
       const nextApprovers = (
         await Promise.all(
           nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
         )
       ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
-
-      for (const nextApprover of nextApprovers) {
-        await sendApprovalRequestPreview(this.integrations, {
-          request: updated,
-          stageNumber: nextStageNumber,
-          stageName: WORKFLOW_STAGES[nextStageNumber - 1].stageName,
-          approver: nextApprover,
-          previousApprovalStatus: `Stage ${actedStageNumber} (${activeStage.stageName}) approved by ${actor.displayName} at ${nowIso}`
-        });
-      }
 
       await this.auditService.record({
         requestId: request.id,
@@ -313,6 +276,47 @@ export class WorkflowService {
           actedAt: nowIso
         }
       });
+
+      // Notify requester of completed stage & notify next-stage approvers without blocking HTTP response in live runtime
+      await runNotificationTasks([
+        () =>
+          dispatchNotificationOnce(this.integrations, {
+            requestId: request.id,
+            changeNo: changeNoLabel,
+            stageNumber: actedStageNumber,
+            eventType: 'STAGE_COMPLETED',
+            recipientEmail: request.requesterPicEmail,
+            recipientName: request.requesterName ?? 'Requester',
+            subject: `DMR Approval Update – ${changeType}`,
+            messageBody: [
+              `Hello ${request.requesterName ?? 'Requester'},`,
+              '',
+              `Your DMR change request has been approved by ${actor.displayName} (${actor.roleTitle}, ${actor.department.name}) and has progressed to ${nextStageLabel}.`,
+              '',
+              `Department: ${request.requesterDepartmentName}`,
+              `Change Type: ${changeType}`,
+              `Approved By: ${actor.displayName} (${actor.roleTitle})`,
+              `Completed Stage: ${completedStageLabel}`,
+              `Current Stage: ${nextStageLabel}`,
+              ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+              '',
+              `Open DMR Digitalization: ${linkInfo.url}`,
+              '',
+              'Thank you,',
+              'DMR Digitalization Team'
+            ].join('\n')
+          }),
+        ...nextApprovers.map(
+          (nextApprover) => () =>
+            sendApprovalRequestPreview(this.integrations, {
+              request: updated,
+              stageNumber: nextStageNumber,
+              stageName: WORKFLOW_STAGES[nextStageNumber - 1].stageName,
+              approver: nextApprover,
+              previousApprovalStatus: `Stage ${actedStageNumber} (${activeStage.stageName}) approved by ${actor.displayName} at ${nowIso}`
+            })
+        )
+      ]);
 
       return updated;
     }
@@ -352,32 +356,6 @@ export class WorkflowService {
     const finalChangeNoLabel = finalUpdated.changeNo ?? request.id;
     const finalChangeType = finalUpdated.requestType ?? 'Change';
 
-    // After Stage 5 approval: send Final Approved notification to the requester
-    await dispatchNotificationOnce(this.integrations, {
-      requestId: request.id,
-      changeNo: finalChangeNoLabel,
-      stageNumber: 5,
-      eventType: 'FINAL_APPROVED',
-      recipientEmail: request.requesterPicEmail,
-      recipientName: request.requesterName ?? 'Requester',
-      subject: `DMR Final Approved – ${finalChangeType}`,
-      messageBody: [
-        `Hello ${request.requesterName ?? 'Requester'},`,
-        '',
-        `Your DMR change request has received final approval from ${actor.displayName} (${actor.roleTitle}) and is now complete.`,
-        '',
-        `Department: ${request.requesterDepartmentName}`,
-        `Change Type: ${finalChangeType}`,
-        `Final Approved By: ${actor.displayName} (${actor.roleTitle})`,
-        ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
-        '',
-        `Open DMR Digitalization: ${linkInfo.url}`,
-        '',
-        'Thank you,',
-        'DMR Digitalization Team'
-      ].join('\n')
-    });
-
     await this.auditService.record({
       requestId: request.id,
       changeNo: finalUpdated.changeNo,
@@ -393,6 +371,35 @@ export class WorkflowService {
         actedAt: nowIso
       }
     });
+
+    // After Stage 5 approval: send Final Approved notification to the requester
+    await runNotificationTasks([
+      () =>
+        dispatchNotificationOnce(this.integrations, {
+          requestId: request.id,
+          changeNo: finalChangeNoLabel,
+          stageNumber: 5,
+          eventType: 'FINAL_APPROVED',
+          recipientEmail: request.requesterPicEmail,
+          recipientName: request.requesterName ?? 'Requester',
+          subject: `DMR Final Approved – ${finalChangeType}`,
+          messageBody: [
+            `Hello ${request.requesterName ?? 'Requester'},`,
+            '',
+            `Your DMR change request has received final approval from ${actor.displayName} (${actor.roleTitle}) and is now complete.`,
+            '',
+            `Department: ${request.requesterDepartmentName}`,
+            `Change Type: ${finalChangeType}`,
+            `Final Approved By: ${actor.displayName} (${actor.roleTitle})`,
+            ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+            '',
+            `Open DMR Digitalization: ${linkInfo.url}`,
+            '',
+            'Thank you,',
+            'DMR Digitalization Team'
+          ].join('\n')
+        })
+    ]);
 
     return finalUpdated;
   }
@@ -511,33 +518,6 @@ export class WorkflowService {
     const subjectVerb =
       nextStatus === 'RETURNED_FOR_CORRECTION' ? 'Returned for Correction' : 'Rejected';
 
-    await dispatchNotificationOnce(this.integrations, {
-      requestId: request.id,
-      changeNo,
-      stageNumber: request.currentStage,
-      eventType:
-        nextStatus === 'RETURNED_FOR_CORRECTION' ? 'RETURNED_FOR_CORRECTION' : 'REJECTED',
-      recipientEmail: request.requesterPicEmail,
-      recipientName: request.requesterName ?? 'Requester',
-      subject: `DMR Request ${subjectVerb} – ${rejectChangeType}`,
-      messageBody: [
-        `Hello ${request.requesterName ?? 'Requester'},`,
-        '',
-        `Your DMR change request has been ${actionVerb} at ${rejectedStageLabel} by ${actor.displayName} (${actor.roleTitle}).`,
-        '',
-        `Department: ${request.requesterDepartmentName}`,
-        `Change Type: ${rejectChangeType}`,
-        `Rejected At: ${rejectedStageLabel}`,
-        `Rejected By: ${actor.displayName} (${actor.roleTitle})`,
-        `Rejection Reason: ${parsed.data.comments}`,
-        '',
-        `Open DMR Digitalization: ${linkInfo.url}`,
-        '',
-        'Thank you,',
-        'DMR Digitalization Team'
-      ].join('\n')
-    });
-
     await this.auditService.record({
       requestId: request.id,
       changeNo: request.changeNo,
@@ -554,6 +534,36 @@ export class WorkflowService {
         rejectionBehavior: request.rejectionBehavior
       }
     });
+
+    await runNotificationTasks([
+      () =>
+        dispatchNotificationOnce(this.integrations, {
+          requestId: request.id,
+          changeNo,
+          stageNumber: request.currentStage,
+          eventType:
+            nextStatus === 'RETURNED_FOR_CORRECTION' ? 'RETURNED_FOR_CORRECTION' : 'REJECTED',
+          recipientEmail: request.requesterPicEmail,
+          recipientName: request.requesterName ?? 'Requester',
+          subject: `DMR Request ${subjectVerb} – ${rejectChangeType}`,
+          messageBody: [
+            `Hello ${request.requesterName ?? 'Requester'},`,
+            '',
+            `Your DMR change request has been ${actionVerb} at ${rejectedStageLabel} by ${actor.displayName} (${actor.roleTitle}).`,
+            '',
+            `Department: ${request.requesterDepartmentName}`,
+            `Change Type: ${rejectChangeType}`,
+            `Rejected At: ${rejectedStageLabel}`,
+            `Rejected By: ${actor.displayName} (${actor.roleTitle})`,
+            `Rejection Reason: ${parsed.data.comments}`,
+            '',
+            `Open DMR Digitalization: ${linkInfo.url}`,
+            '',
+            'Thank you,',
+            'DMR Digitalization Team'
+          ].join('\n')
+        })
+    ]);
 
     return updated;
   }

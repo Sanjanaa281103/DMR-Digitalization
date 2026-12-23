@@ -44,11 +44,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f1f5fa] text-slate-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-[#0f4c81] focus:text-white focus:text-xs focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Compact TIEI Corporate Header */}
       <header className="bg-white border-b border-slate-200/90 sticky top-0 z-30 shadow-[0_2px_10px_-3px_rgba(15,39,68,0.08)]">
         {/* Subtle Corporate Top Accent Bar */}
         <div
-          className="h-[3px] w-full bg-gradient-to-r from-[#0f4c81] via-[#185fa8] to-[#3b82f6]"
+          className="h-[3px] w-full bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488]"
           aria-hidden="true"
         />
 
@@ -61,8 +67,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 className="w-[174px] sm:w-[198px] max-w-none h-auto object-contain select-none"
               />
             </div>
-            <div className="h-6 w-px bg-slate-200 hidden sm:block shrink-0" aria-hidden="true" />
-            <h1 className="text-sm sm:text-base font-bold tracking-tight text-navy-900 truncate">
+            <div className="h-7 w-px bg-slate-200 hidden sm:block shrink-0" aria-hidden="true" />
+            <h1 className="text-base sm:text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-[#1565a8] via-[#0e7490] to-[#0d9488] bg-clip-text text-transparent truncate">
               GPS Part Spec Change Management
             </h1>
           </div>
@@ -135,13 +141,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
         {children}
       </main>
 
       <footer className="bg-white border-t border-slate-200/90 py-3 px-4 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <span>DMR1213 | GPS Part Specification Change Management</span>
+          <span>GPS Part Specification Change Management</span>
+          <span className="text-[11px] text-slate-400">TIEI</span>
         </div>
       </footer>
     </div>

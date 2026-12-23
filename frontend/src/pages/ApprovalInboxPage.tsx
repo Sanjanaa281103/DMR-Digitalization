@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Inbox, ArrowRight, CheckCircle } from 'lucide-react';
-import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusBadge';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AlertCircle, Inbox, CheckCircle, RotateCcw } from 'lucide-react';
+import { ApprovalQueueTable } from '../components/ApprovalQueueTable';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest } from '../types';
@@ -12,63 +11,103 @@ export const ApprovalInboxPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
+  const loadInbox = useCallback(async () => {
     setLoading(true);
-    apiFetch<{ requests: ChangeRequest[] }>('/requests?scope=inbox')
-      .then((res) => {
-        if (active) setRequests(res.requests);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load approval inbox');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    setError(null);
+    try {
+      const res = await apiFetch<{ requests: ChangeRequest[] }>('/requests?scope=inbox');
+      setRequests(res.requests);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load approval inbox');
+    } finally {
+      setLoading(false);
+    }
   }, [currentUser?.id]);
 
+  useEffect(() => {
+    loadInbox();
+  }, [loadInbox]);
+
   return (
-    <div className="space-y-5">
-      <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-navy-900 tracking-tight flex items-center gap-2.5">
-            <Inbox className="w-5 h-5 text-navy-700" />
-            Approval Inbox
-          </h2>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Requests currently awaiting your decision as{' '}
-            <span className="font-semibold text-navy-900">{currentUser?.displayName}</span> (
-            {currentUser?.roleTitle}).
-          </p>
+    <div className="space-y-4">
+      <div className="bg-gradient-to-r from-[#eef5fe] via-[#f7faff] to-white rounded-xl border border-blue-200/90 shadow-[0_3px_12px_-4px_rgba(10,35,75,0.1)] overflow-hidden">
+        <div
+          className="h-[3px] w-full bg-gradient-to-r from-[#0a234b] via-[#185fa8] to-[#0d9488]"
+          aria-hidden="true"
+        />
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#0b254d] to-[#185fa8] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Inbox className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-bold text-[#0b1f44] tracking-tight">
+                Approval Inbox
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5 truncate">
+                Requests awaiting your decision as{' '}
+                <span className="font-semibold text-navy-900">{currentUser?.displayName}</span>
+                {currentUser?.roleTitle ? ` (${currentUser.roleTitle})` : ''}.
+              </p>
+            </div>
+          </div>
+          {!loading && (
+            <span
+              className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold tabular-nums shrink-0 ${
+                requests.length > 0
+                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                  : 'bg-white text-navy-900 border border-blue-200'
+              }`}
+            >
+              {requests.length} Pending
+            </span>
+          )}
         </div>
-        {!loading && (
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-navy-50 text-navy-800 border border-navy-200 tabular-nums">
-            {requests.length} Pending
-          </span>
-        )}
       </div>
 
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800"
+          className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
         >
-          {error}
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            {error}
+          </span>
+          <button
+            type="button"
+            onClick={loadInbox}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100/60 transition-colors shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Retry
+          </button>
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+      <section className="bg-white rounded-xl border border-navy-200/80 shadow-[0_4px_16px_-4px_rgba(10,22,45,0.08)] overflow-hidden">
+        <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#0f4c81] text-white flex items-center justify-center shadow-sm">
+              <Inbox className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <h3 className="text-[15px] font-bold text-navy-900">Pending Approval Requests</h3>
+            {!loading && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#e8eff8] text-xs font-bold text-navy-900 border border-navy-200/70 tabular-nums">
+                {requests.length}
+              </span>
+            )}
+          </div>
+        </div>
+
         {loading ? (
           <div className="p-10 text-center space-y-2">
             <div className="w-6 h-6 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto" />
             <p className="text-sm text-slate-500">Checking pending approvals...</p>
           </div>
         ) : requests.length === 0 ? (
-          <div className="p-12 text-center space-y-2">
-            <CheckCircle className="w-9 h-9 text-emerald-600 mx-auto" />
+          <div className="px-5 py-10 text-center space-y-2">
+            <CheckCircle className="w-9 h-9 text-emerald-600 mx-auto" aria-hidden="true" />
             <p className="text-sm font-semibold text-slate-800">Your Approval Inbox is clear.</p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
               You only receive items here when the preceding sequential stage has been approved and
@@ -76,74 +115,9 @@ export const ApprovalInboxPage: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-[11.5px] uppercase tracking-[0.3px] border-b border-[#D2E4EE]">
-                <tr>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Change No.</th>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Requester</th>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Department</th>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Changing Point</th>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Pending Stage</th>
-                  <th className="px-5 py-3.5 align-middle text-left font-semibold">Submitted</th>
-                  <th className="px-5 py-3.5 align-middle text-right font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {requests.map((req) => {
-                  const activeStage = req.approvalStages.find(
-                    (s) => s.stageNumber === req.currentStage
-                  );
-                  return (
-                    <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-5 py-3.5 font-mono font-semibold text-navy-900 whitespace-nowrap">
-                        {req.changeNo || (
-                          <span className="font-sans text-xs font-medium text-slate-500">
-                            {formatChangeNoDisplay(req.status, req.changeNo)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
-                        {req.requesterName || '—'}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">
-                        {req.requesterDepartmentName}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-700 max-w-xs truncate">
-                        {req.changingPoint || '—'}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <div className="space-y-1">
-                          <RequestStatusBadge
-                            status={req.status}
-                            currentStage={req.currentStage}
-                            approvalStages={req.approvalStages}
-                          />
-                          {activeStage && (
-                            <div className="text-xs text-slate-600">{activeStage.stageName}</div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                        {req.submittedAt ? new Date(req.submittedAt).toLocaleString() : '—'}
-                      </td>
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <Link
-                          to={`/requests/${req.id}`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold shadow-sm transition-colors"
-                        >
-                          Open &amp; Decide
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ApprovalQueueTable requests={requests} />
         )}
-      </div>
+      </section>
     </div>
   );
 };

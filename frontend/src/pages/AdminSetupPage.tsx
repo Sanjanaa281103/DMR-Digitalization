@@ -217,33 +217,34 @@ export const AdminSetupPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-navy-900 flex items-center gap-2.5 tracking-tight">
-            <Settings className="w-5 h-5 text-navy-700" />
-            Development / Admin Setup (Mock Environment)
-          </h2>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Configure mock users, department approval mappings, sample GPS parts, and inspect development email notification logs.
-          </p>
+    <div className="space-y-5">
+      <div className="bg-gradient-to-r from-[#eef5fe] via-[#f7faff] to-white rounded-xl border border-blue-200/90 shadow-[0_3px_12px_-4px_rgba(10,35,75,0.1)] overflow-hidden">
+        <div
+          className="h-[3px] w-full bg-gradient-to-r from-[#0a234b] via-[#185fa8] to-[#0d9488]"
+          aria-hidden="true"
+        />
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#0b254d] to-[#185fa8] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Settings className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-[#0b1f44] tracking-tight">
+                Development / Admin Setup (Mock Environment)
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                Configure mock users, department approval mappings, sample GPS parts, and inspect
+                development email notification logs.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
-      {!isAdmin && (
-        <div className="flex items-start gap-2.5 p-3.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            <strong>Read-Only View:</strong> You are signed in as{' '}
-            <strong>{currentUser?.systemRole}</strong>. Sign in with an <strong>ADMIN</strong>{' '}
-            employee account (e.g. <code>EMP9001</code>) to modify mock mappings, users, or parts.
-          </span>
-        </div>
-      )}
-
       {banner && (
         <div
-          className={`p-3 rounded text-sm border ${
+          role={banner.type === 'err' ? 'alert' : 'status'}
+          className={`p-3.5 rounded-xl text-sm border shadow-sm ${
             banner.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-800'
@@ -254,13 +255,13 @@ export const AdminSetupPage: React.FC = () => {
       )}
 
       {/* Active Integration Adapters */}
-      <section className="bg-white rounded-xl border border-slate-200 shadow-card p-5">
+      <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] p-5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
           Active Pluggable Integration Adapters
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           {Object.entries(setup.adapters).map(([key, name]) => (
-            <div key={key} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+            <div key={key} className="p-3 rounded-lg bg-[#f8fbfe] border border-blue-200/80">
               <div className="font-semibold text-navy-900 uppercase">{key}</div>
               <div className="text-slate-600 mt-0.5">{name}</div>
             </div>
@@ -269,10 +270,12 @@ export const AdminSetupPage: React.FC = () => {
       </section>
 
       {/* Department Approval Mappings */}
-      <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-        <div className="px-5 py-3.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Department &amp; GPS Approval Mappings (Stages 1–5)</h3>
-          <span className="text-xs text-blue-200">
+      <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+        <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
+            Department &amp; GPS Approval Mappings (Stages 1–5)
+          </h3>
+          <span className="text-xs text-blue-100">
             Stages 1–2 use requester&apos;s dept; Stages 3–5 use GPS dept mapping
           </span>
         </div>
@@ -489,7 +492,7 @@ export const AdminSetupPage: React.FC = () => {
                         type="button"
                         disabled={!isAdmin}
                         onClick={() => handleSaveMapping(dept.id)}
-                        className="px-3 py-1.5 rounded bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold disabled:opacity-40"
+                        className="px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40"
                       >
                         Save
                       </button>
@@ -503,12 +506,12 @@ export const AdminSetupPage: React.FC = () => {
       </section>
 
       {/* Mock Users & Sample Parts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Mock Users */}
-        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-          <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center gap-2">
+        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center gap-2">
             <Users className="w-4 h-4" />
-            <h3 className="text-sm font-semibold">Mock Users ({setup.users.length})</h3>
+            <h3 className="text-sm font-bold tracking-tight">Mock Users ({setup.users.length})</h3>
           </div>
           <div className="p-4 space-y-4">
             <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
@@ -597,7 +600,7 @@ export const AdminSetupPage: React.FC = () => {
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-sm transition-all"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Mock User
                 </button>
@@ -607,10 +610,10 @@ export const AdminSetupPage: React.FC = () => {
         </section>
 
         {/* Sample Mock Parts */}
-        <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-          <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center gap-2">
+        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center gap-2">
             <Package className="w-4 h-4" />
-            <h3 className="text-sm font-semibold">
+            <h3 className="text-sm font-bold tracking-tight">
               Sample Mock GPS Part Catalog ({setup.mockParts.length})
             </h3>
           </div>
@@ -666,7 +669,7 @@ export const AdminSetupPage: React.FC = () => {
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-sm transition-all"
                 >
                   <Plus className="w-3.5 h-3.5" /> Save Sample Part
                 </button>
@@ -677,15 +680,15 @@ export const AdminSetupPage: React.FC = () => {
       </div>
 
       {/* Development Notification Logs & Email Preview */}
-      <section className="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-        <div className="px-5 py-3.5 bg-navy-900 text-white flex items-center justify-between">
+      <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+        <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Mail className="w-4 h-4" />
-            <h3 className="text-sm font-semibold">
+            <h3 className="text-sm font-bold tracking-tight">
               Development Notification Logs &amp; Email Preview ({notifications.length})
             </h3>
           </div>
-          <span className="text-xs text-blue-200">Mock Email Adapter — No Real Emails Sent</span>
+          <span className="text-xs text-blue-100">Mock Email Adapter — No Real Emails Sent</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">

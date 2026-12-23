@@ -113,3 +113,32 @@ export async function sendApprovalRequestPreview(
     messageBody
   });
 }
+
+/**
+ * Runs workflow notification tasks synchronously during automated tests so test assertions
+ * observe all logs deterministically, and dispatches them asynchronously in live server
+ * environments so submit/approve/reject HTTP requests return immediately instead of blocking
+ * on external SMTP handshakes or timeouts.
+ */
+export async function runNotificationTasks(tasks: Array<() => Promise<unknown>>): Promise<void> {
+  if (tasks.length === 0) return;
+
+  const isAutomatedTest = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+  const executeSequentially = async () => {
+    for (const task of tasks) {
+      try {
+        await task();
+      } catch (err) {
+        console.error('[Workflow Notification Error]', {
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
+  };
+
+  if (isAutomatedTest) {
+    await executeSequentially();
+  } else {
+    void executeSequentially();
+  }
+}

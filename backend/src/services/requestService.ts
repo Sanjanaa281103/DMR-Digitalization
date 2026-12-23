@@ -22,6 +22,7 @@ import { ChangeNoService } from './changeNoService';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
+  runNotificationTasks,
   sendApprovalRequestPreview
 } from './notificationHelper';
 import { buildPdfFilename, generateRequestPdfBuffer } from './pdfService';
@@ -966,42 +967,7 @@ export class RequestService {
       const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;
       const changeType = submitted.requestType ?? 'Change';
       const stage1Label = `Stage 1 — ${WORKFLOW_STAGES[0].stageName}`;
-
-      // 1. Submission confirmation to requester
       const linkInfo = buildRequestPreviewUrl(submitted.id);
-      await dispatchNotificationOnce(this.integrations, {
-        requestId: submitted.id,
-        changeNo: referenceNo,
-        stageNumber: 0,
-        eventType: 'SUBMISSION_CONFIRMATION',
-        recipientEmail: submitted.requesterPicEmail,
-        recipientName: actor.displayName,
-        subject: `DMR Request Submitted – ${changeType}`,
-        messageBody: [
-          `Hello ${actor.displayName},`,
-          '',
-          'Your DMR change request has been submitted and routed for approval.',
-          '',
-          `Requestor: ${actor.displayName}`,
-          `Department: ${dept.name}`,
-          `Change Type: ${changeType}`,
-          `Current Stage: ${stage1Label}`,
-          '',
-          `Open DMR Digitalization: ${linkInfo.url}`,
-          '',
-          'Thank you,',
-          'DMR Digitalization Team'
-        ].join('\n')
-      });
-
-      // 2. Approval request preview ONLY to Stage 1 approver (never to stages 2-5 before their stage is reached)
-      await sendApprovalRequestPreview(this.integrations, {
-        request: submitted,
-        stageNumber: 1,
-        stageName: WORKFLOW_STAGES[0].stageName,
-        approver: deptManagerUser,
-        previousApprovalStatus: `Submitted by ${actor.displayName} at ${nowIso}`
-      });
 
       await this.auditService.record({
         requestId: submitted.id,
@@ -1015,6 +981,43 @@ export class RequestService {
           requesterPicEmail: submitted.requesterPicEmail
         }
       });
+
+      // Dispatch submission confirmation & Stage 1 approval email without blocking the HTTP response in live runtime
+      await runNotificationTasks([
+        () =>
+          dispatchNotificationOnce(this.integrations, {
+            requestId: submitted.id,
+            changeNo: referenceNo,
+            stageNumber: 0,
+            eventType: 'SUBMISSION_CONFIRMATION',
+            recipientEmail: submitted.requesterPicEmail,
+            recipientName: actor.displayName,
+            subject: `DMR Request Submitted – ${changeType}`,
+            messageBody: [
+              `Hello ${actor.displayName},`,
+              '',
+              'Your DMR change request has been submitted and routed for approval.',
+              '',
+              `Requestor: ${actor.displayName}`,
+              `Department: ${dept.name}`,
+              `Change Type: ${changeType}`,
+              `Current Stage: ${stage1Label}`,
+              '',
+              `Open DMR Digitalization: ${linkInfo.url}`,
+              '',
+              'Thank you,',
+              'DMR Digitalization Team'
+            ].join('\n')
+          }),
+        () =>
+          sendApprovalRequestPreview(this.integrations, {
+            request: submitted,
+            stageNumber: 1,
+            stageName: WORKFLOW_STAGES[0].stageName,
+            approver: deptManagerUser,
+            previousApprovalStatus: `Submitted by ${actor.displayName} at ${nowIso}`
+          })
+      ]);
 
       return submitted;
       } finally {

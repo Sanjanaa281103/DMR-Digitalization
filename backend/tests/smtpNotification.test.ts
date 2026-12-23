@@ -679,4 +679,88 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       )
     ).toBe(true);
   });
+
+  it('does not block HTTP submit or approve responses on slow SMTP connections in non-test runtime', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(
+      async () =>
+        new Promise<{ messageId: string }>((resolve) => {
+          setTimeout(() => resolve({ messageId: '<delayed@office365>' }), 350);
+        })
+    );
+    const config = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+      SMTP_AUTH_METHOD: 'relay',
+      SMTP_TEST_MODE: 'true',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config,
+      transporter: { sendMail }
+    });
+    const integrations = createIntegrationRegistry(repo);
+    integrations.notifications = smtp;
+    const app = createApp(repo, integrations);
+
+    const reqToken = await activateAndGetToken(app, 'EMP1001', 'NonBlockReq1');
+    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'NonBlockMgr1');
+
+    const prevVitest = process.env.VITEST;
+    const prevNodeEnv = process.env.NODE_ENV;
+    delete process.env.VITEST;
+    process.env.NODE_ENV = 'development';
+
+    let reqId = '';
+    try {
+      const submitStart = Date.now();
+      const submitRes = await request(app)
+        .post('/api/requests/submit')
+        .set('Authorization', `Bearer ${reqToken}`)
+        .send({
+          requestType: 'Change',
+          locationDivision: 'GD',
+          line: 'Head',
+          operation: 'OP-10',
+          purpose: 'Non-blocking SMTP verification',
+          changingPoint: 'Stock revision',
+          items: [
+            {
+              gpsPartNumber: 'MOCK-GPS-001',
+              itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+              presentValue: '10 Nos',
+              proposedValue: '20 Nos'
+            }
+          ]
+        });
+      const submitElapsedMs = Date.now() - submitStart;
+      expect(submitRes.status).toBe(201);
+      expect(submitElapsedMs).toBeLessThan(250);
+      reqId = submitRes.body.request.id as string;
+
+      // Approve immediately without blocking on the two 350ms submission emails
+      const approveStart = Date.now();
+      const approveRes = await request(app)
+        .post(`/api/requests/${reqId}/approve`)
+        .set('Authorization', `Bearer ${mgrToken}`)
+        .send({ expectedStage: 1, comments: 'Instant approve response' });
+      const approveElapsedMs = Date.now() - approveStart;
+      expect(approveRes.status).toBe(200);
+      expect(approveRes.body.request.currentStage).toBe(2);
+      expect(approveElapsedMs).toBeLessThan(250);
+
+      // Wait for queued background emails to finish and verify all 4 were delivered & logged
+      await new Promise((r) => setTimeout(r, 950));
+      const logs = await repo.listNotifications({ requestId: reqId });
+      expect(logs.length).toBeGreaterThanOrEqual(4);
+      expect(logs.every((l) => l.status === 'SENT')).toBe(true);
+    } finally {
+      if (prevVitest !== undefined) process.env.VITEST = prevVitest;
+      if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
 });

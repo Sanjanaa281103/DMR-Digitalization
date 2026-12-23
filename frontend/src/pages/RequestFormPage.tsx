@@ -1,6 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Save, Send, AlertCircle, GitBranch, FileText, Lock } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Save,
+  Send,
+  AlertCircle,
+  CheckCircle2,
+  GitBranch,
+  FileText,
+  Loader2,
+  Lock,
+  X
+} from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
@@ -30,6 +41,7 @@ export const RequestFormPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
   const isEditingDraft = Boolean(id);
   const navigate = useNavigate();
+  const location = useLocation();
   const { currentUser } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -63,6 +75,13 @@ export const RequestFormPage: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const submitLockRef = useRef(false);
   const draftLockRef = useRef(false);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+
+  const scrollToErrorBanner = useCallback(() => {
+    requestAnimationFrame(() => {
+      errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }, []);
 
   const resetFormState = useCallback((deptId: string, email: string) => {
     setLoadedRequestStatus(null);
@@ -85,9 +104,9 @@ export const RequestFormPage: React.FC = () => {
 
   const isReadOnlyLocked = Boolean(
     id &&
-      loadedRequestStatus &&
-      loadedRequestStatus !== 'DRAFT' &&
-      loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
+    loadedRequestStatus &&
+    loadedRequestStatus !== 'DRAFT' &&
+    loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
   );
 
   useEffect(() => {
@@ -118,19 +137,23 @@ export const RequestFormPage: React.FC = () => {
           setRows(
             r.items.length > 0
               ? r.items.map((item) => ({
-                  id: item.id,
-                  slNo: item.slNo,
-                  gpsPartNumber: item.gpsPartNumber,
-                  itemDescriptionSpec: item.itemDescriptionSpec,
-                  presentValue: item.presentValue,
-                  proposedValue: item.proposedValue,
-                  remarks: item.remarks ?? ''
-                }))
+                id: item.id,
+                slNo: item.slNo,
+                gpsPartNumber: item.gpsPartNumber,
+                itemDescriptionSpec: item.itemDescriptionSpec,
+                presentValue: item.presentValue,
+                proposedValue: item.proposedValue,
+                remarks: item.remarks ?? ''
+              }))
               : [createEmptyRow()]
           );
+          const draftSaved = Boolean((location.state as { draftSaved?: boolean } | null)?.draftSaved);
           setDirty(false);
           setBannerError(null);
-          setBannerSuccess(null);
+          setBannerSuccess(draftSaved ? 'Draft saved successfully.' : null);
+          if (draftSaved) {
+            navigate(location.pathname, { replace: true, state: null });
+          }
           setFieldErrors({});
           setSubmitAttemptKey(generateIdempotencyKey());
         } else {
@@ -229,17 +252,16 @@ export const RequestFormPage: React.FC = () => {
       }
       setLoadedRequestStatus(saved.status);
       setDirty(false);
-      setBannerSuccess(
-        `Saved successfully (Reference ID: ${saved.id}). Official Change No. will be assigned after GPS TL/GL approval.`
-      );
+      setBannerSuccess('Draft saved successfully.');
       if (!id) {
-        navigate(`/requests/${saved.id}/edit`, { replace: true });
+        navigate(`/requests/${saved.id}/edit`, { replace: true, state: { draftSaved: true } });
       }
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
       }
       setBannerError(err instanceof Error ? err.message : 'Failed to save draft');
+      scrollToErrorBanner();
     } finally {
       draftLockRef.current = false;
       setSavingDraft(false);
@@ -254,6 +276,7 @@ export const RequestFormPage: React.FC = () => {
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors);
       setBannerError('Please resolve the highlighted mandatory and validation errors before submitting.');
+      scrollToErrorBanner();
       return;
     }
     setFieldErrors({});
@@ -294,6 +317,7 @@ export const RequestFormPage: React.FC = () => {
         setFieldErrors(err.fieldErrors);
       }
       setBannerError(err instanceof Error ? err.message : 'Submission failed');
+      scrollToErrorBanner();
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -329,17 +353,17 @@ export const RequestFormPage: React.FC = () => {
   const approvalChain = selectedDept?.approvalChainPreview ?? null;
   const hasIncompleteMapping = Boolean(
     selectedDept &&
-      (!approvalChain ||
-        !approvalChain.deptManagerName ||
-        approvalChain.deptManagerName === 'Unassigned' ||
-        !approvalChain.deptHodName ||
-        approvalChain.deptHodName === 'Unassigned' ||
-        !approvalChain.gpsTlGlName ||
-        approvalChain.gpsTlGlName === 'Unassigned' ||
-        !approvalChain.gpsDmName ||
-        approvalChain.gpsDmName === 'Unassigned' ||
-        !approvalChain.gpsHodName ||
-        approvalChain.gpsHodName === 'Unassigned')
+    (!approvalChain ||
+      !approvalChain.deptManagerName ||
+      approvalChain.deptManagerName === 'Unassigned' ||
+      !approvalChain.deptHodName ||
+      approvalChain.deptHodName === 'Unassigned' ||
+      !approvalChain.gpsTlGlName ||
+      approvalChain.gpsTlGlName === 'Unassigned' ||
+      !approvalChain.gpsDmName ||
+      approvalChain.gpsDmName === 'Unassigned' ||
+      !approvalChain.gpsHodName ||
+      approvalChain.gpsHodName === 'Unassigned')
   );
   const mappingUnavailableError =
     !loading && selectedDept && hasIncompleteMapping
@@ -381,11 +405,18 @@ export const RequestFormPage: React.FC = () => {
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-[#0b1f44] tracking-tight">
                 {isEditingDraft
-                  ? 'Edit Change Request'
+                  ? loadedRequestStatus === 'DRAFT'
+                    ? 'Edit Draft Change Request'
+                    : 'Edit Change Request'
                   : 'Create GPS Part Specification Change Request'}
               </h2>
             </div>
           </div>
+          {isEditingDraft && loadedRequestStatus === 'DRAFT' && (
+            <span className="inline-flex items-center px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
+              Draft — Editable
+            </span>
+          )}
         </div>
       </div>
 
@@ -411,7 +442,7 @@ export const RequestFormPage: React.FC = () => {
             {id && (
               <Link
                 to={`/requests/${id}`}
-                className="h-8 inline-flex items-center px-3 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs font-semibold transition-colors"
+                className="h-8 inline-flex items-center px-3 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150"
               >
                 View Request Details
               </Link>
@@ -428,17 +459,42 @@ export const RequestFormPage: React.FC = () => {
 
       {bannerError && (
         <div
+          ref={errorBannerRef}
           role="alert"
-          className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-[0_1px_4px_rgba(10,22,45,0.05)]"
+          className="flex items-start justify-between gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-[0_1px_4px_rgba(10,22,45,0.05)]"
         >
-          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-          <span>{bannerError}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <span>{bannerError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBannerError(null)}
+            aria-label="Dismiss error"
+            className="text-red-700 hover:text-red-900 p-0.5 rounded transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
       {bannerSuccess && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 shadow-[0_1px_4px_rgba(10,22,45,0.05)]">
-          {bannerSuccess}
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2.5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-900 shadow-[0_1px_4px_rgba(10,22,45,0.05)]"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{bannerSuccess}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBannerSuccess(null)}
+            aria-label="Dismiss notice"
+            className="text-emerald-700 hover:text-emerald-950 p-0.5 rounded transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -452,13 +508,13 @@ export const RequestFormPage: React.FC = () => {
       >
         {/* Specification Change Information */}
         <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                <FileText className="w-4 h-4" aria-hidden="true" />
               </div>
-              <h3 className="text-sm font-bold tracking-tight">
-                Specification Change Information
+              <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
+                1. Specification Change Information
               </h3>
             </div>
           </div>
@@ -506,12 +562,12 @@ export const RequestFormPage: React.FC = () => {
 
         {/* Final Section: Requester Department & PIC Email ID */}
         <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-3 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
+          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                <GitBranch className="w-4 h-4" aria-hidden="true" />
               </div>
-              <h3 className="text-sm font-bold tracking-tight">
+              <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
                 3. Requester Department &amp; Approval Routing
               </h3>
             </div>
@@ -537,11 +593,10 @@ export const RequestFormPage: React.FC = () => {
                   autoComplete="off"
                   value={departmentDisplayValue}
                   placeholder="Unavailable in authenticated employee profile"
-                  className={`w-full h-10 rounded-lg border px-3 text-sm placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-not-allowed focus:outline-none ${
-                    fieldErrors['requesterDeptId'] || deptProfileError
+                  className={`w-full h-10 rounded-lg border px-3 text-sm placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-not-allowed focus:outline-none ${fieldErrors['requesterDeptId'] || deptProfileError
                       ? 'border-red-500 bg-red-50 text-red-900'
                       : 'border-slate-200 bg-slate-50 text-slate-700'
-                  }`}
+                    }`}
                 />
                 {(fieldErrors['requesterDeptId'] || deptProfileError) && (
                   <p className="text-xs text-red-700 mt-1">
@@ -565,11 +620,10 @@ export const RequestFormPage: React.FC = () => {
                   autoComplete="off"
                   value={requesterPicEmail}
                   placeholder="Unavailable in authenticated employee profile"
-                  className={`w-full h-10 rounded-lg border px-3 text-sm placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-not-allowed focus:outline-none ${
-                    fieldErrors['requesterPicEmail'] || emailProfileError
+                  className={`w-full h-10 rounded-lg border px-3 text-sm placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-not-allowed focus:outline-none ${fieldErrors['requesterPicEmail'] || emailProfileError
                       ? 'border-red-500 bg-red-50 text-red-900'
                       : 'border-slate-200 bg-slate-50 text-slate-700'
-                  }`}
+                    }`}
                 />
                 {(fieldErrors['requesterPicEmail'] || emailProfileError) && (
                   <p className="text-xs text-red-700 mt-1">
@@ -604,7 +658,7 @@ export const RequestFormPage: React.FC = () => {
                       role: 'GPS Dept TL/GL',
                       names:
                         selectedDept.approvalChainPreview.gpsTlGlNames &&
-                        selectedDept.approvalChainPreview.gpsTlGlNames.length > 0
+                          selectedDept.approvalChainPreview.gpsTlGlNames.length > 0
                           ? selectedDept.approvalChainPreview.gpsTlGlNames
                           : [selectedDept.approvalChainPreview.gpsTlGlName],
                       policy: selectedDept.approvalChainPreview.stage3Policy ?? 'ANY_ONE'
@@ -620,7 +674,7 @@ export const RequestFormPage: React.FC = () => {
                       role: 'GPS Manager/HOD',
                       names:
                         selectedDept.approvalChainPreview.gpsHodNames &&
-                        selectedDept.approvalChainPreview.gpsHodNames.length > 0
+                          selectedDept.approvalChainPreview.gpsHodNames.length > 0
                           ? selectedDept.approvalChainPreview.gpsHodNames
                           : [selectedDept.approvalChainPreview.gpsHodName],
                       policy: selectedDept.approvalChainPreview.stage5Policy ?? 'ANY_ONE'
@@ -628,9 +682,8 @@ export const RequestFormPage: React.FC = () => {
                   ].map((item) => {
                     const hasMultiple = item.names.length > 1;
                     const primaryText = hasMultiple
-                      ? `${item.names.length} Eligible (${
-                          item.policy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'
-                        })`
+                      ? `${item.names.length} Eligible (${item.policy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'
+                      })`
                       : item.names[0];
                     const secondaryText = hasMultiple ? item.names.join(', ') : item.role;
 
@@ -642,14 +695,12 @@ export const RequestFormPage: React.FC = () => {
                             ? `${item.role} — Eligible: ${item.names.join(', ')}`
                             : `${item.role}: ${item.names[0]}`
                         }
-                        className={`bg-white rounded-lg border border-blue-200/80 border-t-2 p-2.5 shadow-sm hover:border-blue-300 transition-colors ${
-                          item.step === 5 ? 'border-t-emerald-600' : 'border-t-[#185fa8]'
-                        }`}
+                        className={`bg-white rounded-lg border border-blue-200/80 border-t-2 p-2.5 shadow-sm hover:border-blue-300 transition-colors ${item.step === 5 ? 'border-t-emerald-600' : 'border-t-[#185fa8]'
+                          }`}
                       >
                         <div
-                          className={`text-[10px] font-bold uppercase tracking-wider ${
-                            item.step === 5 ? 'text-emerald-700' : 'text-[#185fa8]'
-                          }`}
+                          className={`text-[10px] font-bold uppercase tracking-wider ${item.step === 5 ? 'text-emerald-700' : 'text-[#185fa8]'
+                            }`}
                         >
                           Stage {item.step}
                         </div>
@@ -692,13 +743,22 @@ export const RequestFormPage: React.FC = () => {
           </button>
 
           <div className="flex flex-wrap items-center gap-3">
+            {bannerError && Object.keys(fieldErrors).length > 0 && (
+              <span className="text-xs font-medium text-red-700">
+                Please resolve the highlighted required fields above.
+              </span>
+            )}
             <button
               type="button"
               onClick={handleSaveDraft}
               disabled={savingDraft || submitting || isReadOnlyLocked}
               className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg border border-blue-300 bg-[#f0f6fd] hover:bg-[#e2eefb] hover:border-blue-400 text-[#0f4c81] text-xs sm:text-sm font-semibold shadow-sm transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Save className="w-4 h-4 shrink-0" />
+              {savingDraft ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4 shrink-0" />
+              )}
               {savingDraft ? 'Saving Draft...' : 'Save as Draft'}
             </button>
 
@@ -707,7 +767,11 @@ export const RequestFormPage: React.FC = () => {
               disabled={savingDraft || submitting || isReadOnlyLocked}
               className="h-9 inline-flex items-center gap-1.5 px-5 rounded-lg bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] hover:from-[#0d3f6b] hover:via-[#12548f] hover:to-[#0b7c72] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Send className="w-4 h-4 shrink-0" />
+              {submitting ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4 shrink-0" />
+              )}
               {submitting ? 'Submitting...' : 'Submit Request'}
             </button>
           </div>
@@ -718,16 +782,13 @@ export const RequestFormPage: React.FC = () => {
       <ConfirmModal
         open={confirmSubmitOpen}
         title="Confirm Change Request Submission"
-        description={`Submit this GPS Part Specification Change Request with ${rows.length} Change Point row(s)? Once submitted, it will enter the sequential approval workflow starting at Stage 1 (Requester's Department Manager).`}
+        description="Upon submission, the request will be sent to the Department Manager for the first-level approval."
         confirmLabel="Confirm & Submit"
         loading={submitting}
         onConfirm={handleConfirmSubmit}
         onCancel={() => setConfirmSubmitOpen(false)}
       >
-        <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs space-y-1 text-slate-700">
-          <div>
-            <strong>Changing Point:</strong> {changingPoint}
-          </div>
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs space-y-1.5 text-slate-700">
           <div>
             <strong>Department:</strong> {selectedDept?.name ?? requesterDeptId}
           </div>

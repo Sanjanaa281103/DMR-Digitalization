@@ -15,8 +15,8 @@ import {
   ShieldCheck,
   XCircle
 } from 'lucide-react';
-import { getRequestTypeConfig, RequestListTable } from '../components/RequestListTable';
-import { formatChangeNoDisplay, RequestStatusBadge } from '../components/StatusBadge';
+import { ApprovalQueueTable } from '../components/ApprovalQueueTable';
+import { RequestListTable } from '../components/RequestListTable';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest, DashboardSummary } from '../types';
@@ -136,9 +136,20 @@ export const DashboardPage: React.FC = () => {
     return (
       <div
         role="alert"
-        className="bg-red-50 border border-red-200 rounded-xl p-5 text-sm text-red-800 shadow-card"
+        className="flex flex-wrap items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-xl p-5 text-sm text-red-800 shadow-card"
       >
-        {error || 'Unable to load dashboard.'}
+        <span className="flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          {error || 'Unable to load dashboard.'}
+        </span>
+        <button
+          type="button"
+          onClick={() => loadDashboard(appliedFromDate, appliedToDate, true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100/60 transition-colors shrink-0"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Retry
+        </button>
       </div>
     );
   }
@@ -422,7 +433,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="submit"
               disabled={refreshing}
-              className="h-9 px-3.5 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
+              className="h-9 px-3.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs sm:text-sm font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 disabled:opacity-50"
             >
               {refreshing ? 'Applying...' : 'Apply'}
             </button>
@@ -514,7 +525,7 @@ export const DashboardPage: React.FC = () => {
             </div>
             <Link
               to="/approval-inbox"
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center gap-1.5 transition-colors"
+              className="w-[116px] py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
             >
               Open Inbox <ArrowRight className="w-3.5 h-3.5" />
             </Link>
@@ -529,106 +540,7 @@ export const DashboardPage: React.FC = () => {
               </span>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] table-fixed divide-y divide-slate-200 text-sm">
-                <colgroup>
-                  <col className="w-[21%]" />
-                  <col className="w-[12.5%]" />
-                  <col className="w-[18.5%]" />
-                  <col className="w-[8%]" />
-                  <col className="w-[25%]" />
-                  <col className="w-[15%]" />
-                </colgroup>
-                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-xs uppercase tracking-wider border-b border-[#D2E4EE]">
-                  <tr>
-                    <th className="pl-5 pr-3 py-3.5 align-middle text-left font-bold whitespace-nowrap">
-                      Change No.
-                    </th>
-                    <th className="px-3 py-3.5 align-middle text-center font-bold whitespace-nowrap">
-                      Request Type
-                    </th>
-                    <th className="px-3.5 py-3.5 align-middle text-left font-bold whitespace-nowrap">
-                      Department
-                    </th>
-                    <th className="px-2.5 py-3.5 align-middle text-center font-bold whitespace-nowrap">
-                      Items
-                    </th>
-                    <th className="px-3.5 py-3.5 align-middle text-left font-bold whitespace-nowrap">
-                      Status
-                    </th>
-                    <th className="pl-3 pr-5 py-3.5 align-middle text-right font-bold whitespace-nowrap">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/80 bg-white">
-                  {data.pendingApprovals.map((req) => {
-                    const typeCfg = getRequestTypeConfig(req.requestType);
-                    const changeNoDisplay = formatChangeNoDisplay(req.status, req.changeNo);
-                    return (
-                      <tr
-                        key={req.id}
-                        className="bg-white hover:bg-slate-50/80 transition-colors"
-                      >
-                        <td className="pl-5 pr-3 py-3.5 align-middle whitespace-nowrap truncate">
-                          <Link
-                            to={`/requests/${req.id}`}
-                            className="inline-block max-w-full truncate align-middle text-navy-900 hover:text-[#185fa8] hover:underline"
-                            title={changeNoDisplay}
-                          >
-                            {req.changeNo ? (
-                              <span className="font-mono text-[13px] font-bold">{req.changeNo}</span>
-                            ) : (
-                              <span className="font-sans text-xs font-medium text-slate-500">
-                                {changeNoDisplay}
-                              </span>
-                            )}
-                          </Link>
-                        </td>
-                        <td className="px-3 py-3.5 align-middle text-center whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeCfg.pillClasses}`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${typeCfg.dotClasses}`}
-                              aria-hidden="true"
-                            />
-                            {req.requestType || '—'}
-                          </span>
-                        </td>
-                        <td
-                          className="px-3.5 py-3.5 align-middle text-[13px] text-slate-800 font-medium whitespace-nowrap truncate"
-                          title={req.requesterDepartmentName}
-                        >
-                          {req.requesterDepartmentName}
-                        </td>
-                        <td className="px-2.5 py-3.5 align-middle text-center whitespace-nowrap">
-                          <span className="inline-flex items-center justify-center min-w-[30px] h-6 px-2 rounded-md bg-slate-100 border border-slate-200/80 text-xs font-bold text-navy-900 tabular-nums">
-                            {req.items.length}
-                          </span>
-                        </td>
-                        <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
-                          <RequestStatusBadge
-                            status={req.status}
-                            currentStage={req.currentStage}
-                            approvalStages={req.approvalStages}
-                          />
-                        </td>
-                        <td className="pl-3 pr-5 py-3.5 align-middle text-right whitespace-nowrap">
-                          <Link
-                            to={`/requests/${req.id}`}
-                            className="h-7 px-3 inline-flex items-center justify-center gap-1 rounded-md bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs font-semibold shadow-sm transition-colors"
-                          >
-                            {isGpsTlGl ? 'Review & Decide' : 'Review & Act'}
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <ApprovalQueueTable requests={data.pendingApprovals} />
           )}
         </section>
       )}
@@ -653,7 +565,7 @@ export const DashboardPage: React.FC = () => {
           </div>
           <Link
             to={buildFilteredLink(canCreateRequest ? '/my-requests' : '/requests')}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center gap-1.5 transition-colors"
+            className="w-[116px] py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
           >
             View All <ArrowRight className="w-3.5 h-3.5" />
           </Link>

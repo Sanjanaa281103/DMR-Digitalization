@@ -256,10 +256,11 @@ export const ApprovalProgressTracker: React.FC<{
           return (
             <React.Fragment key={dot.stageNumber}>
               <span
+                role="img"
                 tabIndex={0}
                 title={tooltip}
                 aria-label={tooltip}
-                className={`w-3 h-3 rounded-full border shrink-0 cursor-help transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-navy-500 ${dotClasses}`}
+                className={`w-3 h-3 rounded-full border shrink-0 cursor-help transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f4c81] ${dotClasses}`}
               />
               {idx < dots.length - 1 && (
                 <span

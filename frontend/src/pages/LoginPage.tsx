@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
   Building2,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   ShieldCheck,
@@ -31,10 +34,10 @@ interface AuthStatusResponse {
 }
 
 const INPUT_BASE =
-  'w-full h-[42px] rounded-lg border text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white';
+  'w-full h-[42px] rounded-lg border text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-[#1565a8]/20 focus:border-[#1565a8] focus:bg-white';
 
 const PRIMARY_BTN =
-  'w-full h-[46px] inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-[#185fa8] hover:bg-[#134e8b] active:bg-[#0f4074] text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed';
+  'w-full h-[46px] inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-sm font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const LoginPage: React.FC = () => {
   const { currentUser, loginWithCredentials, activateAccount, logout } = useAuth();
@@ -349,18 +352,20 @@ export const LoginPage: React.FC = () => {
           {error && (
             <div
               role="alert"
-              className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 leading-snug"
+              className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 leading-snug"
             >
-              {error}
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
             </div>
           )}
 
           {infoMessage && (
             <div
               role="status"
-              className="p-3 rounded-lg bg-blue-50/80 border border-blue-200 text-xs text-navy-900 leading-relaxed"
+              className="flex items-start gap-2 p-3 rounded-lg bg-blue-50/80 border border-blue-200 text-xs text-navy-900 leading-relaxed"
             >
-              {infoMessage}
+              <Info className="w-4 h-4 text-[#185fa8] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{infoMessage}</span>
             </div>
           )}
 
@@ -408,7 +413,8 @@ export const LoginPage: React.FC = () => {
                       Employee Sign In
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Enter your Employee ID and password to access the portal.                   </p>
+                      Enter your Employee ID and password to access the portal.
+                    </p>
                   </div>
 
                   <div>
@@ -495,6 +501,7 @@ export const LoginPage: React.FC = () => {
                   </div>
 
                   <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
+                    {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                     {submitting ? 'Signing In...' : 'Sign In'}
                   </button>
 
@@ -689,7 +696,11 @@ export const LoginPage: React.FC = () => {
                   </div>
 
                   <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
-                    <ShieldCheck className="w-4 h-4" />
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4" />
+                    )}
                     {submitting ? 'Activating Account...' : 'Activate Account & Sign In'}
                   </button>
 
@@ -744,7 +755,11 @@ export const LoginPage: React.FC = () => {
                   </div>
 
                   <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
-                    <Mail className="w-4 h-4" />
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Mail className="w-4 h-4" />
+                    )}
                     {submitting ? 'Generating...' : 'Send Reset Verification'}
                   </button>
 
@@ -950,7 +965,11 @@ export const LoginPage: React.FC = () => {
                   </div>
 
                   <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
-                    <KeyRound className="w-4 h-4" />
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <KeyRound className="w-4 h-4" />
+                    )}
                     {submitting ? 'Resetting Password...' : 'Reset Password'}
                   </button>
 

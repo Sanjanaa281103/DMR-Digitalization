@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, Search, FolderKanban, RotateCcw } from 'lucide-react';
+import { AlertCircle, Search, FolderKanban, RotateCcw, X } from 'lucide-react';
 import { RequestListTable } from '../components/RequestListTable';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
@@ -142,11 +142,27 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
             />
             <input
               type="text"
+              aria-label="Search requests"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by Change No., part number, or changing point..."
-              className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
+              className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8] hover:border-slate-400"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearch('');
+                  if (appliedSearch) {
+                    setAppliedSearch('');
+                  }
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <select
@@ -194,7 +210,7 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
 
           <button
             type="submit"
-            className="h-9 px-4 rounded-lg bg-[#185fa8] hover:bg-[#0f4c81] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors shrink-0"
+            className="h-9 px-4 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs sm:text-sm font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 shrink-0"
           >
             Apply
           </button>
@@ -222,9 +238,20 @@ export const MyRequestsPage: React.FC<{ listMode?: 'all' }> = ({ listMode }) => 
       {error && (
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
+          className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 shadow-sm"
         >
-          {error}
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            {error}
+          </span>
+          <button
+            type="button"
+            onClick={fetchRequests}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100/60 transition-colors shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Retry
+          </button>
         </div>
       )}
 
