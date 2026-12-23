@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, Search, ChevronDown, Table2, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, Search, ChevronDown, Table2, RotateCcw, Check } from 'lucide-react';
 import { partCatalogService } from '../services/partCatalogService';
 import { ChangePointRow, PartCatalogItem } from '../types';
 
@@ -22,6 +22,9 @@ interface PartComboboxProps {
 }
 
 const MAX_RENDERED_PART_OPTIONS = 100;
+const DROPDOWN_MAX_HEIGHT_PX = 300;
+const DROPDOWN_GAP_PX = 4;
+const VIEWPORT_PADDING_PX = 12;
 
 const PartCombobox: React.FC<PartComboboxProps> = ({
   rowIndex,
@@ -36,7 +39,9 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputBoxRef = useRef<HTMLDivElement>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     setQuery(value);
@@ -56,23 +61,42 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
   const visibleParts = filtered.slice(0, MAX_RENDERED_PART_OPTIONS);
 
   const updatePosition = useCallback(() => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const desiredWidth = Math.min(Math.max(rect.width, 340), Math.max(260, window.innerWidth - 24));
-    const maxLeft = Math.max(12, window.innerWidth - desiredWidth - 12);
-    const left = Math.min(Math.max(12, rect.left), maxLeft);
-    const spaceBelow = window.innerHeight - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
-    const openUpward = spaceBelow < 210 && spaceAbove > spaceBelow;
+    const anchor = inputBoxRef.current ?? containerRef.current;
+    if (!anchor) return;
+
+    const rect = anchor.getBoundingClientRect();
+    // Hide cleanly if scrolled off-screen vertically or horizontally inside a scroll container
+    if (
+      rect.width <= 0 ||
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right <= 0 ||
+      rect.left >= window.innerWidth
+    ) {
+      setOpen(false);
+      return;
+    }
+
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - VIEWPORT_PADDING_PX - DROPDOWN_GAP_PX);
+    const spaceAbove = Math.max(0, rect.top - VIEWPORT_PADDING_PX - DROPDOWN_GAP_PX);
+    const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const availableSpace = openUpward ? spaceAbove : spaceBelow;
+    const maxHeight = Math.min(DROPDOWN_MAX_HEIGHT_PX, Math.max(120, Math.floor(availableSpace)));
+
+    // Align directly with the GPS Part Number input box width & left edge
+    const clampedWidth = Math.min(rect.width, Math.max(140, window.innerWidth - VIEWPORT_PADDING_PX * 2));
+    const maxLeft = Math.max(VIEWPORT_PADDING_PX, window.innerWidth - clampedWidth - VIEWPORT_PADDING_PX);
+    const left = Math.min(Math.max(VIEWPORT_PADDING_PX, rect.left), maxLeft);
 
     setDropdownStyle({
       position: 'fixed',
       left,
-      width: desiredWidth,
-      zIndex: 60,
+      width: clampedWidth,
+      maxHeight,
+      zIndex: 45,
       ...(openUpward
-        ? { bottom: window.innerHeight - rect.top + 4 }
-        : { top: rect.bottom + 4 })
+        ? { bottom: window.innerHeight - rect.top + DROPDOWN_GAP_PX }
+        : { top: rect.bottom + DROPDOWN_GAP_PX })
     });
   }, []);
 
@@ -107,8 +131,18 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
   }, [value]);
 
   useEffect(() => {
-    setActiveIndex(0);
+    if (!open) return;
+    const selectedIdx = value ? visibleParts.findIndex((p) => p.gpsPartNumber === value) : -1;
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
   }, [trimmed, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = optionRefs.current[activeIndex];
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, open]);
 
   const handleSelectOption = (partNumber: string) => {
     setQuery(partNumber);
@@ -125,11 +159,17 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
       }
       return;
     }
+    if (e.key === 'Tab') {
+      if (open) {
+        setOpen(false);
+        setQuery(value);
+      }
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) {
         setOpen(true);
-        setActiveIndex(0);
       } else if (visibleParts.length > 0) {
         setActiveIndex((prev) => Math.min(prev + 1, visibleParts.length - 1));
       }
@@ -158,54 +198,66 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
       ref={listboxRef}
       id={listboxId}
       role="listbox"
+      aria-label={`Row ${rowIndex + 1} GPS Part Number options`}
       style={dropdownStyle ?? undefined}
       className={`${
-        dropdownStyle ? '' : 'mt-1 w-full'
-      } max-h-56 overflow-y-auto rounded-xl border border-blue-200 bg-white shadow-[0_12px_32px_-8px_rgba(15,39,68,0.22)] text-xs divide-y divide-slate-100`}
+        dropdownStyle ? '' : 'absolute left-0 right-0 mt-1 max-h-[300px] z-40'
+      } overflow-y-auto overscroll-contain rounded-lg border border-blue-200 bg-white shadow-[0_12px_28px_-6px_rgba(15,39,68,0.2)] text-xs divide-y divide-slate-100`}
     >
       {loadingCatalog ? (
-        <li className="px-3.5 py-2.5 text-slate-500">Loading Part Master catalog...</li>
+        <li className="px-3 py-3 text-slate-500">Loading Part Master catalog...</li>
       ) : visibleParts.length === 0 ? (
-        <li className="px-3.5 py-2.5 text-slate-500">No matching parts in Part Master</li>
+        <li className="px-3 py-3 text-slate-500">No matching parts in Part Master</li>
       ) : (
         <>
           {visibleParts.map((part, idx) => {
             const isHighlighted = idx === activeIndex;
             const isSelected = part.gpsPartNumber === value;
+            const tag = part.location || part.category;
             return (
               <li key={part.gpsPartNumber} role="option" aria-selected={isSelected}>
                 <button
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     handleSelectOption(part.gpsPartNumber);
                   }}
-                  className={`w-full text-left px-3.5 py-2 transition-colors ${
+                  className={`w-full text-left px-2.5 py-2.5 transition-colors border-l-[3px] ${
                     isSelected
-                      ? 'bg-blue-50 font-semibold text-navy-900'
+                      ? 'bg-[#eef5fe] border-l-[#1565a8] text-navy-900'
                       : isHighlighted
-                      ? 'bg-slate-100'
-                      : 'hover:bg-slate-50'
+                      ? 'bg-slate-100 border-l-transparent'
+                      : 'border-l-transparent hover:bg-[#f4f8fe]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-navy-900">
+                  <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
+                    <span className="font-mono text-[11.5px] font-bold text-navy-900 break-all leading-tight">
                       {part.gpsPartNumber}
                     </span>
-                    <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
-                      {part.location || part.category}
-                    </span>
+                    <div className="flex items-center gap-1 ml-auto shrink-0">
+                      {tag && (
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 max-w-[68px] truncate">
+                          {tag}
+                        </span>
+                      )}
+                      {isSelected && (
+                        <Check className="w-3.5 h-3.5 text-[#1565a8] shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-600 truncate mt-0.5">
-                    {part.descriptionSpec}
+                  <div className="text-[11.5px] text-slate-600 leading-snug whitespace-normal break-words mt-1">
+                    {part.descriptionSpec || '—'}
                   </div>
                 </button>
               </li>
             );
           })}
           {filtered.length > MAX_RENDERED_PART_OPTIONS && (
-            <li className="px-3.5 py-1.5 text-[11px] text-slate-500 bg-slate-50">
+            <li className="px-3 py-2 text-[11px] text-slate-500 bg-slate-50">
               Showing first {MAX_RENDERED_PART_OPTIONS} of {filtered.length} matching parts —
               type to narrow results
             </li>
@@ -217,7 +269,7 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
 
   return (
     <div ref={containerRef} className="relative">
-      <div className="relative flex items-center">
+      <div ref={inputBoxRef} className="relative flex items-center">
         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none" />
         <input
           type="text"
@@ -229,6 +281,7 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
           aria-label={`Row ${rowIndex + 1} GPS Part Number`}
           value={query}
           onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onKeyDown={handleKeyDown}
           onChange={(e) => {
             const next = e.target.value;
@@ -246,6 +299,7 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
         <button
           type="button"
           tabIndex={-1}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => setOpen((prev) => !prev)}
           aria-label={`Toggle part list for row ${rowIndex + 1}`}
           className="absolute right-1.5 text-slate-400 hover:text-navy-800"
