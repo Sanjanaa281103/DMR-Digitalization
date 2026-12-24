@@ -730,18 +730,56 @@ export class RequestService {
       }
 
       const requesterMapping = await this.integrations.approvalMapping.getMappingForDepartment(dept.id);
-      if (!requesterMapping) {
+      const allDepts = await this.integrations.directory.listDepartments();
+      const gpsDept = allDepts.find((d) => d.isGpsDepartment) ?? dept;
+      const gpsMapping = await this.integrations.approvalMapping.getMappingForDepartment(gpsDept.id);
+
+      const hasExplicitStageApprovers = data.stageApprovers !== undefined;
+      const selectedStageApprovers = data.stageApprovers ?? {};
+
+      const resolveSelectedEmployee = async (
+        stageKey: '1' | '2' | '3' | '4' | '5'
+      ): Promise<UserWithDepartment | null> => {
+        const code = selectedStageApprovers[stageKey]?.trim();
+        if (!code) return null;
+        const resolved = await this.integrations.directory.getUserByEmployeeCode(code);
+        if (!resolved || !resolved.isActive) {
+          throw new AppError(
+            400,
+            `Selected approver "${code}" for Stage ${stageKey} was not found or is inactive.`,
+            'VALIDATION_ERROR',
+            { [`stageApprovers.${stageKey}`]: `Select a valid active employee for Stage ${stageKey}.` }
+          );
+        }
+        return resolved;
+      };
+
+      const [selectedS1, selectedS2, selectedS3, selectedS4, selectedS5] = await Promise.all([
+        resolveSelectedEmployee('1'),
+        resolveSelectedEmployee('2'),
+        resolveSelectedEmployee('3'),
+        resolveSelectedEmployee('4'),
+        resolveSelectedEmployee('5')
+      ]);
+
+      if (hasExplicitStageApprovers && !selectedS1) {
         throw new AppError(
           400,
-          `No approved department-to-approver mapping found for "${dept.name}". Configure it in Development/Admin Setup.`,
+          'Please select a Stage 1 approver before submitting.',
+          'VALIDATION_ERROR',
+          { 'stageApprovers.1': 'Please select a Stage 1 approver before submitting.' }
+        );
+      }
+
+      if (!hasExplicitStageApprovers && !selectedS1 && !requesterMapping) {
+        throw new AppError(
+          400,
+          `No approved department-to-approver mapping found for "${dept.name}". Select a Stage 1 approver or configure the mapping in Development/Admin Setup.`,
           'MISSING_APPROVAL_MAPPING'
         );
       }
 
-      const allDepts = await this.integrations.directory.listDepartments();
-      const gpsDept = allDepts.find((d) => d.isGpsDepartment) ?? dept;
-      const gpsMapping = await this.integrations.approvalMapping.getMappingForDepartment(gpsDept.id);
-      if (!gpsMapping) {
+      if (!hasExplicitStageApprovers && requesterMapping && !gpsMapping) {
         throw new AppError(
           400,
           `No GPS department approval mapping found for "${gpsDept.name}". Configure it in Development/Admin Setup.`,
@@ -749,27 +787,70 @@ export class RequestService {
         );
       }
 
-      const stage3Ids = resolveMappingStageApproverIds(gpsMapping, 3);
-      const stage5Ids = resolveMappingStageApproverIds(gpsMapping, 5);
-      const stage3Policy = gpsMapping.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
-      const stage5Policy = gpsMapping.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
+      const stage3Ids = selectedS3
+        ? [selectedS3.id]
+        : !hasExplicitStageApprovers && gpsMapping
+        ? resolveMappingStageApproverIds(gpsMapping, 3)
+        : [];
+      const stage5Ids = selectedS5
+        ? [selectedS5.id]
+        : !hasExplicitStageApprovers && gpsMapping
+        ? resolveMappingStageApproverIds(gpsMapping, 5)
+        : [];
+      const stage3Policy =
+        selectedS3 || hasExplicitStageApprovers
+          ? 'ANY_ONE'
+          : gpsMapping?.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+      const stage5Policy =
+        selectedS5 || hasExplicitStageApprovers
+          ? 'ANY_ONE'
+          : gpsMapping?.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
 
-      const [deptManagerUser, deptHodUser, gpsTlGlUsers, gpsDmUser, gpsHodUsers] = await Promise.all([
-        this.integrations.directory.getUserById(requesterMapping.deptManagerId),
-        this.integrations.directory.getUserById(requesterMapping.deptHodId),
-        Promise.all(stage3Ids.map((uid) => this.integrations.directory.getUserById(uid))),
-        this.integrations.directory.getUserById(gpsMapping.gpsDmId),
-        Promise.all(stage5Ids.map((uid) => this.integrations.directory.getUserById(uid)))
-      ]);
+      const stage1User =
+        selectedS1 ??
+        (!hasExplicitStageApprovers && requesterMapping
+          ? await this.integrations.directory.getUserById(requesterMapping.deptManagerId)
+          : null);
+      const stage2User =
+        selectedS2 ??
+        (!hasExplicitStageApprovers && requesterMapping
+          ? await this.integrations.directory.getUserById(requesterMapping.deptHodId)
+          : null);
+      const gpsTlGlUsers = selectedS3
+        ? [selectedS3]
+        : !hasExplicitStageApprovers && gpsMapping
+        ? await Promise.all(stage3Ids.map((uid) => this.integrations.directory.getUserById(uid)))
+        : [];
+      const gpsDmUser =
+        selectedS4 ??
+        (!hasExplicitStageApprovers && gpsMapping
+          ? await this.integrations.directory.getUserById(gpsMapping.gpsDmId)
+          : null);
+      const gpsHodUsers = selectedS5
+        ? [selectedS5]
+        : !hasExplicitStageApprovers && gpsMapping
+        ? await Promise.all(stage5Ids.map((uid) => this.integrations.directory.getUserById(uid)))
+        : [];
+
+      if (!stage1User?.isActive) {
+        throw new AppError(
+          400,
+          'Stage 1 approver is inactive or missing.',
+          'INVALID_APPROVAL_MAPPING',
+          { 'stageApprovers.1': 'Select an active employee for Stage 1.' }
+        );
+      }
 
       if (
-        !deptManagerUser?.isActive ||
-        !deptHodUser?.isActive ||
-        !gpsDmUser?.isActive ||
-        gpsTlGlUsers.length === 0 ||
-        gpsTlGlUsers.some((u) => !u?.isActive) ||
-        gpsHodUsers.length === 0 ||
-        gpsHodUsers.some((u) => !u?.isActive)
+        !hasExplicitStageApprovers &&
+        ((requesterMapping && !selectedS2 && !stage2User?.isActive) ||
+          (gpsMapping && !selectedS4 && !gpsDmUser?.isActive) ||
+          (gpsMapping &&
+            !selectedS3 &&
+            (gpsTlGlUsers.length === 0 || gpsTlGlUsers.some((u) => !u?.isActive))) ||
+          (gpsMapping &&
+            !selectedS5 &&
+            (gpsHodUsers.length === 0 || gpsHodUsers.some((u) => !u?.isActive))))
       ) {
         throw new AppError(
           400,
@@ -777,6 +858,8 @@ export class RequestService {
           'INVALID_APPROVAL_MAPPING'
         );
       }
+
+      const deptManagerUser = stage1User;
 
       const nowIso = new Date().toISOString();
       const itemFieldErrors: Record<string, string> = {};
@@ -824,8 +907,8 @@ export class RequestService {
           stageNumber: 1,
           stageName: WORKFLOW_STAGES[0].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[0].expectedRoleLabel,
-          assignedApproverId: requesterMapping.deptManagerId,
-          assignedApproverIds: [requesterMapping.deptManagerId],
+          assignedApproverId: stage1User.id,
+          assignedApproverIds: [stage1User.id],
           approvalPolicy: 'ANY_ONE',
           stageApprovals: [],
           status: 'PENDING',
@@ -840,8 +923,8 @@ export class RequestService {
           stageNumber: 2,
           stageName: WORKFLOW_STAGES[1].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[1].expectedRoleLabel,
-          assignedApproverId: requesterMapping.deptHodId,
-          assignedApproverIds: [requesterMapping.deptHodId],
+          assignedApproverId: stage2User?.id ?? null,
+          assignedApproverIds: stage2User ? [stage2User.id] : [],
           approvalPolicy: 'ANY_ONE',
           stageApprovals: [],
           status: 'WAITING',
@@ -856,7 +939,7 @@ export class RequestService {
           stageNumber: 3,
           stageName: WORKFLOW_STAGES[2].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[2].expectedRoleLabel,
-          assignedApproverId: stage3Ids[0],
+          assignedApproverId: stage3Ids[0] ?? null,
           assignedApproverIds: stage3Ids,
           approvalPolicy: stage3Policy,
           stageApprovals: [],
@@ -872,8 +955,8 @@ export class RequestService {
           stageNumber: 4,
           stageName: WORKFLOW_STAGES[3].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[3].expectedRoleLabel,
-          assignedApproverId: gpsMapping.gpsDmId,
-          assignedApproverIds: [gpsMapping.gpsDmId],
+          assignedApproverId: gpsDmUser?.id ?? null,
+          assignedApproverIds: gpsDmUser ? [gpsDmUser.id] : [],
           approvalPolicy: 'ANY_ONE',
           stageApprovals: [],
           status: 'WAITING',
@@ -888,7 +971,7 @@ export class RequestService {
           stageNumber: 5,
           stageName: WORKFLOW_STAGES[4].stageName,
           expectedRoleLabel: WORKFLOW_STAGES[4].expectedRoleLabel,
-          assignedApproverId: stage5Ids[0],
+          assignedApproverId: stage5Ids[0] ?? null,
           assignedApproverIds: stage5Ids,
           approvalPolicy: stage5Policy,
           stageApprovals: [],
@@ -965,7 +1048,6 @@ export class RequestService {
       }
 
       const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;
-      const changeType = submitted.requestType ?? 'Change';
       const linkInfo = buildRequestPreviewUrl(submitted.id);
 
       await this.auditService.record({
@@ -991,16 +1073,18 @@ export class RequestService {
             eventType: 'SUBMISSION_CONFIRMATION',
             recipientEmail: submitted.requesterPicEmail,
             recipientName: actor.displayName,
-            subject: `DMR Request Submitted – ${changeType}`,
+            subject: 'DMR Request Submitted',
             messageBody: [
               `Hello ${actor.displayName},`,
               '',
-              'Your DMR change request has been submitted and routed for approval.',
+              'Your DMR change request has been submitted and is pending review.',
+              '',
+              'Please open the application using the link below to view the request status.',
               '',
               `Open DMR Digitalization: ${linkInfo.url}`,
               '',
               'Thank you,',
-              'IS Digitalization'
+              'IS DIGITALISATION'
             ].join('\n')
           }),
         () =>

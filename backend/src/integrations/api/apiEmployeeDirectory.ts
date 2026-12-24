@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { env } from '../../config/env';
 import { IDataRepository } from '../../repositories/types';
+import { formatDesignationDisplay } from '../../services/stageEligibility';
 import { DepartmentRecord, SystemRole, UserWithDepartment } from '../../types/domain';
 import { AppError } from '../../utils/errors';
-import { IEmployeeDirectoryService } from '../interfaces';
+import { DirectoryEmployeeOption, IEmployeeDirectoryService } from '../interfaces';
 
 export interface ApiEmployeeDirectoryOptions {
   apiUrl?: string;
@@ -371,11 +372,22 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
       return exactMatches[0];
     }
 
-    if (isDigitsOnly(trimmed)) {
-      const normalizedTarget = stripLeadingZeros(trimmed);
+    const digitTarget = isDigitsOnly(trimmed)
+      ? trimmed
+      : /^E(\d+)$/i.test(trimmed)
+      ? trimmed.slice(1)
+      : null;
+
+    if (digitTarget) {
+      const normalizedTarget = stripLeadingZeros(digitTarget);
       const numericMatches = employees.filter((e) => {
-        const code = e.empNo.trim();
-        return isDigitsOnly(code) && stripLeadingZeros(code) === normalizedTarget;
+        const rawCode = e.empNo.trim();
+        const codeDigits = isDigitsOnly(rawCode)
+          ? rawCode
+          : /^E(\d+)$/i.test(rawCode)
+          ? rawCode.slice(1)
+          : null;
+        return Boolean(codeDigits) && stripLeadingZeros(codeDigits!) === normalizedTarget;
       });
       if (numericMatches.length > 1) {
         throw new AppError(
@@ -402,6 +414,68 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
 
   async listUsers(): Promise<UserWithDepartment[]> {
     return this.repo.listUsers();
+  }
+
+  async searchEmployees(query?: string): Promise<DirectoryEmployeeOption[]> {
+    const employees = await this.fetchAllEmployees();
+    const seenCodes = new Set<string>();
+    const options: DirectoryEmployeeOption[] = [];
+
+    for (const emp of employees) {
+      if (!emp.empName || !emailSchema.safeParse(emp.mailId).success) {
+        continue;
+      }
+      const key = emp.empNo.trim().toUpperCase();
+      if (seenCodes.has(key)) {
+        continue;
+      }
+      seenCodes.add(key);
+      const designation = emp.designation || emp.empGrade || 'Employee';
+      options.push({
+        employeeCode: emp.empNo,
+        displayName: emp.empName,
+        designation,
+        designationDisplay: formatDesignationDisplay(designation),
+        empGrade: emp.empGrade || undefined,
+        departmentCode: emp.departmentCode || '',
+        departmentName: emp.departmentName || emp.departmentCode || '',
+        email: emp.mailId,
+        reportingManagerEmpNo: emp.reportingManagerEmpNo || undefined,
+        hodEmpNo: emp.hodEmpNo || undefined
+      });
+    }
+
+    const q = query?.trim().toLowerCase() ?? '';
+    if (!q) {
+      return options;
+    }
+
+    const qDigitSource = isDigitsOnly(q) ? q : /^e(\d+)$/i.test(q) ? q.slice(1) : null;
+    const qDigitsNormalized = qDigitSource ? stripLeadingZeros(qDigitSource) : null;
+    return options.filter((emp) => {
+      const codeLower = emp.employeeCode.toLowerCase();
+      if (
+        codeLower.includes(q) ||
+        emp.displayName.toLowerCase().includes(q) ||
+        emp.designation.toLowerCase().includes(q) ||
+        emp.departmentName.toLowerCase().includes(q) ||
+        emp.departmentCode.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      if (qDigitsNormalized) {
+        const rawCode = emp.employeeCode.trim();
+        const empDigits = isDigitsOnly(rawCode)
+          ? rawCode
+          : /^e(\d+)$/i.test(rawCode)
+          ? rawCode.slice(1)
+          : null;
+        if (empDigits) {
+          return stripLeadingZeros(empDigits).includes(qDigitsNormalized);
+        }
+      }
+      return false;
+    });
   }
 
   async getUserById(id: string): Promise<UserWithDepartment | null> {

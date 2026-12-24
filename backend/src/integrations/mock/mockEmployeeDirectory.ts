@@ -1,6 +1,7 @@
 import { IDataRepository } from '../../repositories/types';
+import { formatDesignationDisplay } from '../../services/stageEligibility';
 import { DepartmentRecord, UserWithDepartment } from '../../types/domain';
-import { IEmployeeDirectoryService } from '../interfaces';
+import { DirectoryEmployeeOption, IEmployeeDirectoryService } from '../interfaces';
 
 /**
  * Development-only Mock Employee & Department Directory Service.
@@ -22,6 +23,32 @@ export class MockEmployeeDirectoryService implements IEmployeeDirectoryService {
 
   async listUsers(): Promise<UserWithDepartment[]> {
     return this.repo.listUsers();
+  }
+
+  async searchEmployees(query?: string): Promise<DirectoryEmployeeOption[]> {
+    const users = await this.repo.listUsers();
+    const q = query?.trim().toLowerCase() ?? '';
+    return users
+      .filter((u) => u.isActive && Boolean(u.email?.trim()))
+      .map((u) => ({
+        employeeCode: u.employeeCode,
+        displayName: u.displayName,
+        designation: u.roleTitle,
+        designationDisplay: formatDesignationDisplay(u.roleTitle),
+        departmentCode: u.department?.code ?? '',
+        departmentName: u.department?.name ?? '',
+        email: u.email
+      }))
+      .filter((emp) => {
+        if (!q) return true;
+        return (
+          emp.employeeCode.toLowerCase().includes(q) ||
+          emp.displayName.toLowerCase().includes(q) ||
+          emp.designation.toLowerCase().includes(q) ||
+          emp.departmentName.toLowerCase().includes(q) ||
+          emp.departmentCode.toLowerCase().includes(q)
+        );
+      });
   }
 
   async getUserById(id: string): Promise<UserWithDepartment | null> {

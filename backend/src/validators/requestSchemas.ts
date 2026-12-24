@@ -40,6 +40,13 @@ export const submitChangePointItemSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : null))
 });
 
+const stageApproversSchema = z
+  .record(
+    z.enum(['1', '2', '3', '4', '5']),
+    z.string().trim().min(1, 'Select a valid employee.')
+  )
+  .optional();
+
 export const draftRequestSchema = z.object({
   requestType: z.preprocess(emptyToNull, z.enum(REQUEST_TYPES).nullable().optional()),
   locationDivision: z.preprocess(emptyToNull, z.enum(LOCATION_DIVISIONS).nullable().optional()),
@@ -81,7 +88,8 @@ export const draftRequestSchema = z.object({
       "Requester's PIC email ID must be a valid email address"
     )
     .default(''),
-  items: z.array(draftChangePointItemSchema).default([])
+  items: z.array(draftChangePointItemSchema).default([]),
+  stageApprovers: stageApproversSchema
 });
 
 /**
@@ -143,7 +151,8 @@ export const submitRequestSchema = z.object({
     .email("Requester's PIC Email ID must be a valid email address."),
   items: z
     .array(submitChangePointItemSchema)
-    .min(1, 'At least one Change Point Information row is required before submission.')
+    .min(1, 'At least one Change Point Information row is required before submission.'),
+  stageApprovers: stageApproversSchema
 });
 
 /**
@@ -158,6 +167,11 @@ export const approverEditRequestSchema = submitRequestSchema.omit({
 
 export const approveActionSchema = z.object({
   expectedStage: z.number().int().min(1).max(5).optional(),
+  nextApproverEmployeeCode: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
   comments: z
     .string()
     .trim()

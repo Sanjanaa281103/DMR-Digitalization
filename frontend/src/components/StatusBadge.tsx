@@ -100,23 +100,36 @@ const STAGE_STATUS_STYLES: Record<StageStatus, { label: string; classes: string;
 
 type DotVisualState = 'approved' | 'current' | 'rejected' | 'grey';
 
-interface StageDotInfo {
+export interface StageDotInfo {
   stageNumber: number;
   stageName: string;
   visual: DotVisualState;
   statusLabel: string;
 }
 
-function resolveFiveStageDots(
+export function resolveSixStepDots(
   status: RequestStatus,
   currentStage = 0,
   approvalStages?: ApprovalStage[]
 ): StageDotInfo[] {
+  const isSubmitted =
+    status === 'IN_APPROVAL' ||
+    status === 'FINAL_APPROVED' ||
+    status === 'REJECTED' ||
+    status === 'RETURNED_FOR_CORRECTION';
+
+  const submittedDot: StageDotInfo = {
+    stageNumber: 0,
+    stageName: 'Request Submitted',
+    visual: isSubmitted ? 'approved' : 'grey',
+    statusLabel: isSubmitted ? 'Submitted' : 'Not Submitted'
+  };
+
   const byNumber = new Map<number, ApprovalStage>(
     (approvalStages ?? []).map((s) => [s.stageNumber, s])
   );
 
-  return [1, 2, 3, 4, 5].map((stageNumber) => {
+  const stageDots = [1, 2, 3, 4, 5].map((stageNumber) => {
     const stage = byNumber.get(stageNumber);
     const stageName = stage?.stageName ?? WORKFLOW_STAGE_LABELS[stageNumber] ?? `Stage ${stageNumber}`;
 
@@ -130,7 +143,7 @@ function resolveFiveStageDots(
         return {
           stageNumber,
           stageName,
-          visual: 'approved',
+          visual: 'approved' as const,
           statusLabel: actorInfo
         };
       }
@@ -144,7 +157,7 @@ function resolveFiveStageDots(
         return {
           stageNumber,
           stageName,
-          visual: 'rejected',
+          visual: 'rejected' as const,
           statusLabel: `${actor}${reason}`
         };
       }
@@ -164,7 +177,7 @@ function resolveFiveStageDots(
         return {
           stageNumber,
           stageName,
-          visual: 'current',
+          visual: 'current' as const,
           statusLabel
         };
       }
@@ -172,41 +185,43 @@ function resolveFiveStageDots(
         return {
           stageNumber,
           stageName,
-          visual: 'grey',
+          visual: 'grey' as const,
           statusLabel: 'Not Reached (Halted)'
         };
       }
       return {
         stageNumber,
         stageName,
-        visual: 'grey',
+        visual: 'grey' as const,
         statusLabel: 'Not Reached'
       };
     }
 
     // Fallback when approvalStages array is omitted
     if (status === 'FINAL_APPROVED') {
-      return { stageNumber, stageName, visual: 'approved', statusLabel: 'Approved' };
+      return { stageNumber, stageName, visual: 'approved' as const, statusLabel: 'Approved' };
     }
     if (status === 'REJECTED' || status === 'RETURNED_FOR_CORRECTION') {
       if (stageNumber < currentStage) {
-        return { stageNumber, stageName, visual: 'approved', statusLabel: 'Approved' };
+        return { stageNumber, stageName, visual: 'approved' as const, statusLabel: 'Approved' };
       }
       if (stageNumber === currentStage) {
-        return { stageNumber, stageName, visual: 'rejected', statusLabel: 'Rejected' };
+        return { stageNumber, stageName, visual: 'rejected' as const, statusLabel: 'Rejected' };
       }
-      return { stageNumber, stageName, visual: 'grey', statusLabel: 'Not Reached (Halted)' };
+      return { stageNumber, stageName, visual: 'grey' as const, statusLabel: 'Not Reached (Halted)' };
     }
     if (status === 'IN_APPROVAL') {
       if (stageNumber < currentStage) {
-        return { stageNumber, stageName, visual: 'approved', statusLabel: 'Approved' };
+        return { stageNumber, stageName, visual: 'approved' as const, statusLabel: 'Approved' };
       }
       if (stageNumber === currentStage) {
-        return { stageNumber, stageName, visual: 'current', statusLabel: 'Pending Approval' };
+        return { stageNumber, stageName, visual: 'current' as const, statusLabel: 'Pending Approval' };
       }
     }
-    return { stageNumber, stageName, visual: 'grey', statusLabel: 'Not Reached' };
+    return { stageNumber, stageName, visual: 'grey' as const, statusLabel: 'Not Reached' };
   });
+
+  return [submittedDot, ...stageDots];
 }
 
 export const ApprovalProgressTracker: React.FC<{
@@ -214,14 +229,19 @@ export const ApprovalProgressTracker: React.FC<{
   currentStage?: number;
   approvalStages?: ApprovalStage[];
 }> = ({ status, currentStage = 0, approvalStages }) => {
-  const dots = resolveFiveStageDots(status, currentStage, approvalStages);
-  const rejectedStage = dots.find((d) => d.visual === 'rejected');
-  const currentDot = dots.find((d) => d.visual === 'current');
-  const approvedCount = dots.filter((d) => d.visual === 'approved').length;
+  const dots = resolveSixStepDots(status, currentStage, approvalStages);
+  const stageDots = dots.slice(1);
+  const rejectedStage = stageDots.find((d) => d.visual === 'rejected');
+  const currentDot = stageDots.find((d) => d.visual === 'current');
+  const approvedCount = stageDots.filter((d) => d.visual === 'approved').length;
   const activeStageObj = approvalStages?.find((s) => s.stageNumber === currentStage);
   const hasPartialApproval = Boolean(activeStageObj?.stageApprovals?.length);
   const groupSummary = dots
-    .map((d) => `Stage ${d.stageNumber} (${d.stageName}): ${d.statusLabel}`)
+    .map((d) =>
+      d.stageNumber === 0
+        ? `Request Submitted: ${d.statusLabel}`
+        : `Stage ${d.stageNumber} (${d.stageName}): ${d.statusLabel}`
+    )
     .join('; ');
 
   return (
@@ -251,7 +271,10 @@ export const ApprovalProgressTracker: React.FC<{
               ? 'bg-red-400'
               : 'bg-slate-200';
 
-          const tooltip = `Stage ${dot.stageNumber}: ${dot.stageName} — ${dot.statusLabel}`;
+          const tooltip =
+            dot.stageNumber === 0
+              ? `Request Submitted — ${dot.statusLabel}`
+              : `Stage ${dot.stageNumber}: ${dot.stageName} — ${dot.statusLabel}`;
 
           return (
             <React.Fragment key={dot.stageNumber}>

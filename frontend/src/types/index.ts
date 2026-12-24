@@ -68,6 +68,17 @@ export interface StageApprovalDecision {
   actedAt: string;
 }
 
+export interface DirectoryEmployeeOption {
+  employeeCode: string;
+  displayName: string;
+  designation: string;
+  designationDisplay?: string;
+  empGrade?: string;
+  departmentCode: string;
+  departmentName: string;
+  email: string;
+}
+
 export interface Department {
   id: string;
   code: string;
@@ -75,12 +86,17 @@ export interface Department {
   isGpsDepartment: boolean;
   approvalChainPreview?: {
     deptManagerName: string;
+    deptManagerCode?: string | null;
     deptHodName: string;
+    deptHodCode?: string | null;
     gpsTlGlName: string;
     gpsTlGlNames?: string[];
+    gpsTlGlCodes?: string[];
     gpsDmName: string;
+    gpsDmCode?: string | null;
     gpsHodName: string;
     gpsHodNames?: string[];
+    gpsHodCodes?: string[];
     stage3Policy?: ApprovalPolicy;
     stage5Policy?: ApprovalPolicy;
   } | null;

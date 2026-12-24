@@ -920,6 +920,9 @@ export class PrismaRepository implements IDataRepository {
       ...(patch.assignedApproverIds !== undefined
         ? { assignedApproverIds: patch.assignedApproverIds }
         : {}),
+      ...(patch.approvalPolicy !== undefined
+        ? { approvalPolicy: patch.approvalPolicy }
+        : {}),
       ...(patch.stageApprovals !== undefined
         ? { stageApprovals: patch.stageApprovals as unknown as Prisma.InputJsonValue }
         : {}),

@@ -203,12 +203,38 @@ export class WorkflowService {
     if (actedStageNumber < 5) {
       const nextStageNumber = actedStageNumber + 1;
       const nextStage = request.approvalStages.find((s) => s.stageNumber === nextStageNumber);
-      const nextEligibleIds = nextStage ? resolveStageApproverIds(nextStage) : [];
-      if (!nextStage || nextEligibleIds.length === 0) {
+      if (!nextStage) {
         throw new AppError(
           500,
           `Missing approver assignment for Stage ${nextStageNumber}.`,
           'WORKFLOW_INTEGRITY_ERROR'
+        );
+      }
+
+      let selectedNextUser: UserWithDepartment | null = null;
+      if (parsed.data.nextApproverEmployeeCode) {
+        selectedNextUser = await this.integrations.directory.getUserByEmployeeCode(
+          parsed.data.nextApproverEmployeeCode
+        );
+        if (!selectedNextUser || !selectedNextUser.isActive) {
+          throw new AppError(
+            400,
+            `Selected next-stage approver "${parsed.data.nextApproverEmployeeCode}" was not found or is inactive.`,
+            'VALIDATION_ERROR',
+            { nextApproverEmployeeCode: 'Select a valid active employee for the next stage.' }
+          );
+        }
+      }
+
+      const nextEligibleIds = selectedNextUser
+        ? [selectedNextUser.id]
+        : resolveStageApproverIds(nextStage);
+      if (nextEligibleIds.length === 0) {
+        throw new AppError(
+          400,
+          'Please select the next-stage approver before approving.',
+          'NEXT_APPROVER_REQUIRED',
+          { nextApproverEmployeeCode: 'Please select the next-stage approver before approving.' }
         );
       }
 
@@ -235,7 +261,14 @@ export class WorkflowService {
         },
         nextStageNumber,
         nextStagePatch: {
-          status: 'PENDING'
+          status: 'PENDING',
+          ...(selectedNextUser
+            ? {
+                assignedApproverId: selectedNextUser.id,
+                assignedApproverIds: [selectedNextUser.id],
+                approvalPolicy: 'ANY_ONE'
+              }
+            : {})
         },
         requestPatch: {
           currentStage: nextStageNumber,
@@ -244,16 +277,15 @@ export class WorkflowService {
       });
 
       const changeNoLabel = updated.changeNo ?? `Pending-${request.id}`;
-      const changeType = updated.requestType ?? 'Change';
-      const completedStageLabel = `Stage ${actedStageNumber} — ${activeStage.stageName}`;
-      const nextStageLabel = `Stage ${nextStageNumber} — ${nextStage.stageName}`;
 
-      // Resolve ALL eligible approvers for the newly active next stage
-      const nextApprovers = (
-        await Promise.all(
-          nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
-        )
-      ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
+      // Resolve only the selected approver (or existing stage eligible approver(s) if not overridden)
+      const nextApprovers = selectedNextUser
+        ? [selectedNextUser]
+        : (
+            await Promise.all(
+              nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
+            )
+          ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
 
       await this.auditService.record({
         requestId: request.id,
@@ -270,6 +302,12 @@ export class WorkflowService {
           actorEmployeeCode: actor.employeeCode,
           approverRole: actor.roleTitle,
           nextStageNumber,
+          ...(selectedNextUser
+            ? {
+                nextApproverEmployeeCode: selectedNextUser.employeeCode,
+                nextApproverName: selectedNextUser.displayName
+              }
+            : {}),
           decision: 'APPROVE',
           ...(newlyGeneratedChangeNo ? { generatedChangeNo: newlyGeneratedChangeNo } : {}),
           comments: parsed.data.comments ?? null,
@@ -287,21 +325,18 @@ export class WorkflowService {
             eventType: 'STAGE_COMPLETED',
             recipientEmail: request.requesterPicEmail,
             recipientName: request.requesterName ?? 'Requester',
-            subject: `DMR Approval Update – ${changeType}`,
+            subject: 'DMR Approval Update',
             messageBody: [
               `Hello ${request.requesterName ?? 'Requester'},`,
               '',
-              `Your DMR change request has been approved by ${actor.displayName} (${actor.roleTitle}, ${actor.department.name}) and has progressed to ${nextStageLabel}.`,
+              `Your DMR change request has been approved by ${actor.displayName} and has moved forward in the approval workflow.`,
               '',
-              `Approved By: ${actor.displayName} (${actor.roleTitle})`,
-              `Completed Stage: ${completedStageLabel}`,
-              `Current Stage: ${nextStageLabel}`,
-              ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+              'Please open the application using the link below to view the latest status.',
               '',
               `Open DMR Digitalization: ${linkInfo.url}`,
               '',
               'Thank you,',
-              'IS Digitalization'
+              'IS DIGITALISATION'
             ].join('\n')
           }),
         ...nextApprovers.map(
@@ -352,7 +387,6 @@ export class WorkflowService {
       }
     });
     const finalChangeNoLabel = finalUpdated.changeNo ?? request.id;
-    const finalChangeType = finalUpdated.requestType ?? 'Change';
 
     await this.auditService.record({
       requestId: request.id,
@@ -380,19 +414,18 @@ export class WorkflowService {
           eventType: 'FINAL_APPROVED',
           recipientEmail: request.requesterPicEmail,
           recipientName: request.requesterName ?? 'Requester',
-          subject: `DMR Final Approved – ${finalChangeType}`,
+          subject: 'DMR Final Approved',
           messageBody: [
             `Hello ${request.requesterName ?? 'Requester'},`,
             '',
-            `Your DMR change request has received final approval from ${actor.displayName} (${actor.roleTitle}) and is now complete.`,
+            'Your DMR change request has received final approval and is now complete.',
             '',
-            `Final Approved By: ${actor.displayName} (${actor.roleTitle})`,
-            ...(parsed.data.comments ? [`Comments: ${parsed.data.comments}`] : []),
+            'Please open the application using the link below to view the completed request.',
             '',
             `Open DMR Digitalization: ${linkInfo.url}`,
             '',
             'Thank you,',
-            'IS Digitalization'
+            'IS DIGITALISATION'
           ].join('\n')
         })
     ]);
@@ -507,8 +540,6 @@ export class WorkflowService {
     // Notify ONLY the requester — never notify subsequent approvers on rejection
     const linkInfo = buildRequestPreviewUrl(request.id);
     const changeNo = request.changeNo ?? `Pending-${request.id}`;
-    const rejectChangeType = request.requestType ?? 'Change';
-    const rejectedStageLabel = `Stage ${request.currentStage} — ${activeStage.stageName}`;
     const actionVerb =
       nextStatus === 'RETURNED_FOR_CORRECTION' ? 'returned for correction' : 'rejected';
     const subjectVerb =
@@ -541,20 +572,20 @@ export class WorkflowService {
             nextStatus === 'RETURNED_FOR_CORRECTION' ? 'RETURNED_FOR_CORRECTION' : 'REJECTED',
           recipientEmail: request.requesterPicEmail,
           recipientName: request.requesterName ?? 'Requester',
-          subject: `DMR Request ${subjectVerb} – ${rejectChangeType}`,
+          subject: `DMR Request ${subjectVerb}`,
           messageBody: [
             `Hello ${request.requesterName ?? 'Requester'},`,
             '',
-            `Your DMR change request has been ${actionVerb} at ${rejectedStageLabel} by ${actor.displayName} (${actor.roleTitle}).`,
+            `Your DMR change request has been ${actionVerb} by ${actor.displayName}.`,
             '',
-            `Rejected At: ${rejectedStageLabel}`,
-            `Rejected By: ${actor.displayName} (${actor.roleTitle})`,
-            `Rejection Reason: ${parsed.data.comments}`,
+            `Comments: ${parsed.data.comments}`,
+            '',
+            'Please open the application using the link below to view the details.',
             '',
             `Open DMR Digitalization: ${linkInfo.url}`,
             '',
             'Thank you,',
-            'IS Digitalization'
+            'IS DIGITALISATION'
           ].join('\n')
         })
     ]);

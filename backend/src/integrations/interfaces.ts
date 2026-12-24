@@ -25,6 +25,19 @@ export interface IGpsPartMasterService {
   upsertMockPart?(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord>;
 }
 
+export interface DirectoryEmployeeOption {
+  employeeCode: string;
+  displayName: string;
+  designation: string;
+  designationDisplay?: string;
+  empGrade?: string;
+  departmentCode: string;
+  departmentName: string;
+  email: string;
+  reportingManagerEmpNo?: string;
+  hodEmpNo?: string;
+}
+
 /**
  * Employee & Department Directory Interface.
  * NOTE: A directory API returning employee IDs and emails must NEVER be treated
@@ -35,6 +48,7 @@ export interface IEmployeeDirectoryService {
   listDepartments(): Promise<DepartmentRecord[]>;
   getDepartmentById(id: string): Promise<DepartmentRecord | null>;
   listUsers(): Promise<UserWithDepartment[]>;
+  searchEmployees(query?: string): Promise<DirectoryEmployeeOption[]>;
   getUserById(id: string): Promise<UserWithDepartment | null>;
   getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
 }

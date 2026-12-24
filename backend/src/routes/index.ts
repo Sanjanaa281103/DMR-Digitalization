@@ -63,6 +63,7 @@ export function createApiRouter(
 
   // Form options & directory
   router.get('/departments', requireAuth, supportController.listDepartments);
+  router.get('/employees', requireAuth, supportController.searchEmployees);
   router.get('/parts', requireAuth, supportController.searchParts);
   router.get('/parts/:partNumber', requireAuth, supportController.getPartByNumber);
 

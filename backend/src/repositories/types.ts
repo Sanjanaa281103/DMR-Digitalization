@@ -81,6 +81,7 @@ export type ApprovalStagePatch = Partial<
     | 'actedAt'
     | 'assignedApproverId'
     | 'assignedApproverIds'
+    | 'approvalPolicy'
     | 'stageApprovals'
   >
 >;

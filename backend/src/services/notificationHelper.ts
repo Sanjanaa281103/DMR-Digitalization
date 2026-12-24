@@ -80,12 +80,14 @@ export async function sendApprovalRequestPreview(
   const messageBody = [
     `Hello ${approver.displayName},`,
     '',
-    'A new DMR change request is awaiting your review. Could you please review it and take the necessary action at your convenience?',
+    'A DMR change request is awaiting your review.',
+    '',
+    'Please open the application using the link below to review the request and take the appropriate action.',
     '',
     `Open DMR Digitalization: ${linkInfo.url}`,
     '',
     'Thank you,',
-    'IS Digitalization'
+    'IS DIGITALISATION'
   ].join('\n');
 
   return dispatchNotificationOnce(integrations, {

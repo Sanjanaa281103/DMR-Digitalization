@@ -131,7 +131,8 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(stage1ReqNotif.messageBody).not.toContain('Change Type:');
     expect(stage1ReqNotif.messageBody).not.toContain('Requestor:');
     expect(stage1ReqNotif.messageBody).not.toContain('Current Stage:');
-    expect(stage1ReqNotif.messageBody).toContain('A new DMR change request is awaiting your review.');
+    expect(stage1ReqNotif.messageBody).toContain('A DMR change request is awaiting your review.');
+    expect(stage1ReqNotif.messageBody).toContain('IS DIGITALISATION');
     expect(stage1ReqNotif.messageBody).toContain(machMgr.displayName);
     expect(stage1ReqNotif.messageBody).toContain(`/login?redirect=${encodeURIComponent(`/requests/${submitted.id}`)}`);
 
@@ -196,7 +197,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     );
     expect(stage4Notif?.recipientEmail).toBe(gpsDm.email);
     expect(stage4Notif?.messageBody).toContain(gpsDm.displayName);
-    expect(stage4Notif?.messageBody).toContain('A new DMR change request is awaiting your review.');
+    expect(stage4Notif?.messageBody).toContain('A DMR change request is awaiting your review.');
 
     // Stage 4: GPS Deputy Manager (DM) approves -> routes to Stage 5 (GPS Manager/HOD)
     const afterStage4 = await workflowService.approveStage(

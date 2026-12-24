@@ -19,11 +19,12 @@ import {
 } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { EmployeeApproverCombobox } from '../components/EmployeeApproverCombobox';
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, downloadRequestPdf } from '../services/apiClient';
-import { AuditEvent, ChangePointRow, ChangeRequest } from '../types';
+import { AuditEvent, ChangePointRow, ChangeRequest, DirectoryEmployeeOption } from '../types';
 import {
   canApproverEditRequest,
   isRequestDetailsFrozen,
@@ -70,6 +71,9 @@ export const RequestDetailPage: React.FC = () => {
 
   // Approval action state
   const [comments, setComments] = useState('');
+  const [employees, setEmployees] = useState<DirectoryEmployeeOption[]>([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(false);
+  const [nextApproverCode, setNextApproverCode] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<'approve' | 'reject' | null>(null);
@@ -147,6 +151,43 @@ export const RequestDetailPage: React.FC = () => {
     Boolean(activeStage) &&
     Boolean(currentUser?.id && activeStageEligibleIds.includes(currentUser.id)) &&
     !hasCurrentUserApprovedStage;
+
+  const requiresNextApproverSelection = Boolean(
+    canCurrentUserAct && activeStage && activeStage.stageNumber < 5
+  );
+
+  useEffect(() => {
+    if (!requiresNextApproverSelection) return;
+    let active = true;
+    setLoadingEmployees(true);
+    apiFetch<{ adapter: string; employees: DirectoryEmployeeOption[] }>('/employees')
+      .then((res) => {
+        if (active) setEmployees(res.employees);
+      })
+      .catch(() => {
+        // Non-fatal; user will see empty dropdown notice if unavailable
+      })
+      .finally(() => {
+        if (active) setLoadingEmployees(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requiresNextApproverSelection, request?.id, nextApprovalStage?.stageNumber]);
+
+  const preselectedNextCode =
+    nextApprovalStage?.assignedApprovers && nextApprovalStage.assignedApprovers.length === 1
+      ? nextApprovalStage.assignedApprovers[0].employeeCode
+      : '';
+
+  useEffect(() => {
+    setNextApproverCode(preselectedNextCode);
+  }, [request?.id, activeStage?.stageNumber, preselectedNextCode]);
+
+  const selectedNextApprover = employees.find((e) => e.employeeCode === nextApproverCode);
+  const selectedNextApproverLabel = selectedNextApprover
+    ? `${selectedNextApprover.displayName} (${selectedNextApprover.employeeCode})`
+    : nextApproverCode;
 
   const isFrozen = request ? isRequestDetailsFrozen(request) : false;
   const canApproverEdit = canApproverEditRequest(currentUser, request);
@@ -233,6 +274,11 @@ export const RequestDetailPage: React.FC = () => {
 
   const handleOpenDecision = (mode: 'approve' | 'reject') => {
     setActionError(null);
+    if (mode === 'approve' && activeStage && activeStage.stageNumber < 5 && !nextApproverCode.trim()) {
+      setActionError('Please select the next-stage approver before approving.');
+      document.getElementById('next-approver-combobox')?.focus();
+      return;
+    }
     if (mode === 'reject' && !comments.trim()) {
       setActionError('Rejection comments are mandatory.');
       commentsRef.current?.focus();
@@ -250,12 +296,20 @@ export const RequestDetailPage: React.FC = () => {
         pendingDecision === 'approve'
           ? `/requests/${request.id}/approve`
           : `/requests/${request.id}/reject`;
+      const bodyPayload: {
+        expectedStage: number;
+        comments?: string;
+        nextApproverEmployeeCode?: string;
+      } = {
+        expectedStage: activeStage.stageNumber,
+        comments: comments.trim() || undefined
+      };
+      if (pendingDecision === 'approve' && activeStage.stageNumber < 5 && nextApproverCode.trim()) {
+        bodyPayload.nextApproverEmployeeCode = nextApproverCode.trim();
+      }
       await apiFetch<{ request: ChangeRequest }>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({
-          expectedStage: activeStage.stageNumber,
-          comments: comments.trim() || undefined
-        })
+        body: JSON.stringify(bodyPayload)
       });
       setComments('');
       setPendingDecision(null);
@@ -1011,6 +1065,39 @@ export const RequestDetailPage: React.FC = () => {
               </div>
             )}
 
+            {activeStage.stageNumber < 5 && nextApprovalStage && (
+              <div>
+                <label
+                  htmlFor="next-approver-combobox"
+                  className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5"
+                >
+                  Select Next Approver — Stage {nextApprovalStage.stageNumber} (
+                  {nextApprovalStage.stageNumber === 2
+                    ? 'User Department HOD'
+                    : nextApprovalStage.stageName}
+                  ) <span className="text-red-600 font-bold">*</span>
+                </label>
+                <EmployeeApproverCombobox
+                  id="next-approver-combobox"
+                  ariaLabel={`Select next approver for Stage ${nextApprovalStage.stageNumber}`}
+                  value={nextApproverCode}
+                  employees={employees}
+                  loadingEmployees={loadingEmployees}
+                  disabled={actionLoading || isEditing}
+                  hasError={Boolean(actionError && !nextApproverCode.trim())}
+                  placeholder="Search employee by name or ID..."
+                  onSelect={(code) => {
+                    setNextApproverCode(code);
+                    if (actionError) setActionError(null);
+                  }}
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Only the selected employee will be assigned and notified for Stage{' '}
+                  {nextApprovalStage.stageNumber}.
+                </p>
+              </div>
+            )}
+
             <div>
               <label htmlFor="approver-comments" className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
                 Review Comments{' '}
@@ -1081,12 +1168,12 @@ export const RequestDetailPage: React.FC = () => {
           pendingDecision === 'approve'
             ? nextApprovalStage
               ? nextApprovalStage.stageNumber === 5
-                ? 'Upon confirmation, the request will be forwarded to GPS Manager/HOD for Final Approval.'
-                : `Upon confirmation, the request will be forwarded to ${
+                ? `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage 5 Final Approval.`
+                : `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage ${nextApprovalStage.stageNumber} (${
                     nextApprovalStage.stageNumber === 2
                       ? 'Department HOD'
                       : nextApprovalStage.stageName
-                  } for approval.`
+                  }) approval.`
               : 'Upon confirmation, final approval will be completed for this request.'
             : `Reject ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber}? This will stop the approval workflow and notify the requester.`
         }

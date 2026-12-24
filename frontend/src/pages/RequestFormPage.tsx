@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { EmployeeApproverCombobox } from '../components/EmployeeApproverCombobox';
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../services/apiClient';
-import { ChangePointRow, ChangeRequest, Department } from '../types';
+import { ChangePointRow, ChangeRequest, Department, DirectoryEmployeeOption } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
 
 function createEmptyRow(): ChangePointRow {
@@ -45,6 +46,15 @@ export const RequestFormPage: React.FC = () => {
   const { currentUser } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [employees, setEmployees] = useState<DirectoryEmployeeOption[]>([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(false);
+  const [stageApprovers, setStageApprovers] = useState<Record<'1' | '2' | '3' | '4' | '5', string>>({
+    '1': '',
+    '2': '',
+    '3': '',
+    '4': '',
+    '5': ''
+  });
   const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(generateIdempotencyKey);
   const [loadedRequestStatus, setLoadedRequestStatus] = useState<ChangeRequest['status'] | null>(null);
   const [requestType, setRequestType] = useState<string>('');
@@ -83,17 +93,27 @@ export const RequestFormPage: React.FC = () => {
     });
   }, []);
 
-  const resetFormState = useCallback((deptId: string, email: string) => {
-    setLoadedRequestStatus(null);
-    setRequestType('');
-    setLocationDivision('');
-    setLine('');
-    setOperation('');
-    setPurpose('');
-    setChangingPoint('');
-    setRequesterDeptId(deptId);
-    setRequesterPicEmail(email);
-    setRows([createEmptyRow()]);
+  const emptyStageApprovers = (): Record<'1' | '2' | '3' | '4' | '5', string> => ({
+    '1': '',
+    '2': '',
+    '3': '',
+    '4': '',
+    '5': ''
+  });
+
+  const resetFormState = useCallback(
+    (deptId: string, email: string) => {
+      setLoadedRequestStatus(null);
+      setRequestType('');
+      setLocationDivision('');
+      setLine('');
+      setOperation('');
+      setPurpose('');
+      setChangingPoint('');
+      setRequesterDeptId(deptId);
+      setRequesterPicEmail(email);
+      setStageApprovers(emptyStageApprovers());
+      setRows([createEmptyRow()]);
     setDirty(false);
     setBannerError(null);
     setBannerSuccess(null);
@@ -114,11 +134,19 @@ export const RequestFormPage: React.FC = () => {
     setLoading(true);
     const load = async () => {
       try {
-        const deptRes = await apiFetch<{ departments: Department[] }>('/departments');
+        setLoadingEmployees(true);
+        const authDeptId = currentUser?.departmentId?.trim() ?? '';
+        const [deptRes, empRes] = await Promise.all([
+          apiFetch<{ departments: Department[] }>('/departments'),
+          apiFetch<{ adapter: string; employees: DirectoryEmployeeOption[] }>('/employees').catch(
+            () => ({ adapter: 'unknown', employees: [] as DirectoryEmployeeOption[] })
+          )
+        ]);
         if (!active) return;
         setDepartments(deptRes.departments);
+        setEmployees(empRes.employees);
+        setLoadingEmployees(false);
 
-        const authDeptId = currentUser?.departmentId?.trim() ?? '';
         const authEmail = currentUser?.email?.trim() ?? '';
 
         if (id) {
@@ -134,6 +162,18 @@ export const RequestFormPage: React.FC = () => {
           setChangingPoint(r.changingPoint ?? '');
           setRequesterDeptId(authDeptId);
           setRequesterPicEmail(authEmail);
+          const initialStages = emptyStageApprovers();
+          for (const stage of r.approvalStages ?? []) {
+            const key = String(stage.stageNumber) as '1' | '2' | '3' | '4' | '5';
+            if (
+              key in initialStages &&
+              stage.assignedApprovers &&
+              stage.assignedApprovers.length === 1
+            ) {
+              initialStages[key] = stage.assignedApprovers[0].employeeCode;
+            }
+          }
+          setStageApprovers(initialStages);
           setRows(
             r.items.length > 0
               ? r.items.map((item) => ({
@@ -164,7 +204,10 @@ export const RequestFormPage: React.FC = () => {
           setBannerError(err instanceof Error ? err.message : 'Failed to load form data');
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setLoadingEmployees(false);
+        }
       }
     };
     load();
@@ -184,24 +227,32 @@ export const RequestFormPage: React.FC = () => {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
 
-  const buildPayload = () => ({
-    requestType: requestType || null,
-    locationDivision: locationDivision || null,
-    line: line || null,
-    operation: operation || null,
-    purpose: purpose || null,
-    purposeOtherDetail: null,
-    changingPoint: changingPoint || null,
-    requesterDeptId,
-    requesterPicEmail,
-    items: rows.map((r) => ({
-      gpsPartNumber: r.gpsPartNumber,
-      itemDescriptionSpec: r.itemDescriptionSpec,
-      presentValue: r.presentValue,
-      proposedValue: r.proposedValue,
-      remarks: r.remarks || null
-    }))
-  });
+  const buildPayload = () => {
+    const selectedApprovers = Object.fromEntries(
+      Object.entries(stageApprovers)
+        .map(([k, v]) => [k, v.trim()])
+        .filter(([, v]) => v.length > 0)
+    );
+    return {
+      requestType: requestType || null,
+      locationDivision: locationDivision || null,
+      line: line || null,
+      operation: operation || null,
+      purpose: purpose || null,
+      purposeOtherDetail: null,
+      changingPoint: changingPoint || null,
+      requesterDeptId,
+      requesterPicEmail,
+      stageApprovers: Object.keys(selectedApprovers).length > 0 ? selectedApprovers : undefined,
+      items: rows.map((r) => ({
+        gpsPartNumber: r.gpsPartNumber,
+        itemDescriptionSpec: r.itemDescriptionSpec,
+        presentValue: r.presentValue,
+        proposedValue: r.proposedValue,
+        remarks: r.remarks || null
+      }))
+    };
+  };
 
   const validateBeforeSubmitClient = (): Record<string, string> => {
     const errs = validateRequestFields(
@@ -221,8 +272,8 @@ export const RequestFormPage: React.FC = () => {
     if (emailProfileError) {
       errs['requesterPicEmail'] = emailProfileError;
     }
-    if (mappingUnavailableError) {
-      errs['approvalMapping'] = mappingUnavailableError;
+    if (!stageApprovers['1'].trim()) {
+      errs['stageApprovers.1'] = 'Please select a Stage 1 approver before submitting.';
     }
     return errs;
   };
@@ -633,86 +684,71 @@ export const RequestFormPage: React.FC = () => {
               </div>
             </div>
 
-            {selectedDept?.approvalChainPreview && !hasIncompleteMapping ? (
+            {selectedDept ? (
               <div className="p-4 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-3">
-                <div className="font-bold flex items-center gap-1.5 text-[#0f2b5c]">
-                  <GitBranch className="w-4 h-4 text-[#0d9488]" />
-                  Sequential Approval Chain for {selectedDept.name}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold flex items-center gap-1.5 text-[#0f2b5c]">
+                    <GitBranch className="w-4 h-4 text-[#0d9488]" />
+                    Sequential Approval Chain for {selectedDept.name}
+                  </div>
+                  <span className="text-[11px] text-slate-600">
+                    Search by Employee Name or ID to assign one approver per stage (Stage 1 required).
+                  </span>
                 </div>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  {[
-                    {
-                      step: 1,
-                      role: "Requester's Dept Manager",
-                      names: [selectedDept.approvalChainPreview.deptManagerName],
-                      policy: 'ANY_ONE' as const
-                    },
-                    {
-                      step: 2,
-                      role: "Requester's Dept HOD",
-                      names: [selectedDept.approvalChainPreview.deptHodName],
-                      policy: 'ANY_ONE' as const
-                    },
-                    {
-                      step: 3,
-                      role: 'GPS Dept TL/GL',
-                      names:
-                        selectedDept.approvalChainPreview.gpsTlGlNames &&
-                          selectedDept.approvalChainPreview.gpsTlGlNames.length > 0
-                          ? selectedDept.approvalChainPreview.gpsTlGlNames
-                          : [selectedDept.approvalChainPreview.gpsTlGlName],
-                      policy: selectedDept.approvalChainPreview.stage3Policy ?? 'ANY_ONE'
-                    },
-                    {
-                      step: 4,
-                      role: 'GPS Dept DM',
-                      names: [selectedDept.approvalChainPreview.gpsDmName],
-                      policy: 'ANY_ONE' as const
-                    },
-                    {
-                      step: 5,
-                      role: 'GPS Manager/HOD',
-                      names:
-                        selectedDept.approvalChainPreview.gpsHodNames &&
-                          selectedDept.approvalChainPreview.gpsHodNames.length > 0
-                          ? selectedDept.approvalChainPreview.gpsHodNames
-                          : [selectedDept.approvalChainPreview.gpsHodName],
-                      policy: selectedDept.approvalChainPreview.stage5Policy ?? 'ANY_ONE'
-                    }
-                  ].map((item) => {
-                    const hasMultiple = item.names.length > 1;
-                    const primaryText = hasMultiple
-                      ? `${item.names.length} Eligible (${item.policy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'
-                      })`
-                      : item.names[0];
-                    const secondaryText = hasMultiple ? item.names.join(', ') : item.role;
-
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+                  {(
+                    [
+                      { step: 1, key: '1' as const, role: "Requester's Dept Manager", required: true },
+                      { step: 2, key: '2' as const, role: "Requester's Dept HOD", required: false },
+                      { step: 3, key: '3' as const, role: 'GPS Dept TL/GL', required: false },
+                      { step: 4, key: '4' as const, role: 'GPS Dept DM', required: false },
+                      { step: 5, key: '5' as const, role: 'GPS Manager/HOD', required: false }
+                    ] as const
+                  ).map((item) => {
+                    const errMsg = fieldErrors[`stageApprovers.${item.key}`];
                     return (
                       <li
                         key={item.step}
-                        title={
-                          hasMultiple
-                            ? `${item.role} — Eligible: ${item.names.join(', ')}`
-                            : `${item.role}: ${item.names[0]}`
-                        }
-                        className={`bg-white rounded-lg border border-blue-200/80 border-t-2 p-2.5 shadow-sm hover:border-blue-300 transition-colors ${item.step === 5 ? 'border-t-emerald-600' : 'border-t-[#185fa8]'
-                          }`}
+                        className={`bg-white rounded-lg border border-blue-200/80 border-t-2 p-2.5 shadow-sm hover:border-blue-300 transition-colors flex flex-col gap-1.5 ${
+                          item.step === 5 ? 'border-t-emerald-600' : 'border-t-[#185fa8]'
+                        }`}
                       >
-                        <div
-                          className={`text-[10px] font-bold uppercase tracking-wider ${item.step === 5 ? 'text-emerald-700' : 'text-[#185fa8]'
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`text-[10px] font-bold uppercase tracking-wider ${
+                              item.step === 5 ? 'text-emerald-700' : 'text-[#185fa8]'
                             }`}
-                        >
-                          Stage {item.step}
+                          >
+                            Stage {item.step}
+                            {item.required && <span className="text-red-600 ml-0.5">*</span>}
+                          </span>
                         </div>
-                        <div className="font-semibold text-navy-900 mt-0.5 truncate">
-                          {primaryText}
+                        <div className="text-[11px] font-medium text-slate-600 truncate">
+                          {item.role}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">{secondaryText}</div>
-                        {hasMultiple && (
-                          <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                            {item.role}
-                          </div>
-                        )}
+                        <EmployeeApproverCombobox
+                          id={`stage-${item.step}-approver`}
+                          ariaLabel={`Stage ${item.step} (${item.role}) approver`}
+                          value={stageApprovers[item.key]}
+                          employees={employees}
+                          loadingEmployees={loadingEmployees}
+                          disabled={isReadOnlyLocked}
+                          allowClear={!item.required}
+                          hasError={Boolean(errMsg)}
+                          placeholder="Search name or ID..."
+                          onSelect={(code) => {
+                            setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
+                            setDirty(true);
+                            if (fieldErrors[`stageApprovers.${item.key}`]) {
+                              setFieldErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[`stageApprovers.${item.key}`];
+                                return next;
+                              });
+                            }
+                          }}
+                        />
+                        {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                       </li>
                     );
                   })}

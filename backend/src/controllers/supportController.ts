@@ -17,6 +17,19 @@ export class SupportController {
     private readonly repo: IDataRepository
   ) {}
 
+  searchEmployees = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+      const employees = await this.integrations.directory.searchEmployees(q);
+      res.json({
+        adapter: this.integrations.directory.adapterName,
+        employees
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   searchParts = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q : undefined;
@@ -76,16 +89,21 @@ export class SupportController {
           approvalChainPreview: mapping
             ? {
                 deptManagerName: mgr?.displayName ?? 'Unassigned',
+                deptManagerCode: mgr?.employeeCode ?? null,
                 deptHodName: hod?.displayName ?? 'Unassigned',
+                deptHodCode: hod?.employeeCode ?? null,
                 gpsTlGlName: gpsTlGlMissing
                   ? 'Unassigned'
                   : gpsTlGlUsers.map((u) => u.displayName).join(' / '),
                 gpsTlGlNames: gpsTlGlMissing ? [] : gpsTlGlUsers.map((u) => u.displayName),
+                gpsTlGlCodes: gpsTlGlMissing ? [] : gpsTlGlUsers.map((u) => u.employeeCode),
                 gpsDmName: gpsDm?.displayName ?? 'Unassigned',
+                gpsDmCode: gpsDm?.employeeCode ?? null,
                 gpsHodName: gpsHodMissing
                   ? 'Unassigned'
                   : gpsHodUsers.map((u) => u.displayName).join(' / '),
                 gpsHodNames: gpsHodMissing ? [] : gpsHodUsers.map((u) => u.displayName),
+                gpsHodCodes: gpsHodMissing ? [] : gpsHodUsers.map((u) => u.employeeCode),
                 stage3Policy,
                 stage5Policy
               }

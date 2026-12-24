@@ -1129,6 +1129,9 @@ export class LocalDevRepository implements IDataRepository {
     if (patch.assignedApproverIds !== undefined) {
       stage.assignedApproverIds = patch.assignedApproverIds;
     }
+    if (patch.approvalPolicy !== undefined) {
+      stage.approvalPolicy = patch.approvalPolicy;
+    }
     if (patch.stageApprovals !== undefined) stage.stageApprovals = patch.stageApprovals;
   }
 
