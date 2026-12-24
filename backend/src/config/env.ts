@@ -15,7 +15,7 @@ const envSchema = z.object({
   DEV_AUTH_SECRET: z.string().default('dev-only-session-placeholder'),
   // Development-only initial temporary password for unactivated seeded test employees.
   // Never allowed in production (AUTH_MODE=mock-dev is blocked when NODE_ENV=production).
-  DEV_TEMP_PASSWORD: z.string().default('TempPass#2026'),
+  DEV_TEMP_PASSWORD: z.string().default('Tiei@2026'),
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
   REJECTION_BEHAVIOR: z.enum(['stop', 'return-for-correction']).default('stop'),
   STAGE3_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ANY_ONE'),

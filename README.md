@@ -38,7 +38,7 @@ An enterprise web application for managing GPS part specification and change poi
 
 ## Development Mock Test Accounts
 
-Seeded test employees live in the mock directory (`backend/src/repositories/seedData.ts`, separated from credential storage). All unactivated accounts start with the development temporary password configured via `DEV_TEMP_PASSWORD` in `.env` (default in `.env.example`: `TempPass#2026`). **Shared/temporary dev passwords are strictly blocked when `NODE_ENV=production`.**
+Seeded test employees live in the mock directory (`backend/src/repositories/seedData.ts`, separated from credential storage). All unactivated accounts start with the development temporary password configured via `DEV_TEMP_PASSWORD` in `.env` (default in `.env.example`: `Tiei@2026`). **Shared/temporary dev passwords are strictly blocked when `NODE_ENV=production`.**
 
 | Employee ID | Fictional Name | Official-Style Mock Email | Department | Role |
 |---|---|---|---|---|
