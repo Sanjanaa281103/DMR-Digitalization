@@ -594,6 +594,116 @@ export class LocalDevRepository implements IDataRepository {
     return { ...structuredClone(user), department: structuredClone(department) };
   }
 
+  async upsertDirectoryDepartment(input: {
+    code: string;
+    name: string;
+  }): Promise<DepartmentRecord> {
+    const cleanCode = input.code.trim();
+    const cleanName = input.name.trim() || cleanCode;
+    const existing = this.state.departments.find(
+      (d) => d.code.trim().toUpperCase() === cleanCode.toUpperCase()
+    );
+    if (existing) {
+      if (cleanName && existing.name !== cleanName) {
+        existing.name = cleanName;
+        this.flush();
+      }
+      return structuredClone(existing);
+    }
+
+    const created: DepartmentRecord = {
+      id: `dept-${crypto.randomUUID().slice(0, 8)}`,
+      code: cleanCode,
+      name: cleanName,
+      isGpsDepartment: false
+    };
+    this.state.departments.push(created);
+    this.flush();
+    return structuredClone(created);
+  }
+
+  async syncDirectoryUser(input: {
+    employeeCode: string;
+    displayName: string;
+    email: string;
+    roleTitle: string;
+    departmentId: string;
+    defaultSystemRole?: UserRecord['systemRole'];
+  }): Promise<UserWithDepartment> {
+    const cleanCode = input.employeeCode.trim();
+    const cleanEmail = input.email.trim();
+    const cleanName = input.displayName.trim();
+    const cleanRoleTitle = input.roleTitle.trim() || 'Employee';
+
+    const stripZeros = (v: string) => v.replace(/^0+/, '') || '0';
+    let existingByCode = this.state.users.find(
+      (u) => u.employeeCode.trim().toUpperCase() === cleanCode.toUpperCase()
+    );
+    const existingByEmail = this.state.users.find(
+      (u) => u.email.trim().toLowerCase() === cleanEmail.toLowerCase()
+    );
+    if (existingByEmail && existingByEmail.id !== existingByCode?.id) {
+      if (
+        !existingByCode &&
+        /^\d+$/.test(cleanCode) &&
+        /^\d+$/.test(existingByEmail.employeeCode.trim()) &&
+        stripZeros(existingByEmail.employeeCode.trim()) === stripZeros(cleanCode)
+      ) {
+        existingByCode = existingByEmail;
+      } else {
+        throw new AppError(
+          409,
+          `Employee email "${cleanEmail}" conflicts with an existing user account (${existingByEmail.employeeCode}).`,
+          'DIRECTORY_EMAIL_CONFLICT'
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    let user: UserRecord;
+    if (existingByCode) {
+      existingByCode.employeeCode = cleanCode;
+      existingByCode.displayName = cleanName;
+      existingByCode.email = cleanEmail;
+      existingByCode.roleTitle = cleanRoleTitle;
+      existingByCode.departmentId = input.departmentId;
+      existingByCode.isMockUser = false;
+      user = existingByCode;
+    } else {
+      user = {
+        id: `user-${crypto.randomUUID().slice(0, 8)}`,
+        employeeCode: cleanCode,
+        displayName: cleanName,
+        email: cleanEmail,
+        roleTitle: cleanRoleTitle,
+        systemRole: input.defaultSystemRole ?? 'REQUESTER',
+        departmentId: input.departmentId,
+        isActive: true,
+        isMockUser: false
+      };
+      this.state.users.push(user);
+    }
+
+    const existingCred = this.state.authCredentials.find((c) => c.userId === user.id);
+    if (!existingCred) {
+      this.state.authCredentials.push({
+        userId: user.id,
+        employeeCode: user.employeeCode,
+        passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+        isActivated: false,
+        activatedAt: null,
+        updatedAt: nowIso
+      });
+    } else if (existingCred.employeeCode !== user.employeeCode) {
+      existingCred.employeeCode = user.employeeCode;
+      existingCred.updatedAt = nowIso;
+    }
+
+    this.flush();
+    const department = this.state.departments.find((d) => d.id === user.departmentId)!;
+    return { ...structuredClone(user), department: structuredClone(department) };
+  }
+
   async getAuthCredentialByUserId(userId: string): Promise<AuthCredentialRecord | null> {
     return structuredClone(
       this.state.authCredentials.find((c) => c.userId === userId) ?? null

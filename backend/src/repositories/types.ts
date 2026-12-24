@@ -11,6 +11,7 @@ import {
   MockPartRecord,
   NotificationLogRecord,
   PasswordResetTokenRecord,
+  SystemRole,
   UserRecord,
   UserWithDepartment
 } from '../types/domain';
@@ -116,6 +117,15 @@ export interface IDataRepository {
   getUserById(id: string): Promise<UserWithDepartment | null>;
   getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
   createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment>;
+  upsertDirectoryDepartment(input: { code: string; name: string }): Promise<DepartmentRecord>;
+  syncDirectoryUser(input: {
+    employeeCode: string;
+    displayName: string;
+    email: string;
+    roleTitle: string;
+    departmentId: string;
+    defaultSystemRole?: SystemRole;
+  }): Promise<UserWithDepartment>;
 
   // Auth Credentials, Sessions & Password Reset Tokens (separated from Directory)
   getAuthCredentialByUserId(userId: string): Promise<AuthCredentialRecord | null>;

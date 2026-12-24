@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { env } from '../config/env';
+import { hashPasswordSync } from '../utils/passwordHash';
 import {
   ApprovalMappingRecord,
   ApprovalPolicy,
@@ -401,6 +402,127 @@ export class PrismaRepository implements IDataRepository {
       include: { department: true }
     });
     return { ...u, systemRole: u.systemRole as SystemRole };
+  }
+
+  async upsertDirectoryDepartment(input: {
+    code: string;
+    name: string;
+  }): Promise<DepartmentRecord> {
+    const cleanCode = input.code.trim();
+    const cleanName = input.name.trim() || cleanCode;
+    const existing = await this.prisma.department.findFirst({
+      where: { code: { equals: cleanCode, mode: 'insensitive' } }
+    });
+    if (existing) {
+      if (cleanName && existing.name !== cleanName) {
+        return this.prisma.department.update({
+          where: { id: existing.id },
+          data: { name: cleanName }
+        });
+      }
+      return existing;
+    }
+    return this.prisma.department.create({
+      data: {
+        code: cleanCode,
+        name: cleanName,
+        isGpsDepartment: false
+      }
+    });
+  }
+
+  async syncDirectoryUser(input: {
+    employeeCode: string;
+    displayName: string;
+    email: string;
+    roleTitle: string;
+    departmentId: string;
+    defaultSystemRole?: SystemRole;
+  }): Promise<UserWithDepartment> {
+    const cleanCode = input.employeeCode.trim();
+    const cleanEmail = input.email.trim();
+    const cleanName = input.displayName.trim();
+    const cleanRoleTitle = input.roleTitle.trim() || 'Employee';
+
+    const stripZeros = (v: string) => v.replace(/^0+/, '') || '0';
+    const user = await this.prisma.$transaction(async (tx) => {
+      let existingByCode = await tx.user.findFirst({
+        where: { employeeCode: { equals: cleanCode, mode: 'insensitive' } }
+      });
+
+      const existingByEmail = await tx.user.findFirst({
+        where: {
+          email: { equals: cleanEmail, mode: 'insensitive' }
+        }
+      });
+      if (existingByEmail && existingByEmail.id !== existingByCode?.id) {
+        if (
+          !existingByCode &&
+          /^\d+$/.test(cleanCode) &&
+          /^\d+$/.test(existingByEmail.employeeCode.trim()) &&
+          stripZeros(existingByEmail.employeeCode.trim()) === stripZeros(cleanCode)
+        ) {
+          existingByCode = existingByEmail;
+        } else {
+          throw new AppError(
+            409,
+            `Employee email "${cleanEmail}" conflicts with an existing user account (${existingByEmail.employeeCode}).`,
+            'DIRECTORY_EMAIL_CONFLICT'
+          );
+        }
+      }
+
+      const savedUser = existingByCode
+        ? await tx.user.update({
+            where: { id: existingByCode.id },
+            data: {
+              employeeCode: cleanCode,
+              displayName: cleanName,
+              email: cleanEmail,
+              roleTitle: cleanRoleTitle,
+              departmentId: input.departmentId,
+              isMockUser: false
+            },
+            include: { department: true }
+          })
+        : await tx.user.create({
+            data: {
+              employeeCode: cleanCode,
+              displayName: cleanName,
+              email: cleanEmail,
+              roleTitle: cleanRoleTitle,
+              systemRole: input.defaultSystemRole ?? 'REQUESTER',
+              departmentId: input.departmentId,
+              isActive: true,
+              isMockUser: false
+            },
+            include: { department: true }
+          });
+
+      const existingCred = await tx.authCredential.findUnique({
+        where: { userId: savedUser.id }
+      });
+      if (!existingCred) {
+        await tx.authCredential.create({
+          data: {
+            userId: savedUser.id,
+            employeeCode: savedUser.employeeCode,
+            passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+            isActivated: false,
+            activatedAt: null
+          }
+        });
+      } else if (existingCred.employeeCode !== savedUser.employeeCode) {
+        await tx.authCredential.update({
+          where: { userId: savedUser.id },
+          data: { employeeCode: savedUser.employeeCode }
+        });
+      }
+
+      return savedUser;
+    });
+
+    return { ...user, systemRole: user.systemRole as SystemRole };
   }
 
   async listApprovalMappings(): Promise<ApprovalMappingRecord[]> {

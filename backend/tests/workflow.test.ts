@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { RequestService } from '../src/services/requestService';
 import { WorkflowService } from '../src/services/workflowService';
 
+function createWorkflowTestContext() {
+  const repo = new LocalDevRepository({ persistPath: null });
+  const integrations = createIntegrationRegistry(repo);
+  // Ensure workflow preview tests use MockNotificationService regardless of local .env SMTP settings
+  integrations.notifications = new MockNotificationService(repo);
+  return {
+    repo,
+    requestService: new RequestService(repo, integrations),
+    workflowService: new WorkflowService(repo, integrations)
+  };
+}
+
 describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email Previews', () => {
   it('routes Stages 1-2 by requester department and Stages 3-5 by separate GPS roles with full email previews and audit trail', async () => {
-    const repo = new LocalDevRepository({ persistPath: null });
-    const integrations = createIntegrationRegistry(repo);
-    const requestService = new RequestService(repo, integrations);
-    const workflowService = new WorkflowService(repo, integrations);
+    const { repo, requestService, workflowService } = createWorkflowTestContext();
 
     const requester = (await repo.getUserById('user-req-assy'))!;
     const machMgr = (await repo.getUserById('user-mgr-mach'))!;
@@ -240,10 +250,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
   });
 
   it('supports rejection at every stage (1..5), requires comments, halts workflow, and notifies only requester', async () => {
-    const repo = new LocalDevRepository({ persistPath: null });
-    const integrations = createIntegrationRegistry(repo);
-    const requestService = new RequestService(repo, integrations);
-    const workflowService = new WorkflowService(repo, integrations);
+    const { repo, requestService, workflowService } = createWorkflowTestContext();
 
     const requester = (await repo.getUserById('user-req-assy'))!;
     const mgr = (await repo.getUserById('user-mgr-assy'))!;

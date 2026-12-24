@@ -8,6 +8,7 @@ import {
   INotificationService
 } from './interfaces';
 import { AppError } from '../utils/errors';
+import { ApiEmployeeDirectoryService } from './api/apiEmployeeDirectory';
 import { ApiGpsPartMasterService } from './api/apiPartMaster';
 import { MockApprovalMappingService } from './mock/mockApprovalMapping';
 import { MockDevAuthService } from './mock/mockAuthService';
@@ -40,7 +41,10 @@ export function createIntegrationRegistry(repo: IDataRepository): IntegrationReg
   const ssoClientId = process.env.SSO_CLIENT_ID;
   const ssoConfigured = Boolean(ssoIssuerUrl?.trim() && ssoClientId?.trim());
 
-  const directory = new MockEmployeeDirectoryService(repo);
+  const directory: IEmployeeDirectoryService =
+    env.DIRECTORY_ADAPTER === 'api'
+      ? new ApiEmployeeDirectoryService(repo)
+      : new MockEmployeeDirectoryService(repo);
   let notifications: INotificationService;
   if (env.NOTIFICATION_ADAPTER === 'mock') {
     notifications = new MockNotificationService(repo);

@@ -271,6 +271,16 @@ export class CompanyEmailNotificationService implements INotificationService {
         ? `\n\n[SMTP DELIVERED] Message-ID: ${info.messageId}`
         : '';
 
+      if (this.config.testMode) {
+        console.info('[SMTP Test Mode Redirect]', {
+          requestId: payload.requestId,
+          eventType: payload.eventType,
+          stageNumber: payload.stageNumber,
+          intendedRecipient: intendedEmail,
+          deliveredTo: effectiveRecipientEmail
+        });
+      }
+
       return this.repo.createNotification({
         requestId: payload.requestId,
         changeNo: payload.changeNo,
