@@ -118,7 +118,11 @@ export interface IDataRepository {
   getUserById(id: string): Promise<UserWithDepartment | null>;
   getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
   createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment>;
-  upsertDirectoryDepartment(input: { code: string; name: string }): Promise<DepartmentRecord>;
+  upsertDirectoryDepartment(input: {
+    code: string;
+    name: string;
+    isGpsDepartment?: boolean;
+  }): Promise<DepartmentRecord>;
   syncDirectoryUser(input: {
     employeeCode: string;
     displayName: string;

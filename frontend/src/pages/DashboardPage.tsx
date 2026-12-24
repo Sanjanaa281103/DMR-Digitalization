@@ -160,10 +160,10 @@ export const DashboardPage: React.FC = () => {
   const isGpsTlGl = currentUser?.systemRole === 'GPS_TL_GL';
   const isDeptManagerOrHod =
     !isGpsUser &&
-    showApproverSections &&
-    (currentUser?.systemRole === 'MANAGER' || currentUser?.systemRole === 'HOD');
+    showApproverSections;
 
-  const requesterOwnList = canCreateRequest && myRequests ? myRequests : null;
+  const requesterOnlyMode = canCreateRequest && !showApproverSections && !isGpsUser;
+  const requesterOwnList = requesterOnlyMode && myRequests ? myRequests : null;
   const requesterCounts = requesterOwnList
     ? {
         total: requesterOwnList.length,
@@ -191,7 +191,55 @@ export const DashboardPage: React.FC = () => {
     return qs ? `${basePath}?${qs}` : basePath;
   };
 
-  const statCards: StatCardConfig[] = canCreateRequest
+  const statCards: StatCardConfig[] = showApproverSections
+    ? [
+        ...(canCreateRequest
+          ? [
+              {
+                label: 'My Requests',
+                value: data.counts.myRequestsCount,
+                icon: FolderKanban,
+                topBar: 'bg-[#0f4c81]',
+                iconStyle: 'bg-blue-50 text-[#0f4c81] border border-blue-200/80',
+                to: buildFilteredLink('/my-requests')
+              }
+            ]
+          : []),
+        {
+          label: isGpsTlGl ? 'Pending GPS TL/GL Review' : 'Pending Approval',
+          value: data.counts.pendingMyApprovalCount,
+          icon: Inbox,
+          topBar: 'bg-amber-500',
+          iconStyle: 'bg-amber-50 text-amber-700 border border-amber-200/80',
+          emphasize: data.counts.pendingMyApprovalCount > 0,
+          to: '/approval-inbox'
+        },
+        {
+          label: 'In Approval',
+          value: data.counts.inApproval,
+          icon: Clock,
+          topBar: 'bg-[#185fa8]',
+          iconStyle: 'bg-blue-50 text-[#185fa8] border border-blue-200/80',
+          to: buildFilteredLink('/requests', 'IN_APPROVAL')
+        },
+        {
+          label: 'Approved',
+          value: data.counts.finalApproved,
+          icon: CheckCircle2,
+          topBar: 'bg-emerald-600',
+          iconStyle: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+          to: buildFilteredLink('/requests', 'FINAL_APPROVED')
+        },
+        {
+          label: 'Rejected',
+          value: data.counts.rejected,
+          icon: XCircle,
+          topBar: 'bg-red-600',
+          iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
+          to: buildFilteredLink('/requests', 'REJECTED')
+        }
+      ]
+    : requesterOnlyMode
     ? [
         {
           label: 'My Requests',
@@ -232,42 +280,6 @@ export const DashboardPage: React.FC = () => {
           topBar: 'bg-red-600',
           iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
           to: buildFilteredLink('/my-requests', 'REJECTED')
-        }
-      ]
-    : showApproverSections
-    ? [
-        {
-          label: isGpsTlGl ? 'Pending GPS TL/GL Review' : 'Pending Approval',
-          value: data.counts.pendingMyApprovalCount,
-          icon: Inbox,
-          topBar: 'bg-amber-500',
-          iconStyle: 'bg-amber-50 text-amber-700 border border-amber-200/80',
-          emphasize: data.counts.pendingMyApprovalCount > 0,
-          to: '/approval-inbox'
-        },
-        {
-          label: 'In Approval',
-          value: data.counts.inApproval,
-          icon: Clock,
-          topBar: 'bg-[#185fa8]',
-          iconStyle: 'bg-blue-50 text-[#185fa8] border border-blue-200/80',
-          to: buildFilteredLink('/requests', 'IN_APPROVAL')
-        },
-        {
-          label: 'Approved',
-          value: data.counts.finalApproved,
-          icon: CheckCircle2,
-          topBar: 'bg-emerald-600',
-          iconStyle: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
-          to: buildFilteredLink('/requests', 'FINAL_APPROVED')
-        },
-        {
-          label: 'Rejected',
-          value: data.counts.rejected,
-          icon: XCircle,
-          topBar: 'bg-red-600',
-          iconStyle: 'bg-red-50 text-red-700 border border-red-200/80',
-          to: buildFilteredLink('/requests', 'REJECTED')
         }
       ]
     : [
@@ -553,7 +565,7 @@ export const DashboardPage: React.FC = () => {
               <FolderKanban className="w-4 h-4" />
             </div>
             <h3 className="text-[15px] font-bold text-navy-900">
-              {canCreateRequest
+              {requesterOnlyMode
                 ? 'My Recent Requests'
                 : isDeptManagerOrHod
                 ? 'Department Recent Requests'
@@ -564,7 +576,7 @@ export const DashboardPage: React.FC = () => {
             </span>
           </div>
           <Link
-            to={buildFilteredLink(canCreateRequest ? '/my-requests' : '/requests')}
+            to={buildFilteredLink(requesterOnlyMode ? '/my-requests' : '/requests')}
             className="w-[116px] py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
           >
             View All <ArrowRight className="w-3.5 h-3.5" />

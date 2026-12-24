@@ -31,6 +31,7 @@ import {
   RequestEditableFields,
   validateRequestFields
 } from '../utils/requestValidation';
+import { formatDesignationDisplay } from '../utils/designationDisplay';
 
 type DetailTab = 'details' | 'timeline' | 'audit';
 
@@ -652,8 +653,17 @@ export const RequestDetailPage: React.FC = () => {
                   <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
                     Requester
                   </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                    {request.requesterName || '—'}
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex flex-col justify-center break-words">
+                    <span>
+                      {request.requesterName || '—'}
+                      {request.requesterEmployeeCode ? ` (${request.requesterEmployeeCode})` : ''}
+                    </span>
+                    {(request.requesterRoleTitleDisplay || request.requesterRoleTitle) && (
+                      <span className="text-[11px] font-normal text-slate-500">
+                        {request.requesterRoleTitleDisplay ||
+                          formatDesignationDisplay(request.requesterRoleTitle)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
@@ -910,9 +920,43 @@ export const RequestDetailPage: React.FC = () => {
                               {stage.approvalPolicy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'}):{' '}
                               <span className="font-medium text-slate-800">
                                 {stage.assignedApprovers
-                                  .map((a) => `${a.displayName} (${a.employeeCode})`)
+                                  .map(
+                                    (a) =>
+                                      `${a.displayName} (${a.employeeCode}${
+                                        a.roleTitleDisplay || a.roleTitle
+                                          ? ` — ${
+                                              a.roleTitleDisplay ||
+                                              formatDesignationDisplay(a.roleTitle)
+                                            }`
+                                          : ''
+                                      })`
+                                  )
                                   .join(', ')}
                               </span>
+                            </>
+                          ) : stage.assignedApprovers && stage.assignedApprovers.length === 1 ? (
+                            <>
+                              Assigned:{' '}
+                              <span className="font-medium text-slate-800">
+                                {stage.assignedApprovers[0].displayName} (
+                                {stage.assignedApprovers[0].employeeCode})
+                              </span>
+                              {(stage.assignedApprovers[0].roleTitleDisplay ||
+                                stage.assignedApprovers[0].roleTitle ||
+                                stage.assignedApprovers[0].departmentName) && (
+                                <span className="text-slate-500">
+                                  {' '}
+                                  &bull;{' '}
+                                  {[
+                                    stage.assignedApprovers[0].roleTitleDisplay ||
+                                      formatDesignationDisplay(stage.assignedApprovers[0].roleTitle),
+                                    stage.assignedApprovers[0].departmentName
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' • ')}
+                                </span>
+                              )}{' '}
+                              (<span className="font-mono">{stage.assignedApprovers[0].email}</span>)
                             </>
                           ) : (
                             <>

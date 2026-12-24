@@ -19,6 +19,7 @@ import {
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
+import { resolveAccessibleDepartmentIdsForApprover } from './designationHierarchy';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
@@ -195,21 +196,29 @@ export async function isUserAuthorizedApprover(
     return true;
   }
   if (repo) {
-    const assigned = await repo.listRequests({ assignedApproverId: user.id });
-    if (assigned.length > 0) return true;
+    const allRequests = await repo.listRequests();
+    const hasAssignedStage = allRequests.some(
+      (req) =>
+        req.status !== 'DRAFT' &&
+        req.approvalStages.some((s) => resolveStageApproverIds(s).includes(user.id))
+    );
+    if (hasAssignedStage) return true;
   }
   return false;
 }
 
 export function canUserViewRequest(
   user: UserWithDepartment,
-  req: ChangeRequestRecord
+  req: ChangeRequestRecord,
+  accessibleDeptIds?: Set<string>
 ): boolean {
   if (isGpsPrivilegedUser(user)) {
     return req.status !== 'DRAFT';
   }
   if (req.requesterId === user.id) return true;
+  if (req.status === 'DRAFT') return false;
   if (req.approvalStages.some((s) => resolveStageApproverIds(s).includes(user.id))) return true;
+  if (req.requesterDeptId && accessibleDeptIds?.has(req.requesterDeptId)) return true;
   if (req.requesterDeptId && req.requesterDeptId === user.departmentId) return true;
   return false;
 }
@@ -258,9 +267,44 @@ export class RequestService {
     return req;
   }
 
+  async getAccessibleDepartmentIdsForUser(actor: UserWithDepartment): Promise<Set<string>> {
+    const [allDepartments, mappings] = await Promise.all([
+      this.integrations.directory.listDepartments(),
+      this.integrations.approvalMapping.listMappings()
+    ]);
+    return resolveAccessibleDepartmentIdsForApprover({
+      userId: actor.id,
+      userDepartment: actor.department,
+      allDepartments,
+      mappings
+    });
+  }
+
+  async listVisibleRequestsForUser(
+    actor: UserWithDepartment,
+    filter?: {
+      status?: string;
+      search?: string;
+      fromDate?: Date;
+      toDate?: Date;
+    }
+  ): Promise<ChangeRequestRecord[]> {
+    const [allMatching, accessibleDeptIds] = await Promise.all([
+      this.listRequests({
+        status: filter?.status,
+        search: filter?.search,
+        fromDate: filter?.fromDate,
+        toDate: filter?.toDate
+      }),
+      this.getAccessibleDepartmentIdsForUser(actor)
+    ]);
+    return allMatching.filter((req) => canUserViewRequest(actor, req, accessibleDeptIds));
+  }
+
   async getRequestByIdForUser(id: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {
     const req = await this.getRequestById(id);
-    if (!canUserViewRequest(actor, req)) {
+    const accessibleDeptIds = await this.getAccessibleDepartmentIdsForUser(actor);
+    if (!canUserViewRequest(actor, req, accessibleDeptIds)) {
       if (isGpsPrivilegedUser(actor) && req.status === 'DRAFT') {
         throw new AppError(
           403,

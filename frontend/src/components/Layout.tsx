@@ -9,6 +9,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { formatDesignationDisplay } from '../utils/designationDisplay';
 
 function getInitials(name?: string): string {
   if (!name) return 'U';
@@ -87,8 +88,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     {currentUser.displayName}
                   </div>
                   <div className="text-[10.5px] font-medium text-slate-500">
-                    {currentUser.roleTitle} &bull;{' '}
-                    {currentUser.department?.name || currentUser.department?.code}
+                    {currentUser.roleTitleDisplay || formatDesignationDisplay(currentUser.roleTitle)}{' '}
+                    &bull; {currentUser.department?.name || currentUser.department?.code}
                   </div>
                 </div>
               </div>

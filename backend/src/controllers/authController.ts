@@ -4,6 +4,7 @@ import { env } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
+import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
   canUserCreateRequests,
   isGpsPrivilegedUser,
@@ -79,6 +80,7 @@ export class AuthController {
           ...result,
           user: {
             ...result.user,
+            roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
             isApprover,
             canCreateRequest: canUserCreateRequests(result.user),
             isGpsUser: isGpsPrivilegedUser(result.user)
@@ -114,6 +116,7 @@ export class AuthController {
         ...result,
         user: {
           ...result.user,
+          roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
           isApprover,
           canCreateRequest: canUserCreateRequests(result.user),
           isGpsUser: isGpsPrivilegedUser(result.user)
@@ -207,6 +210,7 @@ export class AuthController {
         isDevelopmentOnly: this.integrations.auth.mode === 'mock-dev',
         user: {
           ...user,
+          roleTitleDisplay: formatDesignationDisplay(user.roleTitle),
           isApprover,
           canCreateRequest: canUserCreateRequests(user),
           isGpsUser: isGpsPrivilegedUser(user)

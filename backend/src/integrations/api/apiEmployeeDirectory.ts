@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { env } from '../../config/env';
 import { IDataRepository } from '../../repositories/types';
-import { formatDesignationDisplay } from '../../services/stageEligibility';
+import {
+  formatDesignationDisplay,
+  isEligibleHodCandidate,
+  isGpsDepartmentNameOrCode,
+  isPcParentOrgDepartmentNameOrCode
+} from '../../services/designationHierarchy';
 import { DepartmentRecord, SystemRole, UserWithDepartment } from '../../types/domain';
 import { AppError } from '../../utils/errors';
 import { DirectoryEmployeeOption, IEmployeeDirectoryService } from '../interfaces';
@@ -152,9 +157,9 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
       departmentCode: readRowField(row, ['DEPARTMENT', 'DEPT_CODE', 'DEPARTMENT_CODE']),
       departmentName: readRowField(row, ['DEPARTMENTNAME', 'DEPARTMENT_NAME', 'DEPT_NAME']),
       mailId: readRowField(row, ['MAILID', 'MAIL_ID', 'EMAIL', 'email']),
-      reportingManagerEmpNo: readRowField(row, ['REPORTING_MANAGEREMPNO', 'REPORTING_MANAGER_EMPNO']),
+      reportingManagerEmpNo: readRowField(row, ['REPORTING_MANAGERNO', 'REPORTING_MANAGER_NO', 'REPORTING_MANAGEREMPNO', 'REPORTING_MANAGER_EMP_NO']),
       reportingManager: readRowField(row, ['REPORTING_MANAGER']),
-      hodEmpNo: readRowField(row, ['HOD_EMPNO']),
+      hodEmpNo: readRowField(row, ['HOD_NO', 'HODNO', 'HOD_EMPNO', 'HOD_EMP_NO']),
       hod: readRowField(row, ['HOD'])
     };
   }
@@ -498,7 +503,8 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
     const deptName = record.departmentName || record.departmentCode || 'General';
     const department = await this.repo.upsertDirectoryDepartment({
       code: deptCode,
-      name: deptName
+      name: deptName,
+      isGpsDepartment: isGpsDepartmentNameOrCode(deptCode, deptName)
     });
 
     return this.repo.syncDirectoryUser({
@@ -549,6 +555,15 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
 
     const syncedUser = await this.syncApiRecord(matched, 'REQUESTER');
 
+    let hodRecord: DirectoryApiEmployeeRecord | null = null;
+    if (matched.hodEmpNo) {
+      try {
+        hodRecord = this.findMatchingEmployee(employees, matched.hodEmpNo);
+      } catch {
+        hodRecord = null;
+      }
+    }
+
     const [managerUser, hodUser] = await Promise.all([
       this.trySyncApproverFromDirectory(
         employees,
@@ -556,32 +571,56 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
         'MANAGER',
         syncedUser
       ),
-      this.trySyncApproverFromDirectory(employees, matched.hodEmpNo, 'HOD', syncedUser)
+      hodRecord &&
+      isEligibleHodCandidate(hodRecord.designation, hodRecord.empGrade, {
+        isApprovedOrgMappedHod: true
+      })
+        ? this.trySyncApproverFromDirectory(employees, matched.hodEmpNo, 'HOD', syncedUser)
+        : Promise.resolve(null)
     ]);
 
-    if (managerUser && hodUser) {
-      const existingMapping = await this.repo.getApprovalMappingByDepartmentId(
-        syncedUser.departmentId
-      );
-      if (!existingMapping) {
-        const allDepts = await this.repo.listDepartments();
-        const gpsDept = allDepts.find((d) => d.isGpsDepartment);
-        const gpsMapping = gpsDept
-          ? await this.repo.getApprovalMappingByDepartmentId(gpsDept.id)
-          : null;
-        if (gpsMapping) {
-          await this.repo.upsertApprovalMapping(syncedUser.departmentId, {
-            deptManagerId: managerUser.id,
-            deptHodId: hodUser.id,
-            gpsTlGlId: gpsMapping.gpsTlGlId,
-            gpsTlGlIds: gpsMapping.gpsTlGlIds,
-            gpsDmId: gpsMapping.gpsDmId,
-            gpsHodId: gpsMapping.gpsHodId,
-            gpsHodIds: gpsMapping.gpsHodIds,
-            stage3ApprovalPolicy: gpsMapping.stage3ApprovalPolicy,
-            stage5ApprovalPolicy: gpsMapping.stage5ApprovalPolicy
-          });
+    const existingMapping = await this.repo.getApprovalMappingByDepartmentId(
+      syncedUser.departmentId
+    );
+    if (!existingMapping) {
+      const allDepts = await this.repo.listDepartments();
+      const gpsDept = allDepts.find((d) => d.isGpsDepartment);
+      const gpsMapping = gpsDept
+        ? await this.repo.getApprovalMappingByDepartmentId(gpsDept.id)
+        : null;
+
+      let resolvedMgrId = managerUser?.id ?? null;
+      let resolvedHodId = hodUser?.id ?? null;
+
+      if (
+        (!resolvedMgrId || !resolvedHodId) &&
+        isGpsDepartmentNameOrCode(syncedUser.department.code, syncedUser.department.name)
+      ) {
+        const pcParentDepts = allDepts.filter((d) =>
+          isPcParentOrgDepartmentNameOrCode(d.code, d.name)
+        );
+        for (const parentDept of pcParentDepts) {
+          const parentMapping = await this.repo.getApprovalMappingByDepartmentId(parentDept.id);
+          if (parentMapping) {
+            resolvedMgrId = resolvedMgrId ?? parentMapping.deptManagerId;
+            resolvedHodId = resolvedHodId ?? parentMapping.deptHodId;
+            break;
+          }
         }
+      }
+
+      if (resolvedMgrId && resolvedHodId && gpsMapping) {
+        await this.repo.upsertApprovalMapping(syncedUser.departmentId, {
+          deptManagerId: resolvedMgrId,
+          deptHodId: resolvedHodId,
+          gpsTlGlId: gpsMapping.gpsTlGlId,
+          gpsTlGlIds: gpsMapping.gpsTlGlIds,
+          gpsDmId: gpsMapping.gpsDmId,
+          gpsHodId: gpsMapping.gpsHodId,
+          gpsHodIds: gpsMapping.gpsHodIds,
+          stage3ApprovalPolicy: gpsMapping.stage3ApprovalPolicy,
+          stage5ApprovalPolicy: gpsMapping.stage5ApprovalPolicy
+        });
       }
     }
 

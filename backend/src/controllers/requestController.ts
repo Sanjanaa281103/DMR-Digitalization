@@ -76,8 +76,18 @@ export class RequestController {
           );
         }
         filter.assignedApproverId = actor.id;
+        const requests = await this.requestService.listRequests(filter);
+        res.json({ requests });
+        return;
       } else if (!isGpsUser) {
-        filter.requesterDeptId = actor.departmentId;
+        const requests = await this.requestService.listVisibleRequestsForUser(actor, {
+          status,
+          search,
+          fromDate,
+          toDate
+        });
+        res.json({ requests });
+        return;
       }
 
       const requests = await this.requestService.listRequests(filter);
@@ -99,19 +109,20 @@ export class RequestController {
         tzOffset: req.query.tzOffset
       });
 
+      const isRequesterOnly = canCreateRequest && !isApprover && !isGpsUser;
       const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
-        this.requestService.listRequests(
-          isGpsUser
-            ? { excludeDrafts: true, fromDate, toDate }
-            : { requesterDeptId: actor.departmentId, fromDate, toDate }
-        ),
+        isGpsUser
+          ? this.requestService.listRequests({ excludeDrafts: true, fromDate, toDate })
+          : isRequesterOnly
+          ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })
+          : this.requestService.listVisibleRequestsForUser(actor, { fromDate, toDate }),
         canCreateRequest
           ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })
           : Promise.resolve([]),
         isApprover
           ? this.requestService.listRequests({
               assignedApproverId: actor.id,
-              excludeDrafts: isGpsUser,
+              excludeDrafts: true,
               fromDate,
               toDate
             })

@@ -72,7 +72,7 @@ const MULTI_MANAGER_API_RECORDS = [
     EMP_NO: '00301',
     EMP_NAME: 'DAVE GPS TL',
     EMP_GRADE: 'Z12',
-    DESIGNATION: 'ENGINEER',
+    DESIGNATION: 'OFFICER',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
     MAILID: 'dave.gpstl@tiei.toyota-industries.com',

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { env } from '../config/env';
+import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
   ApprovalMappingRecord,
   ApprovalPolicy,
@@ -507,13 +508,18 @@ export class LocalDevRepository implements IDataRepository {
         const assignedApprovers: AssignedApproverSummary[] = eligibleIds
           .map((uid) => this.state.users.find((u) => u.id === uid))
           .filter((u): u is UserRecord => Boolean(u))
-          .map((u) => ({
-            id: u.id,
-            employeeCode: u.employeeCode,
-            displayName: u.displayName,
-            email: u.email,
-            roleTitle: u.roleTitle
-          }));
+          .map((u) => {
+            const dept = this.state.departments.find((d) => d.id === u.departmentId);
+            return {
+              id: u.id,
+              employeeCode: u.employeeCode,
+              displayName: u.displayName,
+              email: u.email,
+              roleTitle: u.roleTitle,
+              roleTitleDisplay: formatDesignationDisplay(u.roleTitle),
+              departmentName: dept?.name || dept?.code || undefined
+            };
+          });
         const primaryAssigned = assignedApprovers[0];
         const acted = stage.actedById
           ? this.state.users.find((u) => u.id === stage.actedById)
@@ -535,6 +541,11 @@ export class LocalDevRepository implements IDataRepository {
     return {
       ...structuredClone(req),
       requesterName: requester?.displayName ?? req.requesterName,
+      requesterEmployeeCode: requester?.employeeCode ?? req.requesterEmployeeCode,
+      requesterRoleTitle: requester?.roleTitle ?? req.requesterRoleTitle,
+      requesterRoleTitleDisplay: requester?.roleTitle
+        ? formatDesignationDisplay(requester.roleTitle)
+        : req.requesterRoleTitleDisplay,
       items: req.items.slice().sort((a, b) => a.slNo - b.slNo),
       approvalStages: enrichedStages
     };
@@ -597,6 +608,7 @@ export class LocalDevRepository implements IDataRepository {
   async upsertDirectoryDepartment(input: {
     code: string;
     name: string;
+    isGpsDepartment?: boolean;
   }): Promise<DepartmentRecord> {
     const cleanCode = input.code.trim();
     const cleanName = input.name.trim() || cleanCode;
@@ -604,8 +616,10 @@ export class LocalDevRepository implements IDataRepository {
       (d) => d.code.trim().toUpperCase() === cleanCode.toUpperCase()
     );
     if (existing) {
-      if (cleanName && existing.name !== cleanName) {
+      const nextIsGps = input.isGpsDepartment ? true : existing.isGpsDepartment;
+      if ((cleanName && existing.name !== cleanName) || existing.isGpsDepartment !== nextIsGps) {
         existing.name = cleanName;
+        existing.isGpsDepartment = nextIsGps;
         this.flush();
       }
       return structuredClone(existing);
@@ -615,7 +629,7 @@ export class LocalDevRepository implements IDataRepository {
       id: `dept-${crypto.randomUUID().slice(0, 8)}`,
       code: cleanCode,
       name: cleanName,
-      isGpsDepartment: false
+      isGpsDepartment: Boolean(input.isGpsDepartment)
     };
     this.state.departments.push(created);
     this.flush();

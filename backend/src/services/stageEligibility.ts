@@ -1,4 +1,14 @@
 import { ApprovalMappingRecord, DepartmentRecord, UserWithDepartment } from '../types/domain';
+import {
+  formatDesignationDisplay,
+  isEligibleHodCandidate,
+  isEligibleManagerCandidate,
+  isGpsDepartmentNameOrCode,
+  isPcParentOrgDepartmentNameOrCode,
+  normalizeDeptToken
+} from './designationHierarchy';
+
+export { formatDesignationDisplay };
 
 export interface StageCandidateLike {
   employeeCode: string;
@@ -38,36 +48,6 @@ function normalizeCode(value: string | null | undefined): string {
     return trimmed.replace(/^0+/, '') || '0';
   }
   return trimmed;
-}
-
-function normalizeDeptToken(value: string | null | undefined): string {
-  return (value ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, ' ')
-    .trim();
-}
-
-/**
- * Applies the company designation mapping (`TL = Engineer`, `GL = Senior Engineer`)
- * while preserving the underlying API/reference designation text.
- */
-export function formatDesignationDisplay(designation: string): string {
-  const clean = designation.trim();
-  if (!clean) return clean;
-  const upper = clean.toUpperCase();
-  if (
-    upper === 'SENIOR ENGINEER' ||
-    upper === 'SR ENGINEER' ||
-    upper === 'SR. ENGINEER' ||
-    upper === 'SENIOR OFFICER'
-  ) {
-    return `${clean} (GL)`;
-  }
-  if (upper === 'ENGINEER') {
-    return `${clean} (TL)`;
-  }
-  return clean;
 }
 
 export function isNonApproverRole(designation: string, empGrade?: string): boolean {

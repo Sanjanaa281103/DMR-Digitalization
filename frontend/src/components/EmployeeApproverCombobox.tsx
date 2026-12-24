@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
+import { formatDesignationDisplay } from '../utils/designationDisplay';
 import { DirectoryEmployeeOption } from '../types';
 
 interface EmployeeApproverComboboxProps {
@@ -241,7 +242,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-600 truncate mt-0.5">
-                    {emp.designationDisplay ?? emp.designation} &bull;{' '}
+                    {emp.designationDisplay ?? formatDesignationDisplay(emp.designation)} &bull;{' '}
                     {emp.departmentName || emp.departmentCode}
                   </div>
                 </button>

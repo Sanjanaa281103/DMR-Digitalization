@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { env } from '../config/env';
+import { formatDesignationDisplay } from '../services/designationHierarchy';
 import { hashPasswordSync } from '../utils/passwordHash';
 import {
   ApprovalMappingRecord,
@@ -122,6 +123,11 @@ function mapRequest(
     changingPoint: raw.changingPoint,
     requesterId: raw.requesterId,
     requesterName: raw.requester?.displayName,
+    requesterEmployeeCode: raw.requester?.employeeCode,
+    requesterRoleTitle: raw.requester?.roleTitle,
+    requesterRoleTitleDisplay: raw.requester?.roleTitle
+      ? formatDesignationDisplay(raw.requester.roleTitle)
+      : undefined,
     requesterDeptId: raw.requesterDeptId,
     requesterDepartmentName: raw.requesterDepartmentName,
     requesterPicEmail: raw.requesterPicEmail,
@@ -225,11 +231,25 @@ export class PrismaRepository implements IDataRepository {
         employeeCode: true,
         displayName: true,
         email: true,
-        roleTitle: true
+        roleTitle: true,
+        department: {
+          select: {
+            name: true,
+            code: true
+          }
+        }
       }
     });
     for (const u of users) {
-      directory.set(u.id, u);
+      directory.set(u.id, {
+        id: u.id,
+        employeeCode: u.employeeCode,
+        displayName: u.displayName,
+        email: u.email,
+        roleTitle: u.roleTitle,
+        roleTitleDisplay: formatDesignationDisplay(u.roleTitle),
+        departmentName: u.department?.name || u.department?.code || undefined
+      });
     }
     return directory;
   }
@@ -407,6 +427,7 @@ export class PrismaRepository implements IDataRepository {
   async upsertDirectoryDepartment(input: {
     code: string;
     name: string;
+    isGpsDepartment?: boolean;
   }): Promise<DepartmentRecord> {
     const cleanCode = input.code.trim();
     const cleanName = input.name.trim() || cleanCode;
@@ -414,10 +435,14 @@ export class PrismaRepository implements IDataRepository {
       where: { code: { equals: cleanCode, mode: 'insensitive' } }
     });
     if (existing) {
-      if (cleanName && existing.name !== cleanName) {
+      const nextIsGps = input.isGpsDepartment ? true : existing.isGpsDepartment;
+      if ((cleanName && existing.name !== cleanName) || existing.isGpsDepartment !== nextIsGps) {
         return this.prisma.department.update({
           where: { id: existing.id },
-          data: { name: cleanName }
+          data: {
+            name: cleanName,
+            isGpsDepartment: nextIsGps
+          }
         });
       }
       return existing;
@@ -426,7 +451,7 @@ export class PrismaRepository implements IDataRepository {
       data: {
         code: cleanCode,
         name: cleanName,
-        isGpsDepartment: false
+        isGpsDepartment: Boolean(input.isGpsDepartment)
       }
     });
   }

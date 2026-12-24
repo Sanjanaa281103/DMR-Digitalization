@@ -4,6 +4,7 @@ import { ApprovalQueueTable } from '../components/ApprovalQueueTable';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import { ChangeRequest } from '../types';
+import { formatDesignationDisplay } from '../utils/designationDisplay';
 
 export const ApprovalInboxPage: React.FC = () => {
   const { currentUser } = useAuth();
@@ -47,7 +48,10 @@ export const ApprovalInboxPage: React.FC = () => {
               <p className="text-xs sm:text-sm text-slate-600 mt-0.5 truncate">
                 Requests awaiting your decision as{' '}
                 <span className="font-semibold text-navy-900">{currentUser?.displayName}</span>
-                {currentUser?.roleTitle ? ` (${currentUser.roleTitle})` : ''}.
+                {currentUser?.roleTitle
+                  ? ` (${currentUser.roleTitleDisplay || formatDesignationDisplay(currentUser.roleTitle)})`
+                  : ''}
+                .
               </p>
             </div>
           </div>

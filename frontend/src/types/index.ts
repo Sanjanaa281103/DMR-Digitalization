@@ -56,6 +56,8 @@ export interface AssignedApproverSummary {
   displayName: string;
   email: string;
   roleTitle: string;
+  roleTitleDisplay?: string;
+  departmentName?: string;
 }
 
 export interface StageApprovalDecision {
@@ -108,6 +110,7 @@ export interface User {
   displayName: string;
   email: string;
   roleTitle: string;
+  roleTitleDisplay?: string;
   systemRole: SystemRole;
   departmentId: string;
   isActive: boolean;
@@ -200,6 +203,9 @@ export interface ChangeRequest {
   changingPoint: string | null;
   requesterId: string;
   requesterName?: string;
+  requesterEmployeeCode?: string;
+  requesterRoleTitle?: string;
+  requesterRoleTitleDisplay?: string;
   requesterDeptId: string;
   requesterDepartmentName: string;
   requesterPicEmail: string;
