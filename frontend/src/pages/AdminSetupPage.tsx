@@ -531,7 +531,7 @@ export const AdminSetupPage: React.FC = () => {
                         <div className="font-mono text-[11px] text-slate-500">{u.email}</div>
                       </td>
                       <td className="px-3 py-2 font-mono">{u.systemRole}</td>
-                      <td className="px-3 py-2">{u.department.code}</td>
+                      <td className="px-3 py-2">{u.department?.name || u.department?.code}</td>
                     </tr>
                   ))}
                 </tbody>

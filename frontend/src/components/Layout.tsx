@@ -87,7 +87,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     {currentUser.displayName}
                   </div>
                   <div className="text-[10.5px] font-medium text-slate-500">
-                    {currentUser.roleTitle} &bull; {currentUser.department.code}
+                    {currentUser.roleTitle} &bull;{' '}
+                    {currentUser.department?.name || currentUser.department?.code}
                   </div>
                 </div>
               </div>

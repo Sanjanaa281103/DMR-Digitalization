@@ -536,4 +536,78 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       )
     ).toBe(true);
   });
+
+  it('preserves DEPARTMENT as code while mapping DEPARTMENTNAME as human-readable name (falling back to code when empty)', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const page = new URL(url).searchParams.get('page');
+      if (page === '1') {
+        return jsonResponse({
+          data: [
+            {
+              EMP_NO: '23790',
+              EMP_NAME: 'SANJANAA GOWDA A',
+              EMP_GRADE: 'AP3',
+              DESIGNATION: 'APPRENTICE',
+              DEPARTMENT: '099',
+              DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+              MAILID: 'sanjanaa.gowda@tiei.toyota-industries.com',
+              REPORTING_MANAGEREMPNO: '',
+              REPORTING_MANAGER: '',
+              HOD_EMPNO: '',
+              HOD: ''
+            },
+            {
+              EMP_NO: '99001',
+              EMP_NAME: 'NO DEPT NAME EMP',
+              EMP_GRADE: 'Z21',
+              DESIGNATION: 'SENIOR ENGINEER',
+              DEPARTMENT: '088',
+              DEPARTMENTNAME: '',
+              MAILID: 'nodeptname@tiei.toyota-industries.com',
+              REPORTING_MANAGEREMPNO: '',
+              REPORTING_MANAGER: '',
+              HOD_EMPNO: '',
+              HOD: ''
+            }
+          ]
+        });
+      }
+      return jsonResponse({ data: [] });
+    });
+
+    const { app } = createApiAppWithFetch(fetchMock);
+
+    const act1 = await request(app).post('/api/auth/activate').send({
+      employeeId: '23790',
+      temporaryPassword: env.DEV_TEMP_PASSWORD,
+      newPassword: 'Password1',
+      confirmPassword: 'Password1'
+    });
+    expect(act1.status).toBe(200);
+    const me1 = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${act1.body.token}`);
+    expect(me1.status).toBe(200);
+    expect(me1.body.user.roleTitle).toBe('APPRENTICE');
+    expect(me1.body.user.department).toMatchObject({
+      code: '099',
+      name: 'INFORMATION SYSTEMS'
+    });
+
+    const act2 = await request(app).post('/api/auth/activate').send({
+      employeeId: '99001',
+      temporaryPassword: env.DEV_TEMP_PASSWORD,
+      newPassword: 'Password1',
+      confirmPassword: 'Password1'
+    });
+    expect(act2.status).toBe(200);
+    const me2 = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${act2.body.token}`);
+    expect(me2.status).toBe(200);
+    expect(me2.body.user.department).toMatchObject({
+      code: '088',
+      name: '088'
+    });
+  });
 });
