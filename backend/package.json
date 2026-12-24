@@ -12,7 +12,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
-    "db:import:dev-json": "tsx prisma/importDevStore.ts"
+    "db:import:dev-json": "tsx prisma/importDevStore.ts",
+    "db:update-temp-password": "tsx prisma/updateUnactivatedTempPassword.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",
