@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
@@ -624,5 +626,191 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
       .get(`/api/requests/${unrelatedSubmit.body.request.id}`)
       .set('Authorization', `Bearer ${pcDgm.token}`);
     expect(pcDgmViewUnrelated.status).toBe(403);
+  });
+
+  it('allows same-department employees to view colleagues submitted requests while keeping drafts private, unrelated departments isolated, and approval restricted', async () => {
+    const isTeamRecords = [
+      ...ORG_API_RECORDS,
+      {
+        EMP_NO: '23791',
+        EMP_NAME: 'IS TL',
+        EMP_GRADE: 'Z12',
+        DESIGNATION: 'OFFICER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.tl@tiei.toyota-industries.com',
+        REPORTING_MANAGERNO: '25007',
+        REPORTING_MANAGER: 'BYRE GOWDA T',
+        HOD_NO: '25062',
+        HOD: 'DINESH HARALALLIMATH'
+      },
+      {
+        EMP_NO: '23792',
+        EMP_NAME: 'IS TRAINEE A',
+        EMP_GRADE: 'AP3',
+        DESIGNATION: 'APPRENTICE',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.trainee.a@tiei.toyota-industries.com',
+        REPORTING_MANAGERNO: '25007',
+        REPORTING_MANAGER: 'BYRE GOWDA T',
+        HOD_NO: '25062',
+        HOD: 'DINESH HARALALLIMATH'
+      },
+      {
+        EMP_NO: '23793',
+        EMP_NAME: 'IS TRAINEE B',
+        EMP_GRADE: 'AP3',
+        DESIGNATION: 'APPRENTICE',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.trainee.b@tiei.toyota-industries.com',
+        REPORTING_MANAGERNO: '25007',
+        REPORTING_MANAGER: 'BYRE GOWDA T',
+        HOD_NO: '25062',
+        HOD: 'DINESH HARALALLIMATH'
+      }
+    ];
+
+    const { app } = createOrgHarness(isTeamRecords);
+    const isTl = await activateAndLogin(app, '23791', 'IsTeam#1');
+    const isTraineeA = await activateAndLogin(app, '23792', 'IsTeam#1');
+    const isTraineeB = await activateAndLogin(app, '23793', 'IsTeam#1');
+    const otherDeptUser = await activateAndLogin(app, '00751', 'OtherDept#1'); // 014 SAFETY & ENVIRONMENT
+    const gpsUser = await activateAndLogin(app, '25259', 'GpsPass#1'); // 137 PC - GPS
+    await activateAndLogin(app, '25007', 'SafetyMgr#1');
+
+    // 1. Trainee A creates a draft -> must remain private ONLY to Trainee A
+    const traineeADraft = await request(app)
+      .post('/api/requests/drafts')
+      .set('Authorization', `Bearer ${isTraineeA.token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-DRAFT',
+        purpose: 'New project requirement',
+        changingPoint: 'Standard stock need to revise',
+        requesterDeptId: isTraineeA.user.departmentId,
+        requesterPicEmail: isTraineeA.user.email,
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE PART',
+            presentValue: '5',
+            proposedValue: '10'
+          }
+        ]
+      });
+    expect(traineeADraft.status).toBe(201);
+    const draftId = traineeADraft.body.request.id as string;
+
+    // 2. IS TL submits a request in INFORMATION SYSTEMS (099)
+    const tlSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${isTl.token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-IS-10',
+        purpose: 'New project requirement',
+        changingPoint: 'Standard stock need to revise',
+        requesterDeptId: isTl.user.departmentId,
+        requesterPicEmail: isTl.user.email,
+        stageApprovers: { '1': '25007' },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'IS LINE PART SPEC',
+            presentValue: '12 Nos',
+            proposedValue: '24 Nos'
+          }
+        ]
+      });
+    expect(tlSubmit.status).toBe(201);
+    const submittedId = tlSubmit.body.request.id as string;
+
+    // 3. Same-department colleague (Trainee B) sees TL's submitted request on dashboard & list,
+    //    cannot see Trainee A's draft, and myRequestsCount stays 0
+    const traineeBDash = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${isTraineeB.token}`);
+    const traineeBList = await request(app)
+      .get('/api/requests')
+      .set('Authorization', `Bearer ${isTraineeB.token}`);
+    expect(traineeBDash.status).toBe(200);
+    expect(traineeBDash.body.counts.total).toBe(1);
+    expect(traineeBDash.body.counts.inApproval).toBe(1);
+    expect(traineeBDash.body.counts.draft).toBe(0);
+    expect(traineeBDash.body.counts.myRequestsCount).toBe(0);
+    expect(traineeBDash.body.counts.total).toBe(traineeBList.body.requests.length);
+    expect(traineeBDash.body.recentRequests[0].id).toBe(submittedId);
+    expect(traineeBDash.body.recentRequests[0].requesterName).toBe('IS TL');
+    expect(traineeBDash.body.recentRequests[0].requesterEmployeeCode).toBe('23791');
+
+    // Trainee A sees BOTH own draft (draft: 1) and TL's submitted request (inApproval: 1, total: 2)
+    const traineeADash = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${isTraineeA.token}`);
+    expect(traineeADash.body.counts.total).toBe(2);
+    expect(traineeADash.body.counts.draft).toBe(1);
+    expect(traineeADash.body.counts.inApproval).toBe(1);
+    expect(traineeADash.body.counts.myRequestsCount).toBe(1);
+
+    // Trainee B opens TL's submitted request & Change Point items, preserving original requester
+    const traineeBView = await request(app)
+      .get(`/api/requests/${submittedId}`)
+      .set('Authorization', `Bearer ${isTraineeB.token}`);
+    expect(traineeBView.status).toBe(200);
+    expect(traineeBView.body.request.requesterName).toBe('IS TL');
+    expect(traineeBView.body.request.requesterEmployeeCode).toBe('23791');
+    expect(traineeBView.body.request.requesterDepartmentName).toBe('INFORMATION SYSTEMS');
+    expect(traineeBView.body.request.items[0].itemDescriptionSpec).toBe('IS LINE PART SPEC');
+
+    // Trainee B gets 403 trying to view Trainee A's draft
+    const traineeBViewDraft = await request(app)
+      .get(`/api/requests/${draftId}`)
+      .set('Authorization', `Bearer ${isTraineeB.token}`);
+    expect(traineeBViewDraft.status).toBe(403);
+
+    // Trainee B can view TL's request, NOT approve or reject it -> 403
+    const unauthApprove = await request(app)
+      .post(`/api/requests/${submittedId}/approve`)
+      .set('Authorization', `Bearer ${isTraineeB.token}`)
+      .send({ expectedStage: 1, nextApproverEmployeeCode: '25062' });
+    expect(unauthApprove.status).toBe(403);
+    const unauthReject = await request(app)
+      .post(`/api/requests/${submittedId}/reject`)
+      .set('Authorization', `Bearer ${isTraineeB.token}`)
+      .send({ expectedStage: 1, comments: 'Not authorized' });
+    expect(unauthReject.status).toBe(403);
+
+    // 4. Unrelated department employee (014) CANNOT see IS requests on dashboard or GET /api/requests/:id
+    const otherDash = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${otherDeptUser.token}`);
+    expect(otherDash.body.counts.total).toBe(0);
+    const otherView = await request(app)
+      .get(`/api/requests/${submittedId}`)
+      .set('Authorization', `Bearer ${otherDeptUser.token}`);
+    expect(otherView.status).toBe(403);
+
+    // 5. GPS user (PC - GPS 137) sees non-draft cross-department request, excludes draft
+    const gpsDash = await request(app)
+      .get('/api/dashboard')
+      .set('Authorization', `Bearer ${gpsUser.token}`);
+    expect(gpsDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
+    expect(gpsDash.body.counts.draft).toBe(0);
+    expect(gpsDash.body.recentRequests.some((r: { id: string }) => r.id === submittedId)).toBe(true);
+    expect(gpsDash.body.recentRequests.some((r: { id: string }) => r.id === draftId)).toBe(false);
+
+    // 6. Verify DashboardPage heading displays "Recent Requests" (and not "My Recent Requests")
+    const dashboardSource = fs.readFileSync(
+      path.resolve(__dirname, '../../frontend/src/pages/DashboardPage.tsx'),
+      'utf8'
+    );
+    expect(dashboardSource).not.toContain("'My Recent Requests'");
+    expect(dashboardSource).toContain("'Recent Requests'");
   });
 });

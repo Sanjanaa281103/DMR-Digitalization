@@ -39,6 +39,38 @@ const INPUT_BASE =
 const PRIMARY_BTN =
   'w-full h-[46px] inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-sm font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed';
 
+interface PasswordVisibilityToggleProps {
+  visible: boolean;
+  onToggle: () => void;
+  showLabel?: string;
+  hideLabel?: string;
+}
+
+const PasswordVisibilityToggle: React.FC<PasswordVisibilityToggleProps> = ({
+  visible,
+  onToggle,
+  showLabel = 'Show password',
+  hideLabel = 'Hide password'
+}) => {
+  const label = visible ? hideLabel : showLabel;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={label}
+      aria-pressed={visible}
+      title={label}
+      className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 w-8 h-8 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-navy-800 hover:bg-slate-200/50 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/25 cursor-pointer"
+    >
+      {visible ? (
+        <EyeOff className="w-4 h-4 pointer-events-none" aria-hidden="true" />
+      ) : (
+        <Eye className="w-4 h-4 pointer-events-none" aria-hidden="true" />
+      )}
+    </button>
+  );
+};
+
 export const LoginPage: React.FC = () => {
   const { currentUser, loginWithCredentials, activateAccount, logout } = useAuth();
   const navigate = useNavigate();
@@ -76,21 +108,25 @@ export const LoginPage: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
+  const resetPasswordVisibility = () => {
+    setShowPassword(false);
+    setShowTempPassword(false);
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
+  };
+
   const resetFormFields = () => {
     setEmployeeId('');
     setPassword('');
-    setShowPassword(false);
     setActivationToken('');
     setActivationDisplayName('');
     setTemporaryPassword('');
-    setShowTempPassword(false);
     setNewPassword('');
-    setShowNewPassword(false);
     setConfirmPassword('');
-    setShowConfirmPassword(false);
     setVerificationCode('');
     setDevResetPreviews([]);
     setShowDevPreviews(false);
+    resetPasswordVisibility();
   };
 
   useEffect(() => {
@@ -154,6 +190,7 @@ export const LoginPage: React.FC = () => {
 
   const switchView = (next: LoginView) => {
     clearFeedback();
+    resetPasswordVisibility();
     setView(next);
   };
 
@@ -183,6 +220,7 @@ export const LoginPage: React.FC = () => {
         setPassword('');
         setNewPassword('');
         setConfirmPassword('');
+        resetPasswordVisibility();
         setInfoMessage(result.message);
         setView('activate-challenge');
         return;
@@ -242,6 +280,7 @@ export const LoginPage: React.FC = () => {
       setVerificationCode('');
       setNewPassword('');
       setConfirmPassword('');
+      resetPasswordVisibility();
       setView('reset-password');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process password reset request.');
@@ -279,6 +318,7 @@ export const LoginPage: React.FC = () => {
       setNewPassword('');
       setConfirmPassword('');
       setShowDevPreviews(false);
+      resetPasswordVisibility();
       setView('signin');
       setInfoMessage(res.message);
     } catch (err) {
@@ -477,23 +517,15 @@ export const LoginPage: React.FC = () => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter your password"
-                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors.password
+                        className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors.password
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
                           }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <PasswordVisibilityToggle
+                        visible={showPassword}
+                        onToggle={() => setShowPassword((prev) => !prev)}
+                      />
                     </div>
                     {fieldErrors.password && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors.password}</p>
@@ -588,22 +620,14 @@ export const LoginPage: React.FC = () => {
                             value={temporaryPassword}
                             onChange={(e) => setTemporaryPassword(e.target.value)}
                             placeholder="Enter your temporary password"
-                            className={`${INPUT_BASE} pl-10 pr-10 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                            className={`${INPUT_BASE} pl-10 pr-11 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
                           />
-                          <button
-                            type="button"
-                            onClick={() => setShowTempPassword((p) => !p)}
-                            aria-label={
-                              showTempPassword ? 'Hide temporary password' : 'Show temporary password'
-                            }
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
-                          >
-                            {showTempPassword ? (
-                              <EyeOff className="w-4 h-4" />
-                            ) : (
-                              <Eye className="w-4 h-4" />
-                            )}
-                          </button>
+                          <PasswordVisibilityToggle
+                            visible={showTempPassword}
+                            onToggle={() => setShowTempPassword((p) => !p)}
+                            showLabel="Show temporary password"
+                            hideLabel="Hide temporary password"
+                          />
                         </div>
                       </div>
                     </>
@@ -628,23 +652,17 @@ export const LoginPage: React.FC = () => {
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="At least 8 chars, letters & numbers"
-                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['newPassword']
+                        className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['newPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
                           }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPassword((p) => !p)}
-                        aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
-                      >
-                        {showNewPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <PasswordVisibilityToggle
+                        visible={showNewPassword}
+                        onToggle={() => setShowNewPassword((p) => !p)}
+                        showLabel="Show new password"
+                        hideLabel="Hide new password"
+                      />
                     </div>
                     {fieldErrors['newPassword'] && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors['newPassword']}</p>
@@ -670,25 +688,17 @@ export const LoginPage: React.FC = () => {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
-                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['confirmPassword']
+                        className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['confirmPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
                           }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((p) => !p)}
-                        aria-label={
-                          showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
-                        }
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <PasswordVisibilityToggle
+                        visible={showConfirmPassword}
+                        onToggle={() => setShowConfirmPassword((p) => !p)}
+                        showLabel="Show confirm password"
+                        hideLabel="Hide confirm password"
+                      />
                     </div>
                     {fieldErrors['confirmPassword'] && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors['confirmPassword']}</p>
@@ -897,23 +907,17 @@ export const LoginPage: React.FC = () => {
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="At least 8 chars, letters & numbers"
-                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['newPassword']
+                        className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['newPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
                           }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPassword((p) => !p)}
-                        aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
-                      >
-                        {showNewPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <PasswordVisibilityToggle
+                        visible={showNewPassword}
+                        onToggle={() => setShowNewPassword((p) => !p)}
+                        showLabel="Show new password"
+                        hideLabel="Hide new password"
+                      />
                     </div>
                     {fieldErrors['newPassword'] && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors['newPassword']}</p>
@@ -939,25 +943,17 @@ export const LoginPage: React.FC = () => {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
-                        className={`${INPUT_BASE} pl-10 pr-10 ${fieldErrors['confirmPassword']
+                        className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['confirmPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
                           }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((p) => !p)}
-                        aria-label={
-                          showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
-                        }
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy-800 p-1 rounded"
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                      <PasswordVisibilityToggle
+                        visible={showConfirmPassword}
+                        onToggle={() => setShowConfirmPassword((p) => !p)}
+                        showLabel="Show confirm password"
+                        hideLabel="Hide confirm password"
+                      />
                     </div>
                     {fieldErrors['confirmPassword'] && (
                       <p className="text-xs text-red-700 mt-1">{fieldErrors['confirmPassword']}</p>

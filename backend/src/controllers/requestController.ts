@@ -109,12 +109,9 @@ export class RequestController {
         tzOffset: req.query.tzOffset
       });
 
-      const isRequesterOnly = canCreateRequest && !isApprover && !isGpsUser;
       const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
         isGpsUser
           ? this.requestService.listRequests({ excludeDrafts: true, fromDate, toDate })
-          : isRequesterOnly
-          ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })
           : this.requestService.listVisibleRequestsForUser(actor, { fromDate, toDate }),
         canCreateRequest
           ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })

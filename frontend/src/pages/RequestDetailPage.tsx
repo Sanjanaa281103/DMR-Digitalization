@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  History,
   FileText,
   Edit3,
   AlertCircle,
@@ -15,6 +14,7 @@ import {
   Lock,
   RotateCcw,
   Save,
+  User,
   X
 } from 'lucide-react';
 import { ChangePointTable } from '../components/ChangePointTable';
@@ -24,16 +24,15 @@ import { SpecificationChangeFields } from '../components/SpecificationChangeFiel
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, downloadRequestPdf } from '../services/apiClient';
-import { AuditEvent, ChangePointRow, ChangeRequest, DirectoryEmployeeOption } from '../types';
+import { ChangePointRow, ChangeRequest, DirectoryEmployeeOption } from '../types';
 import {
   canApproverEditRequest,
   isRequestDetailsFrozen,
   RequestEditableFields,
   validateRequestFields
 } from '../utils/requestValidation';
-import { formatDesignationDisplay } from '../utils/designationDisplay';
 
-type DetailTab = 'details' | 'timeline' | 'audit';
+type DetailTab = 'details' | 'timeline';
 
 function getRequestTypeBadge(type: string | null | undefined): {
   pillClasses: string;
@@ -65,7 +64,6 @@ export const RequestDetailPage: React.FC = () => {
   const justSubmitted = Boolean((location.state as { justSubmitted?: boolean } | null)?.justSubmitted);
 
   const [request, setRequest] = useState<ChangeRequest | null>(null);
-  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [activeTab, setActiveTab] = useState<DetailTab>('details');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -112,12 +110,8 @@ export const RequestDetailPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [reqRes, auditRes] = await Promise.all([
-        apiFetch<{ request: ChangeRequest }>(`/requests/${id}`),
-        apiFetch<{ events: AuditEvent[] }>(`/audit-events?requestId=${encodeURIComponent(id)}`)
-      ]);
+      const reqRes = await apiFetch<{ request: ChangeRequest }>(`/requests/${id}`);
       setRequest(reqRes.request);
-      setAuditEvents(auditRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request details');
     } finally {
@@ -380,10 +374,9 @@ export const RequestDetailPage: React.FC = () => {
   }
 
   const typeBadge = getRequestTypeBadge(request.requestType);
-  const tabs: Array<{ key: DetailTab; label: string; count?: number; icon: React.ElementType }> = [
+  const tabs: Array<{ key: DetailTab; label: string; icon: React.ElementType }> = [
     { key: 'details', label: 'Request Details', icon: FileText },
-    { key: 'timeline', label: 'Approval Timeline', icon: Clock },
-    { key: 'audit', label: 'Audit History', count: auditEvents.length, icon: History }
+    { key: 'timeline', label: 'Approval Timeline', icon: Clock }
   ];
 
   return (
@@ -410,7 +403,7 @@ export const RequestDetailPage: React.FC = () => {
             <div
               role="tablist"
               aria-label="Request views"
-              className="flex flex-wrap sm:grid sm:grid-cols-3 sm:flex-1 sm:max-w-[560px] items-center gap-1 p-[3px] rounded-lg bg-white/90 border border-blue-200/80 shadow-sm"
+              className="flex flex-wrap sm:grid sm:grid-cols-2 sm:flex-1 sm:max-w-[380px] items-center gap-1 p-[3px] rounded-lg bg-white/90 border border-blue-200/80 shadow-sm"
             >
               {tabs.map((tab) => {
                 const Icon = tab.icon;
@@ -434,17 +427,6 @@ export const RequestDetailPage: React.FC = () => {
                       }`}
                     />
                     <span>{tab.label}</span>
-                    {typeof tab.count === 'number' && (
-                      <span
-                        className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
-                          active
-                            ? 'bg-[#185fa8]/15 text-[#0f4c81]'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200/70'
-                        }`}
-                      >
-                        {tab.count}
-                      </span>
-                    )}
                   </button>
                 );
               })}
@@ -647,43 +629,6 @@ export const RequestDetailPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Requester & Submission Summary Row */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                    Requester
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex flex-col justify-center break-words">
-                    <span>
-                      {request.requesterName || '—'}
-                      {request.requesterEmployeeCode ? ` (${request.requesterEmployeeCode})` : ''}
-                    </span>
-                    {(request.requesterRoleTitleDisplay || request.requesterRoleTitle) && (
-                      <span className="text-[11px] font-normal text-slate-500">
-                        {request.requesterRoleTitleDisplay ||
-                          formatDesignationDisplay(request.requesterRoleTitle)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                    Department
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                    {request.requesterDepartmentName || '—'}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                    Submitted Date
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center tabular-nums">
-                    {request.submittedAt ? new Date(request.submittedAt).toLocaleString() : 'Draft (Not submitted)'}
-                  </div>
-                </div>
-              </div>
-
               {/* 2. Content (Division, Line, Operation) */}
               <div
                 role="group"
@@ -807,6 +752,54 @@ export const RequestDetailPage: React.FC = () => {
               />
             </section>
           )}
+
+          {/* 3. Request Information */}
+          <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+            <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2 border-b border-blue-900/15">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">
+                  3. Request Information
+                </h3>
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 bg-white">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Requester
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                    {request.requesterName || '—'}
+                    {request.requesterEmployeeCode ? ` (${request.requesterEmployeeCode})` : ''}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Department
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                    {request.requesterDepartmentName || '—'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                    Submitted Date
+                  </span>
+                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center tabular-nums">
+                    {request.submittedAt
+                      ? new Date(request.submittedAt).toLocaleString()
+                      : 'Draft (Not submitted)'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
@@ -908,83 +901,35 @@ export const RequestDetailPage: React.FC = () => {
                           </span>
                           <h4 className="text-sm font-bold text-navy-900 flex items-center gap-1.5">
                             <StageIcon className="w-4 h-4 opacity-75 shrink-0" />
-                            {stage.stageName}
+                            Stage {stage.stageNumber} — {stage.stageName}
                           </h4>
                           <StageStatusBadge status={stage.status} />
                         </div>
                         <p className="text-xs text-slate-600 mt-1.5 ml-8 break-words">
-                          Expected Role: <strong>{stage.expectedRoleLabel}</strong> &bull;{' '}
-                          {stage.assignedApprovers && stage.assignedApprovers.length > 1 ? (
-                            <>
-                              Eligible Approvers (
-                              {stage.approvalPolicy === 'ALL_REQUIRED' ? 'All Required' : 'Any 1'}):{' '}
-                              <span className="font-medium text-slate-800">
-                                {stage.assignedApprovers
-                                  .map(
-                                    (a) =>
-                                      `${a.displayName} (${a.employeeCode}${
-                                        a.roleTitleDisplay || a.roleTitle
-                                          ? ` — ${
-                                              a.roleTitleDisplay ||
-                                              formatDesignationDisplay(a.roleTitle)
-                                            }`
-                                          : ''
-                                      })`
-                                  )
-                                  .join(', ')}
-                              </span>
-                            </>
-                          ) : stage.assignedApprovers && stage.assignedApprovers.length === 1 ? (
-                            <>
-                              Assigned:{' '}
-                              <span className="font-medium text-slate-800">
-                                {stage.assignedApprovers[0].displayName} (
-                                {stage.assignedApprovers[0].employeeCode})
-                              </span>
-                              {(stage.assignedApprovers[0].roleTitleDisplay ||
-                                stage.assignedApprovers[0].roleTitle ||
-                                stage.assignedApprovers[0].departmentName) && (
-                                <span className="text-slate-500">
-                                  {' '}
-                                  &bull;{' '}
-                                  {[
-                                    stage.assignedApprovers[0].roleTitleDisplay ||
-                                      formatDesignationDisplay(stage.assignedApprovers[0].roleTitle),
-                                    stage.assignedApprovers[0].departmentName
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' • ')}
-                                </span>
-                              )}{' '}
-                              (<span className="font-mono">{stage.assignedApprovers[0].email}</span>)
-                            </>
+                          Assigned:{' '}
+                          {stage.assignedApprovers && stage.assignedApprovers.length > 0 ? (
+                            <span className="font-medium text-slate-800">
+                              {stage.assignedApprovers
+                                .map((a) =>
+                                  a.employeeCode ? `${a.displayName} (${a.employeeCode})` : a.displayName
+                                )
+                                .join(', ')}
+                            </span>
+                          ) : stage.assignedApproverName ? (
+                            <span className="font-medium text-slate-800">
+                              {stage.assignedApproverName}
+                            </span>
                           ) : (
-                            <>
-                              Assigned: {stage.assignedApproverName ?? '—'} (
-                              <span className="font-mono">{stage.assignedApproverEmail ?? '—'}</span>
-                              )
-                            </>
+                            <span className="text-slate-500">Not assigned</span>
                           )}
                         </p>
                       </div>
 
-                      <div className="text-right text-xs text-slate-500 shrink-0">
-                        {stage.actedAt ? (
-                          <>
-                            <div className="font-medium text-slate-700">
-                              Acted by: {stage.actedByName ?? '—'}
-                              {stage.actedByEmployeeCode
-                                ? ` (${stage.actedByEmployeeCode}${
-                                    stage.actedByRole ? `, ${stage.actedByRole}` : ''
-                                  })`
-                                : ''}
-                            </div>
-                            <div className="tabular-nums">{new Date(stage.actedAt).toLocaleString()}</div>
-                          </>
-                        ) : (
-                          <span>{stage.status === 'SKIPPED' ? 'Halted' : 'Awaiting turn'}</span>
-                        )}
-                      </div>
+                      {stage.actedAt && (
+                        <div className="text-right text-xs text-slate-500 shrink-0 tabular-nums">
+                          {new Date(stage.actedAt).toLocaleString()}
+                        </div>
+                      )}
                     </div>
 
                     {stage.stageApprovals &&
@@ -997,7 +942,8 @@ export const RequestDetailPage: React.FC = () => {
                           </div>
                           {stage.stageApprovals.map((entry) => (
                             <div key={entry.actorId}>
-                              {entry.actorName} ({entry.actorEmployeeCode}, {entry.actorRole}) &mdash;{' '}
+                              {entry.actorName}
+                              {entry.actorEmployeeCode ? ` (${entry.actorEmployeeCode})` : ''} &mdash;{' '}
                               {new Date(entry.actedAt).toLocaleString()}
                               {entry.comments ? `: "${entry.comments}"` : ''}
                             </div>
@@ -1013,70 +959,6 @@ export const RequestDetailPage: React.FC = () => {
                   </div>
                 );
               })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Tab 3: Audit History */}
-      {activeTab === 'audit' && (
-        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                <History className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <h3 className="text-sm sm:text-[15px] font-bold tracking-tight">Audit History</h3>
-            </div>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white tabular-nums">
-              {auditEvents.length} {auditEvents.length === 1 ? 'Event' : 'Events'}
-            </span>
-          </div>
-          {auditEvents.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">No audit events recorded.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] table-fixed divide-y divide-slate-200 text-sm">
-                <colgroup>
-                  <col className="w-[19%]" />
-                  <col className="w-[22%]" />
-                  <col className="w-[20%]" />
-                  <col className="w-[39%]" />
-                </colgroup>
-                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-xs uppercase tracking-wider text-[#0F3554] border-b border-[#D2E4EE]">
-                  <tr>
-                    <th className="pl-5 pr-3.5 py-3.5 text-left font-bold whitespace-nowrap">
-                      Timestamp
-                    </th>
-                    <th className="px-3.5 py-3.5 text-left font-bold whitespace-nowrap">Actor</th>
-                    <th className="px-3.5 py-3.5 text-left font-bold whitespace-nowrap">Action</th>
-                    <th className="pl-3.5 pr-5 py-3.5 text-left font-bold whitespace-nowrap">
-                      Summary
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/80 bg-white">
-                  {auditEvents.map((ev) => (
-                    <tr key={ev.id} className="bg-white hover:bg-slate-50/80 transition-colors">
-                      <td className="pl-5 pr-3.5 py-3.5 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
-                        {new Date(ev.createdAt).toLocaleString()}
-                      </td>
-                      <td className="px-3.5 py-3.5 align-middle text-xs break-words">
-                        <div className="font-semibold text-navy-900">{ev.actorName}</div>
-                        <div className="text-slate-500">{ev.actorRole}</div>
-                      </td>
-                      <td className="px-3.5 py-3.5 align-middle break-words">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#eef5fe] border border-blue-200/80 font-mono text-[11.5px] font-semibold text-[#0f4c81]">
-                          {ev.action}
-                        </span>
-                      </td>
-                      <td className="pl-3.5 pr-5 py-3.5 align-middle text-[13px] text-slate-700 break-words">
-                        {ev.summary}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           )}
         </section>
