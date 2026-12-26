@@ -18,6 +18,7 @@ import { EmployeeApproverCombobox } from '../components/EmployeeApproverCombobox
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../services/apiClient';
+import { getCachedEmployees } from '../services/referenceCatalogCache';
 import { ChangePointRow, ChangeRequest, Department, DirectoryEmployeeOption } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
 
@@ -132,26 +133,33 @@ export const RequestFormPage: React.FC = () => {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadingEmployees(true);
+
+    // Load employees non-blockingly so slow directory API fetches never block form rendering
+    getCachedEmployees()
+      .then((empRes) => {
+        if (active) setEmployees(empRes.employees);
+      })
+      .catch(() => {
+        if (active) setEmployees([]);
+      })
+      .finally(() => {
+        if (active) setLoadingEmployees(false);
+      });
+
     const load = async () => {
       try {
-        setLoadingEmployees(true);
         const authDeptId = currentUser?.departmentId?.trim() ?? '';
-        const [deptRes, empRes] = await Promise.all([
+        const authEmail = currentUser?.email?.trim() ?? '';
+
+        const [deptRes, reqRes] = await Promise.all([
           apiFetch<{ departments: Department[] }>('/departments'),
-          apiFetch<{ adapter: string; employees: DirectoryEmployeeOption[] }>('/employees').catch(
-            () => ({ adapter: 'unknown', employees: [] as DirectoryEmployeeOption[] })
-          )
+          id ? apiFetch<{ request: ChangeRequest }>(`/requests/${id}`) : Promise.resolve(null)
         ]);
         if (!active) return;
         setDepartments(deptRes.departments);
-        setEmployees(empRes.employees);
-        setLoadingEmployees(false);
 
-        const authEmail = currentUser?.email?.trim() ?? '';
-
-        if (id) {
-          const reqRes = await apiFetch<{ request: ChangeRequest }>(`/requests/${id}`);
-          if (!active) return;
+        if (reqRes) {
           const r = reqRes.request;
           setLoadedRequestStatus(r.status);
           setRequestType(r.requestType ?? '');
@@ -206,7 +214,6 @@ export const RequestFormPage: React.FC = () => {
       } finally {
         if (active) {
           setLoading(false);
-          setLoadingEmployees(false);
         }
       }
     };

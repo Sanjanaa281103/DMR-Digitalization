@@ -67,6 +67,11 @@ export interface RequestListFilter {
   search?: string;
   fromDate?: Date;
   toDate?: Date;
+  excludeDrafts?: boolean;
+  visibleTo?: {
+    userId: string;
+    accessibleDeptIds: string[];
+  };
 }
 
 export type ApprovalStagePatch = Partial<
@@ -115,6 +120,7 @@ export interface IDataRepository {
   listDepartments(): Promise<DepartmentRecord[]>;
   getDepartmentById(id: string): Promise<DepartmentRecord | null>;
   listUsers(): Promise<UserWithDepartment[]>;
+  listUsersByIds?(ids: string[]): Promise<UserWithDepartment[]>;
   getUserById(id: string): Promise<UserWithDepartment | null>;
   getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
   createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment>;
@@ -138,6 +144,11 @@ export interface IDataRepository {
   upsertAuthCredential(input: AuthCredentialRecord): Promise<AuthCredentialRecord>;
   createAuthSession(session: AuthSessionRecord): Promise<AuthSessionRecord>;
   getAuthSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
+  getAuthSessionContextByTokenHash?(tokenHash: string): Promise<{
+    session: AuthSessionRecord;
+    user: UserWithDepartment;
+    isActivated: boolean;
+  } | null>;
   deleteAuthSessionByTokenHash(tokenHash: string): Promise<void>;
   deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION' | 'ACTIVATION'): Promise<void>;
   createPasswordResetToken(token: PasswordResetTokenRecord): Promise<PasswordResetTokenRecord>;
@@ -176,6 +187,7 @@ export interface IDataRepository {
 
   // Change Requests
   listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]>;
+  hasUserAssignedNonDraftStage?(userId: string): Promise<boolean>;
   getRequestById(id: string): Promise<ChangeRequestRecord | null>;
   getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;
   createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord>;

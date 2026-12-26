@@ -57,11 +57,26 @@ export class SupportController {
 
   listDepartments = async (_req: Request, res: Response, next: NextFunction) => {
     try {
-      const [departments, mappings, users] = await Promise.all([
+      const [departments, mappings] = await Promise.all([
         this.integrations.directory.listDepartments(),
-        this.integrations.approvalMapping.listMappings(),
-        this.integrations.directory.listUsers()
+        this.integrations.approvalMapping.listMappings()
       ]);
+
+      const neededUserIds = new Set<string>();
+      for (const m of mappings) {
+        if (m.deptManagerId) neededUserIds.add(m.deptManagerId);
+        if (m.deptHodId) neededUserIds.add(m.deptHodId);
+        if (m.gpsDmId) neededUserIds.add(m.gpsDmId);
+        for (const id of resolveMappingStageApproverIds(m, 3)) neededUserIds.add(id);
+        for (const id of resolveMappingStageApproverIds(m, 5)) neededUserIds.add(id);
+      }
+
+      const users =
+        neededUserIds.size === 0
+          ? []
+          : this.repo.listUsersByIds
+          ? await this.repo.listUsersByIds(Array.from(neededUserIds))
+          : await this.integrations.directory.listUsers();
 
       const activeUsers = users.filter((u) => u.isActive);
       const gpsDept = departments.find((d) => d.isGpsDepartment);

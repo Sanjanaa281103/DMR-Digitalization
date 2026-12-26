@@ -176,12 +176,13 @@ export function canUserCreateRequests(user: UserWithDepartment): boolean {
 export async function isUserAuthorizedApprover(
   user: UserWithDepartment,
   integrations: Pick<IntegrationRegistry, 'approvalMapping'>,
-  repo?: IDataRepository
+  repo?: IDataRepository,
+  preloadedMappings?: Awaited<ReturnType<IntegrationRegistry['approvalMapping']['listMappings']>>
 ): Promise<boolean> {
   if (APPROVER_SYSTEM_ROLES.has(user.systemRole)) {
     return true;
   }
-  const mappings = await integrations.approvalMapping.listMappings();
+  const mappings = preloadedMappings ?? (await integrations.approvalMapping.listMappings());
   const mappedAsApprover = mappings.some(
     (m) =>
       m.deptManagerId === user.id ||
@@ -196,6 +197,9 @@ export async function isUserAuthorizedApprover(
     return true;
   }
   if (repo) {
+    if (repo.hasUserAssignedNonDraftStage) {
+      return repo.hasUserAssignedNonDraftStage(user.id);
+    }
     const allRequests = await repo.listRequests();
     const hasAssignedStage = allRequests.some(
       (req) =>
@@ -247,16 +251,22 @@ export class RequestService {
     fromDate?: Date;
     toDate?: Date;
     excludeDrafts?: boolean;
+    visibleTo?: {
+      userId: string;
+      accessibleDeptIds: string[];
+    };
   }): Promise<ChangeRequestRecord[]> {
-    const { excludeDrafts, ...repoFilter } = filter ?? {};
     const list = await this.repo.listRequests(
-      Object.keys(repoFilter).length > 0 ? repoFilter : undefined
+      filter && Object.keys(filter).length > 0 ? filter : undefined
     );
-    return excludeDrafts ? list.filter((r) => r.status !== 'DRAFT') : list;
+    return filter?.excludeDrafts ? list.filter((r) => r.status !== 'DRAFT') : list;
   }
 
-  async isAuthorizedApprover(actor: UserWithDepartment): Promise<boolean> {
-    return isUserAuthorizedApprover(actor, this.integrations, this.repo);
+  async isAuthorizedApprover(
+    actor: UserWithDepartment,
+    preloadedMappings?: Awaited<ReturnType<IntegrationRegistry['approvalMapping']['listMappings']>>
+  ): Promise<boolean> {
+    return isUserAuthorizedApprover(actor, this.integrations, this.repo, preloadedMappings);
   }
 
   async getRequestById(id: string): Promise<ChangeRequestRecord> {
@@ -289,16 +299,99 @@ export class RequestService {
       toDate?: Date;
     }
   ): Promise<ChangeRequestRecord[]> {
-    const [allMatching, accessibleDeptIds] = await Promise.all([
-      this.listRequests({
-        status: filter?.status,
-        search: filter?.search,
-        fromDate: filter?.fromDate,
-        toDate: filter?.toDate
-      }),
-      this.getAccessibleDepartmentIdsForUser(actor)
+    const accessibleDeptIds = await this.getAccessibleDepartmentIdsForUser(actor);
+    const matching = await this.listRequests({
+      status: filter?.status,
+      search: filter?.search,
+      fromDate: filter?.fromDate,
+      toDate: filter?.toDate,
+      visibleTo: {
+        userId: actor.id,
+        accessibleDeptIds: Array.from(accessibleDeptIds)
+      }
+    });
+    return matching.filter((req) => canUserViewRequest(actor, req, accessibleDeptIds));
+  }
+
+  async getDashboardData(
+    actor: UserWithDepartment,
+    dateRange?: { fromDate?: Date; toDate?: Date }
+  ): Promise<{
+    isGpsUser: boolean;
+    canCreateRequest: boolean;
+    isApprover: boolean;
+    scopedRequests: ChangeRequestRecord[];
+    myRequests: ChangeRequestRecord[];
+    pendingMyApproval: ChangeRequestRecord[];
+  }> {
+    const isGpsUser = isGpsPrivilegedUser(actor);
+    const canCreateRequest = canUserCreateRequests(actor);
+    const [allDepartments, mappings] = await Promise.all([
+      isGpsUser ? Promise.resolve([]) : this.integrations.directory.listDepartments(),
+      this.integrations.approvalMapping.listMappings()
     ]);
-    return allMatching.filter((req) => canUserViewRequest(actor, req, accessibleDeptIds));
+
+    const accessibleDeptIds = isGpsUser
+      ? new Set<string>()
+      : resolveAccessibleDepartmentIdsForApprover({
+          userId: actor.id,
+          userDepartment: actor.department,
+          allDepartments,
+          mappings
+        });
+
+    const [isApprover, rawScoped] = await Promise.all([
+      this.isAuthorizedApprover(actor, mappings),
+      isGpsUser
+        ? this.listRequests({
+            excludeDrafts: true,
+            fromDate: dateRange?.fromDate,
+            toDate: dateRange?.toDate
+          })
+        : this.listRequests({
+            fromDate: dateRange?.fromDate,
+            toDate: dateRange?.toDate,
+            visibleTo: {
+              userId: actor.id,
+              accessibleDeptIds: Array.from(accessibleDeptIds)
+            }
+          })
+    ]);
+
+    const scopedRequests = isGpsUser
+      ? rawScoped
+      : rawScoped.filter((req) => canUserViewRequest(actor, req, accessibleDeptIds));
+
+    const myRequests = canCreateRequest
+      ? scopedRequests.filter((r) => r.requesterId === actor.id)
+      : [];
+
+    const pendingMyApproval = isApprover
+      ? scopedRequests.filter(
+          (r) =>
+            r.status === 'IN_APPROVAL' &&
+            r.approvalStages.some((s) => {
+              if (s.stageNumber !== r.currentStage || s.status !== 'PENDING') return false;
+              if (!resolveStageApproverIds(s).includes(actor.id)) return false;
+              if (
+                s.approvalPolicy === 'ALL_REQUIRED' &&
+                s.stageApprovals?.some((a) => a.actorId === actor.id)
+              ) {
+                return false;
+              }
+              return true;
+            })
+        )
+      : [];
+
+    return {
+      isGpsUser,
+      canCreateRequest,
+      isApprover,
+      scopedRequests,
+      myRequests,
+      pendingMyApproval
+    };
   }
 
   async getRequestByIdForUser(id: string, actor: UserWithDepartment): Promise<ChangeRequestRecord> {

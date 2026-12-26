@@ -24,6 +24,7 @@ import { SpecificationChangeFields } from '../components/SpecificationChangeFiel
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, downloadRequestPdf } from '../services/apiClient';
+import { getCachedEmployees } from '../services/referenceCatalogCache';
 import { ChangePointRow, ChangeRequest, DirectoryEmployeeOption } from '../types';
 import {
   canApproverEditRequest,
@@ -155,7 +156,7 @@ export const RequestDetailPage: React.FC = () => {
     if (!requiresNextApproverSelection) return;
     let active = true;
     setLoadingEmployees(true);
-    apiFetch<{ adapter: string; employees: DirectoryEmployeeOption[] }>('/employees')
+    getCachedEmployees()
       .then((res) => {
         if (active) setEmployees(res.employees);
       })

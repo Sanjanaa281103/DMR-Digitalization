@@ -758,6 +758,27 @@ export class LocalDevRepository implements IDataRepository {
     return structuredClone(found ?? null);
   }
 
+  async getAuthSessionContextByTokenHash(tokenHash: string): Promise<{
+    session: AuthSessionRecord;
+    user: UserWithDepartment;
+    isActivated: boolean;
+  } | null> {
+    const nowIso = new Date().toISOString();
+    const found = this.state.authSessions.find(
+      (s) => s.tokenHash === tokenHash && s.purpose === 'SESSION' && s.expiresAt > nowIso
+    );
+    if (!found) return null;
+    const rawUser = this.state.users.find((u) => u.id === found.userId);
+    if (!rawUser) return null;
+    const dept = this.state.departments.find((d) => d.id === rawUser.departmentId);
+    const cred = this.state.authCredentials.find((c) => c.userId === rawUser.id);
+    return {
+      session: structuredClone(found),
+      user: { ...structuredClone(rawUser), department: structuredClone(dept!) },
+      isActivated: Boolean(cred?.isActivated)
+    };
+  }
+
   async deleteAuthSessionByTokenHash(tokenHash: string): Promise<void> {
     this.state.authSessions = this.state.authSessions.filter((s) => s.tokenHash !== tokenHash);
     this.flush();
@@ -966,6 +987,25 @@ export class LocalDevRepository implements IDataRepository {
     return current + 1;
   }
 
+  async hasUserAssignedNonDraftStage(userId: string): Promise<boolean> {
+    return this.state.requests.some(
+      (r) =>
+        r.status !== 'DRAFT' &&
+        r.approvalStages.some((s) => resolveStageApproverIds(s).includes(userId))
+    );
+  }
+
+  async listUsersByIds(ids: string[]): Promise<UserWithDepartment[]> {
+    const idSet = new Set(ids.map((s) => s.trim()).filter(Boolean));
+    if (idSet.size === 0) return [];
+    return this.state.users
+      .filter((u) => idSet.has(u.id))
+      .map((u) => {
+        const dept = this.state.departments.find((d) => d.id === u.departmentId)!;
+        return { ...structuredClone(u), department: structuredClone(dept) };
+      });
+  }
+
   async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
     let list = this.state.requests.slice();
     if (filter?.requesterId) {
@@ -973,6 +1013,19 @@ export class LocalDevRepository implements IDataRepository {
     }
     if (filter?.requesterDeptId) {
       list = list.filter((r) => r.requesterDeptId === filter.requesterDeptId);
+    }
+    if (filter?.excludeDrafts) {
+      list = list.filter((r) => r.status !== 'DRAFT');
+    }
+    if (filter?.visibleTo) {
+      const { userId, accessibleDeptIds } = filter.visibleTo;
+      const deptSet = new Set(accessibleDeptIds);
+      list = list.filter((r) => {
+        if (r.requesterId === userId) return true;
+        if (r.status === 'DRAFT') return false;
+        if (r.requesterDeptId && deptSet.has(r.requesterDeptId)) return true;
+        return r.approvalStages.some((s) => resolveStageApproverIds(s).includes(userId));
+      });
     }
     if (filter?.assignedApproverId) {
       const targetApproverId = filter.assignedApproverId;

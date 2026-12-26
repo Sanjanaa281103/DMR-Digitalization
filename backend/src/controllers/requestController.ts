@@ -100,31 +100,20 @@ export class RequestController {
   dashboardSummary = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const actor = req.currentUser!;
-      const isGpsUser = isGpsPrivilegedUser(actor);
-      const canCreateRequest = canUserCreateRequests(actor);
-      const isApprover = await this.requestService.isAuthorizedApprover(actor);
       const { fromDate, toDate } = parseDateRangeQuery({
         fromDate: req.query.fromDate,
         toDate: req.query.toDate,
         tzOffset: req.query.tzOffset
       });
 
-      const [scopedRequests, myRequests, pendingMyApproval] = await Promise.all([
-        isGpsUser
-          ? this.requestService.listRequests({ excludeDrafts: true, fromDate, toDate })
-          : this.requestService.listVisibleRequestsForUser(actor, { fromDate, toDate }),
-        canCreateRequest
-          ? this.requestService.listRequests({ requesterId: actor.id, fromDate, toDate })
-          : Promise.resolve([]),
-        isApprover
-          ? this.requestService.listRequests({
-              assignedApproverId: actor.id,
-              excludeDrafts: true,
-              fromDate,
-              toDate
-            })
-          : Promise.resolve([])
-      ]);
+      const {
+        isGpsUser,
+        canCreateRequest,
+        isApprover,
+        scopedRequests,
+        myRequests,
+        pendingMyApproval
+      } = await this.requestService.getDashboardData(actor, { fromDate, toDate });
 
       const counts = {
         total: scopedRequests.length,

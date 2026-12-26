@@ -174,6 +174,42 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     expect(await emptyAdapter.searchParts()).toEqual([]);
     expect(await emptyAdapter.getPartByNumber('NONE')).toBeNull();
 
+    // Object-valued SPECIFICATION ({}) must normalize cleanly to empty/undefined, never "[object Object]"
+    const objSpecAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
+      apiKey: secret,
+      cacheTtlMs: 60_000,
+      fetchFn: vi.fn(async (url: string) => {
+        const page = new URL(url).searchParams.get('page');
+        if (page === '1') {
+          return jsonResponse({
+            data: [
+              {
+                PARTNO: 'XSFT35',
+                PART_DESCRIPTION: 'MASK, FF-41 (YELLOW)',
+                LOCATION: 'SAFETY',
+                SPECIFICATION: {}
+              }
+            ]
+          });
+        }
+        return jsonResponse({ data: [] });
+      }) as unknown as typeof fetch
+    });
+    const objSpecParts = await objSpecAdapter.searchParts();
+    expect(objSpecParts).toEqual([
+      {
+        gpsPartNumber: 'XSFT35',
+        descriptionSpec: 'MASK, FF-41 (YELLOW)',
+        description: 'MASK, FF-41 (YELLOW)',
+        specification: undefined,
+        location: 'SAFETY',
+        category: 'SAFETY',
+        defaultUnit: '',
+        source: 'company-api'
+      }
+    ]);
+
     // 401 auth failure
     const authFailAdapter = new ApiGpsPartMasterService({
       apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
@@ -185,20 +221,58 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
       code: 'PART_MASTER_AUTH_ERROR'
     });
 
-    // Timeout
+    // HTTP 500 server error
+    const httpErrAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => jsonResponse({ error: 'Internal' }, 500)) as unknown as typeof fetch
+    });
+    await expect(httpErrAdapter.searchParts()).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'PART_MASTER_UNAVAILABLE'
+    });
+
+    // Invalid non-JSON response
+    const badJsonAdapter = new ApiGpsPartMasterService({
+      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiKey: secret,
+      fetchFn: vi.fn(async () => new Response('<html>502 Bad Gateway</html>', { status: 200 })) as unknown as typeof fetch
+    });
+    await expect(badJsonAdapter.searchParts()).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'PART_MASTER_INVALID_RESPONSE'
+    });
+
+    // Timeout followed by Retry recovery
     const timeoutErr = new Error('The operation timed out');
     timeoutErr.name = 'TimeoutError';
+    const retryFetch = vi
+      .fn()
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: [
+            {
+              PARTNO: 'XSFT35',
+              PART_DESCRIPTION: 'MASK, FF-41 (YELLOW)',
+              LOCATION: 'SAFETY',
+              SPECIFICATION: {}
+            }
+          ]
+        })
+      );
     const timeoutAdapter = new ApiGpsPartMasterService({
       apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
       apiKey: secret,
-      fetchFn: vi.fn(async () => {
-        throw timeoutErr;
-      }) as unknown as typeof fetch
+      cacheTtlMs: 60_000,
+      fetchFn: retryFetch as unknown as typeof fetch
     });
     await expect(timeoutAdapter.searchParts()).rejects.toMatchObject({
       statusCode: 504,
       code: 'PART_MASTER_TIMEOUT'
     });
+    const recoveredParts = await timeoutAdapter.searchParts();
+    expect(recoveredParts.map((p) => p.gpsPartNumber)).toEqual(['XSFT35']);
 
     // Invalid response structure
     const badShapeAdapter = new ApiGpsPartMasterService({

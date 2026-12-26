@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
 import { formatDesignationDisplay } from '../utils/designationDisplay';
@@ -35,12 +35,17 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   placeholder = 'Search by name or employee ID...',
   onSelect
 }) => {
-  const selectedEmployee = employees.find(
-    (e) => e.employeeCode.trim().toUpperCase() === value.trim().toUpperCase()
+  const selectedEmployee = useMemo(
+    () =>
+      employees.find((e) => e.employeeCode.trim().toUpperCase() === value.trim().toUpperCase()),
+    [employees, value]
   );
 
-  const formatDisplay = (emp?: DirectoryEmployeeOption, fallbackCode?: string) =>
-    emp ? `${emp.displayName} (${emp.employeeCode})` : fallbackCode || '';
+  const formatDisplay = useCallback(
+    (emp?: DirectoryEmployeeOption, fallbackCode?: string) =>
+      emp ? `${emp.displayName} (${emp.employeeCode})` : fallbackCode || '',
+    []
+  );
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(() => formatDisplay(selectedEmployee, value));
@@ -56,43 +61,46 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   }, [value, selectedEmployee, open]);
 
   const trimmed = query.trim().toLowerCase();
-  const qDigitSource = /^\d+$/.test(trimmed)
-    ? trimmed
-    : /^e(\d+)$/i.test(trimmed)
-    ? trimmed.slice(1)
-    : null;
-  const normalizedDigitQuery = qDigitSource ? stripLeadingZeros(qDigitSource) : null;
+  const filtered = useMemo(() => {
+    if (!open) return [] as DirectoryEmployeeOption[];
+    if (!trimmed) return employees;
 
-  const filtered = trimmed
-    ? employees.filter((emp) => {
-        const codeLower = emp.employeeCode.toLowerCase();
-        if (
-          codeLower.includes(trimmed) ||
-          emp.displayName.toLowerCase().includes(trimmed) ||
-          emp.designation.toLowerCase().includes(trimmed) ||
-          (emp.designationDisplay ?? '').toLowerCase().includes(trimmed) ||
-          emp.departmentName.toLowerCase().includes(trimmed) ||
-          emp.departmentCode.toLowerCase().includes(trimmed) ||
-          formatDisplay(emp).toLowerCase() === trimmed
-        ) {
-          return true;
-        }
-        if (normalizedDigitQuery) {
-          const rawCode = emp.employeeCode.trim();
-          const empDigits = /^\d+$/.test(rawCode)
-            ? rawCode
-            : /^e(\d+)$/i.test(rawCode)
-            ? rawCode.slice(1)
-            : null;
-          if (empDigits) {
-            return stripLeadingZeros(empDigits).includes(normalizedDigitQuery);
-          }
-        }
-        return false;
-      })
-    : employees;
+    const qDigitSource = /^\d+$/.test(trimmed)
+      ? trimmed
+      : /^e(\d+)$/i.test(trimmed)
+      ? trimmed.slice(1)
+      : null;
+    const normalizedDigitQuery = qDigitSource ? stripLeadingZeros(qDigitSource) : null;
 
-  const visibleEmployees = filtered.slice(0, MAX_RENDERED_OPTIONS);
+    return employees.filter((emp) => {
+      const codeLower = emp.employeeCode.toLowerCase();
+      if (
+        codeLower.includes(trimmed) ||
+        emp.displayName.toLowerCase().includes(trimmed) ||
+        emp.designation.toLowerCase().includes(trimmed) ||
+        (emp.designationDisplay ?? '').toLowerCase().includes(trimmed) ||
+        emp.departmentName.toLowerCase().includes(trimmed) ||
+        emp.departmentCode.toLowerCase().includes(trimmed) ||
+        formatDisplay(emp).toLowerCase() === trimmed
+      ) {
+        return true;
+      }
+      if (normalizedDigitQuery) {
+        const rawCode = emp.employeeCode.trim();
+        const empDigits = /^\d+$/.test(rawCode)
+          ? rawCode
+          : /^e(\d+)$/i.test(rawCode)
+          ? rawCode.slice(1)
+          : null;
+        if (empDigits) {
+          return stripLeadingZeros(empDigits).includes(normalizedDigitQuery);
+        }
+      }
+      return false;
+    });
+  }, [open, trimmed, employees, formatDisplay]);
+
+  const visibleEmployees = useMemo(() => filtered.slice(0, MAX_RENDERED_OPTIONS), [filtered]);
 
   const updatePosition = useCallback(() => {
     if (!containerRef.current) return;

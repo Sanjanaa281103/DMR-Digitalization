@@ -23,7 +23,7 @@ const envSchema = z.object({
   PART_MASTER_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   PART_MASTER_API_URL: z.string().optional(),
   PART_MASTER_API_KEY: z.string().optional(),
-  PART_MASTER_API_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+  PART_MASTER_API_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   PART_MASTER_CACHE_TTL_MS: z.coerce.number().int().nonnegative().default(300000),
   DIRECTORY_ADAPTER: z.enum(['mock', 'api']).default('mock'),
   DIRECTORY_API_URL: z.string().optional(),

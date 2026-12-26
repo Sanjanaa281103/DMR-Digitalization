@@ -208,6 +208,23 @@ function createMockPrisma() {
       })
     },
     approvalStageRecord: {
+      findFirst: vi.fn(async ({ where }: any) => {
+        for (const req of state.requests) {
+          if (where?.request?.status?.not && req.status === where.request.status.not) continue;
+          for (const s of req.approvalStages ?? []) {
+            const orConds = where?.OR ?? [];
+            const matched = orConds.some(
+              (c: any) =>
+                (c.assignedApproverId && s.assignedApproverId === c.assignedApproverId) ||
+                (c.assignedApproverIds?.has &&
+                  Array.isArray(s.assignedApproverIds) &&
+                  s.assignedApproverIds.includes(c.assignedApproverIds.has))
+            );
+            if (matched) return { id: s.id };
+          }
+        }
+        return null;
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const req = state.requests.find((r) => r.id === where.requestId_stageNumber.requestId);
         const stage = req.approvalStages.find(
@@ -532,5 +549,70 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
         items: []
       })
     ).rejects.toMatchObject({ statusCode: 409, code: 'REQUEST_FROZEN' });
+  });
+
+  it('pushes visibleTo/excludeDrafts filters, checks hasUserAssignedNonDraftStage with findFirst, and loads listUsersByIds cleanly', async () => {
+    const { prisma, state } = createMockPrisma();
+    state.users[0] = { ...state.users[0], systemRole: 'GPS_TL_GL', department: { id: 'dept-gps', code: '137', name: 'PC - GPS', isGpsDepartment: true } };
+    const repo = new PrismaRepository(prisma);
+
+    // listUsersByIds queries only requested IDs
+    const loadedUsers = await repo.listUsersByIds(['user-gps-tlgl']);
+    expect(loadedUsers).toHaveLength(1);
+    expect(loadedUsers[0].employeeCode).toBe('EMP3001');
+
+    // visibleTo + excludeDrafts populate Prisma where.AND without overwriting search where.OR
+    const fromDate = new Date('2026-12-01T00:00:00.000Z');
+    await repo.listRequests({
+      search: 'XSFT35',
+      fromDate,
+      excludeDrafts: true,
+      visibleTo: { userId: 'user-req-1', accessibleDeptIds: ['dept-is'] }
+    });
+    const whereArg = prisma.changeRequest.findMany.mock.calls.at(-1)?.[0].where;
+    expect(whereArg.OR).toBeDefined();
+    expect(whereArg.AND.some((c: any) => c.status?.not === 'DRAFT')).toBe(true);
+    expect(whereArg.AND.some((c: any) => Array.isArray(c.OR) && c.OR[0]?.requesterId === 'user-req-1')).toBe(true);
+
+    // hasUserAssignedNonDraftStage uses fast findFirst instead of full listRequests
+    expect(await repo.hasUserAssignedNonDraftStage('user-gps-tlgl')).toBe(false);
+    await repo.createRequest({
+      changeNo: null,
+      status: 'IN_APPROVAL',
+      currentStage: 1,
+      requestType: 'Change',
+      locationDivision: 'Common',
+      line: 'Common',
+      operation: 'OP-1',
+      purpose: 'Test',
+      purposeOtherDetail: null,
+      changingPoint: 'Test',
+      requesterId: 'user-req-1',
+      requesterDeptId: 'dept-is',
+      requesterDepartmentName: 'INFORMATION SYSTEMS',
+      requesterPicEmail: 'req@company.example',
+      rejectionBehavior: 'stop',
+      submittedAt: new Date().toISOString(),
+      items: [],
+      approvalStages: [
+        {
+          stageNumber: 1,
+          stageName: 'Dept Mgr',
+          expectedRoleLabel: 'Dept Mgr',
+          assignedApproverId: 'user-gps-tlgl',
+          assignedApproverIds: ['user-gps-tlgl'],
+          approvalPolicy: 'ANY_ONE',
+          stageApprovals: [],
+          status: 'PENDING',
+          actedById: null,
+          actedByEmployeeCode: null,
+          actedByRole: null,
+          decision: null,
+          comments: null,
+          actedAt: null
+        }
+      ]
+    });
+    expect(await repo.hasUserAssignedNonDraftStage('user-gps-tlgl')).toBe(true);
   });
 });

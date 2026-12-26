@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, Search, ChevronDown, Table2, RotateCcw, Check } from 'lucide-react';
 import { partCatalogService } from '../services/partCatalogService';
@@ -48,17 +48,19 @@ const PartCombobox: React.FC<PartComboboxProps> = ({
   }, [value]);
 
   const trimmed = query.trim().toLowerCase();
-  const filtered = trimmed
-    ? catalog.filter(
-        (p) =>
-          p.gpsPartNumber.toLowerCase().includes(trimmed) ||
-          p.descriptionSpec.toLowerCase().includes(trimmed) ||
-          (p.specification?.toLowerCase().includes(trimmed) ?? false) ||
-          p.category.toLowerCase().includes(trimmed) ||
-          (p.location?.toLowerCase().includes(trimmed) ?? false)
-      )
-    : catalog;
-  const visibleParts = filtered.slice(0, MAX_RENDERED_PART_OPTIONS);
+  const filtered = useMemo(() => {
+    if (!open) return [] as PartCatalogItem[];
+    if (!trimmed) return catalog;
+    return catalog.filter(
+      (p) =>
+        p.gpsPartNumber.toLowerCase().includes(trimmed) ||
+        p.descriptionSpec.toLowerCase().includes(trimmed) ||
+        (p.specification?.toLowerCase().includes(trimmed) ?? false) ||
+        p.category.toLowerCase().includes(trimmed) ||
+        (p.location?.toLowerCase().includes(trimmed) ?? false)
+    );
+  }, [open, trimmed, catalog]);
+  const visibleParts = useMemo(() => filtered.slice(0, MAX_RENDERED_PART_OPTIONS), [filtered]);
 
   const updatePosition = useCallback(() => {
     const anchor = inputBoxRef.current ?? containerRef.current;
@@ -327,32 +329,35 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const loadCatalog = useCallback(() => {
-    if (readOnly) return () => {};
-    let active = true;
-    setCatalogLoading(true);
-    setCatalogError(null);
-    partCatalogService
-      .searchParts()
-      .then((res) => {
-        if (!active) return;
-        setCatalog(res.parts);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setCatalogError(
-          err instanceof Error ? err.message : 'Unable to load GPS Part Master catalog.'
-        );
-      })
-      .finally(() => {
-        if (active) setCatalogLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [readOnly]);
+  const loadCatalog = useCallback(
+    (forceRefresh = false) => {
+      if (readOnly) return () => {};
+      let active = true;
+      setCatalogLoading(true);
+      setCatalogError(null);
+      partCatalogService
+        .searchParts(undefined, { forceRefresh })
+        .then((res) => {
+          if (!active) return;
+          setCatalog(res.parts);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setCatalogError(
+            err instanceof Error ? err.message : 'Unable to load GPS Part Master catalog.'
+          );
+        })
+        .finally(() => {
+          if (active) setCatalogLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    },
+    [readOnly]
+  );
 
-  useEffect(() => loadCatalog(), [loadCatalog]);
+  useEffect(() => loadCatalog(false), [loadCatalog]);
 
   const handleAddRow = () => {
     const nextSlNo = rows.length + 1;
@@ -556,7 +561,7 @@ export const ChangePointTable: React.FC<ChangePointTableProps> = ({
           <span>{catalogError}</span>
           <button
             type="button"
-            onClick={() => loadCatalog()}
+            onClick={() => loadCatalog(true)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100/60 transition-colors shrink-0"
           >
             <RotateCcw className="w-3 h-3" />

@@ -30,10 +30,17 @@ interface RawPartMasterResponse {
   links?: { next?: unknown } | null;
 }
 
+function extractPrimitiveString(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).trim();
+  return '';
+}
+
 function readRowField(row: Record<string, unknown>, candidates: string[]): string {
   for (const key of candidates) {
     if (key in row && row[key] !== undefined && row[key] !== null) {
-      return String(row[key]).trim();
+      return extractPrimitiveString(row[key]);
     }
   }
   const lowerMap = new Map<string, unknown>();
@@ -43,7 +50,7 @@ function readRowField(row: Record<string, unknown>, candidates: string[]): strin
   for (const key of candidates) {
     const val = lowerMap.get(key.toLowerCase());
     if (val !== undefined && val !== null) {
-      return String(val).trim();
+      return extractPrimitiveString(val);
     }
   }
   return '';
@@ -223,6 +230,24 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
     } catch (err) {
       const isTimeout =
         err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      const errCause =
+        err instanceof Error && 'cause' in err && err.cause && typeof err.cause === 'object'
+          ? (err.cause as { code?: unknown; name?: unknown })
+          : null;
+      const safeParsedUrl = (() => {
+        try {
+          const parsed = new URL(url);
+          return `${parsed.origin}${parsed.pathname}${parsed.searchParams.get('page') ? `?page=${parsed.searchParams.get('page')}` : ''}`;
+        } catch {
+          return 'invalid-url';
+        }
+      })();
+      console.error('[GPS Part Master API Error]', {
+        endpoint: safeParsedUrl,
+        timeoutMs: this.timeoutMs,
+        errorName: err instanceof Error ? err.name : 'UnknownError',
+        causeCode: errCause?.code ? String(errCause.code) : undefined
+      });
       throw new AppError(
         isTimeout ? 504 : 502,
         isTimeout
@@ -293,11 +318,17 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
       let pageIndex = initialPageParam && initialPageParam > 0 ? initialPageParam : 1;
       let nextUrl: string | null = initialUrl.toString();
       let totalAccumulatedRawRows = 0;
+      let previousPageSignature: string | null = null;
 
       while (nextUrl && !visitedUrls.has(nextUrl) && visitedUrls.size < this.maxPages) {
         visitedUrls.add(nextUrl);
         const body = await this.fetchPage(nextUrl);
         const rawRows = Array.isArray(body.data) ? body.data : [];
+        const currentSignature = JSON.stringify(rawRows);
+        if (pageIndex > 1 && rawRows.length > 0 && currentSignature === previousPageSignature) {
+          break;
+        }
+        previousPageSignature = currentSignature;
         totalAccumulatedRawRows += rawRows.length;
 
         let newItemsAdded = 0;

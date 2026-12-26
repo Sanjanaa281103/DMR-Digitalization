@@ -90,7 +90,20 @@ export class MockDevAuthService implements IAuthService {
 
   async validateSession(sessionToken: string): Promise<AuthSessionContext | null> {
     if (!sessionToken?.trim()) return null;
-    const session = await this.repo.getAuthSessionByTokenHash(sha256Hex(sessionToken.trim()));
+    const tokenHash = sha256Hex(sessionToken.trim());
+
+    if (this.repo.getAuthSessionContextByTokenHash) {
+      const ctx = await this.repo.getAuthSessionContextByTokenHash(tokenHash);
+      if (!ctx || !ctx.user.isActive || !ctx.isActivated) {
+        return null;
+      }
+      return {
+        user: ctx.user,
+        authMode: ctx.session.authMode
+      };
+    }
+
+    const session = await this.repo.getAuthSessionByTokenHash(tokenHash);
     if (!session || session.purpose !== 'SESSION') {
       return null;
     }

@@ -192,6 +192,19 @@ export class PrismaRepository implements IDataRepository {
     }));
   }
 
+  async listUsersByIds(ids: string[]): Promise<UserWithDepartment[]> {
+    const uniqueIds = Array.from(new Set(ids.map((s) => s.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: uniqueIds } },
+      include: { department: true }
+    });
+    return users.map((u) => ({
+      ...u,
+      systemRole: u.systemRole as SystemRole
+    }));
+  }
+
   async getUserById(id: string): Promise<UserWithDepartment | null> {
     const u = await this.prisma.user.findUnique({
       where: { id },
@@ -345,6 +358,47 @@ export class PrismaRepository implements IDataRepository {
       purpose: s.purpose as AuthSessionRecord['purpose'],
       createdAt: s.createdAt.toISOString(),
       expiresAt: s.expiresAt.toISOString()
+    };
+  }
+
+  async getAuthSessionContextByTokenHash(tokenHash: string): Promise<{
+    session: AuthSessionRecord;
+    user: UserWithDepartment;
+    isActivated: boolean;
+  } | null> {
+    const s = await this.prisma.authSession.findFirst({
+      where: {
+        tokenHash,
+        purpose: 'SESSION',
+        expiresAt: { gt: new Date() }
+      },
+      include: {
+        user: {
+          include: {
+            department: true,
+            authCredential: {
+              select: { isActivated: true }
+            }
+          }
+        }
+      }
+    });
+    if (!s || !s.user) return null;
+    const { authCredential, ...userFields } = s.user;
+    return {
+      session: {
+        tokenHash: s.tokenHash,
+        userId: s.userId,
+        authMode: s.authMode as AuthSessionRecord['authMode'],
+        purpose: s.purpose as AuthSessionRecord['purpose'],
+        createdAt: s.createdAt.toISOString(),
+        expiresAt: s.expiresAt.toISOString()
+      },
+      user: {
+        ...userFields,
+        systemRole: userFields.systemRole as SystemRole
+      },
+      isActivated: Boolean(authCredential?.isActivated)
     };
   }
 
@@ -705,11 +759,56 @@ export class PrismaRepository implements IDataRepository {
     return Math.max(row?.lastSerial ?? 0, maxExisting) + 1;
   }
 
+  async hasUserAssignedNonDraftStage(userId: string): Promise<boolean> {
+    const found = await this.prisma.approvalStageRecord.findFirst({
+      where: {
+        request: { status: { not: 'DRAFT' } },
+        OR: [{ assignedApproverId: userId }, { assignedApproverIds: { has: userId } }]
+      },
+      select: { id: true }
+    });
+    return Boolean(found);
+  }
+
   async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
+    const andClauses: any[] = [];
     const where: any = {};
     if (filter?.requesterId) where.requesterId = filter.requesterId;
     if (filter?.requesterDeptId) where.requesterDeptId = filter.requesterDeptId;
     if (filter?.status) where.status = filter.status;
+    if (filter?.excludeDrafts) {
+      andClauses.push({ status: { not: 'DRAFT' } });
+    }
+    if (filter?.visibleTo) {
+      const { userId, accessibleDeptIds } = filter.visibleTo;
+      andClauses.push({
+        OR: [
+          { requesterId: userId },
+          {
+            AND: [
+              { status: { not: 'DRAFT' } },
+              {
+                OR: [
+                  ...(accessibleDeptIds.length > 0
+                    ? [{ requesterDeptId: { in: accessibleDeptIds } }]
+                    : []),
+                  {
+                    approvalStages: {
+                      some: {
+                        OR: [
+                          { assignedApproverId: userId },
+                          { assignedApproverIds: { has: userId } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      });
+    }
     if (filter?.assignedApproverId) {
       where.status = 'IN_APPROVAL';
       where.approvalStages = {
@@ -745,15 +844,15 @@ export class PrismaRepository implements IDataRepository {
       const range: { gte?: Date; lte?: Date } = {};
       if (filter.fromDate) range.gte = filter.fromDate;
       if (filter.toDate) range.lte = filter.toDate;
-      where.AND = [
-        ...(where.AND ?? []),
-        {
-          OR: [
-            { submittedAt: { not: null, ...range } },
-            { submittedAt: null, createdAt: range }
-          ]
-        }
-      ];
+      andClauses.push({
+        OR: [
+          { submittedAt: { not: null, ...range } },
+          { submittedAt: null, createdAt: range }
+        ]
+      });
+    }
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const rows = await this.prisma.changeRequest.findMany({
