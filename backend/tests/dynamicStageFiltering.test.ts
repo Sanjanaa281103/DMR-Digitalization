@@ -336,10 +336,54 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       '11004'
     ]);
 
-    // 5. Dynamic updates without code changes:
-    //    - Promote/transfer: change 12002 from SENIOR ENGINEER -> DEPUTY MANAGER,
-    //      change 12001 to EXECUTIVE, and link PC - GPS DM's REPORTING_MANAGEREMPNO to 13003 (PC Sr Mgr)
-    dataset = dataset.map((row) => {
+    // 5. Dynamic updates + DGM-first HOD precedence rule without code changes:
+    //    - Add a GENERAL MANAGER (13006) and VICE PRESIDENT (13007) in PC AND LOGISTICS alongside DGM (13004),
+    //      and a VP (11005) in INFORMATION SYSTEMS alongside DGM (11004).
+    //    - Promote/demote 12002 (SENIOR ENGINEER -> DEPUTY MANAGER) and 12001 (OFFICER -> EXECUTIVE).
+    const baseWithHigherAuth: MockDirRow[] = [
+      ...dataset,
+      {
+        EMP_NO: '11005',
+        EMP_NAME: 'IS VP HIGHER',
+        EMP_GRADE: 'Z52',
+        DESIGNATION: 'VICE PRESIDENT',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.vp@company.invalid',
+        REPORTING_MANAGEREMPNO: '',
+        REPORTING_MANAGER: '',
+        HOD_EMPNO: '11005',
+        HOD: 'IS VP HIGHER'
+      },
+      {
+        EMP_NO: '13006',
+        EMP_NAME: 'PC LOGISTICS GM',
+        EMP_GRADE: 'Z51',
+        DESIGNATION: 'GENERAL MANAGER',
+        DEPARTMENT: '130',
+        DEPARTMENTNAME: 'PC AND LOGISTICS',
+        MAILID: 'pc.gm@company.invalid',
+        REPORTING_MANAGEREMPNO: '13007',
+        REPORTING_MANAGER: 'PC LOGISTICS VP',
+        HOD_EMPNO: '13006',
+        HOD: 'PC LOGISTICS GM'
+      },
+      {
+        EMP_NO: '13007',
+        EMP_NAME: 'PC LOGISTICS VP',
+        EMP_GRADE: 'Z52',
+        DESIGNATION: 'VICE PRESIDENT',
+        DEPARTMENT: '130',
+        DEPARTMENTNAME: 'PC AND LOGISTICS',
+        MAILID: 'pc.vp@company.invalid',
+        REPORTING_MANAGEREMPNO: '',
+        REPORTING_MANAGER: '',
+        HOD_EMPNO: '13007',
+        HOD: 'PC LOGISTICS VP'
+      }
+    ];
+
+    dataset = baseWithHigherAuth.map((row) => {
       if (row.EMP_NO === '12002') return { ...row, DESIGNATION: 'DEPUTY MANAGER', EMP_GRADE: 'Z31' };
       if (row.EMP_NO === '12001') return { ...row, DESIGNATION: 'EXECUTIVE', EMP_GRADE: 'Z12' };
       if (row.EMP_NO === '12004') return { ...row, REPORTING_MANAGEREMPNO: '13003' };
@@ -358,12 +402,45 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       s4After.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
     ).toEqual(['12002', '12004']);
 
-    const s5After = await request(app)
+    // When DGM IS present, ONLY DGM is HOD (higher authorities GM/VP and SrMgr are excluded)
+    const s5WithDgm = await request(app)
       .get('/api/employees?stage=5')
       .set('Authorization', `Bearer ${reqUser.token}`);
-    expect(
-      s5After.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
-    ).toEqual(['13003', '13004']);
+    expect(s5WithDgm.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '13004'
+    ]);
+
+    const s2WithDgm = await request(app)
+      .get(`/api/employees?stage=2&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s2WithDgm.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '11004'
+    ]);
+
+    // If DGM is NOT present, higher authority takes over (GM before VP)
+    dataset = baseWithHigherAuth.filter((r) => r.EMP_NO !== '13004' && r.EMP_NO !== '11004');
+    const s5WhenNoDgm = await request(app)
+      .get('/api/employees?stage=5')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s5WhenNoDgm.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '13006'
+    ]);
+
+    const s2WhenNoDgm = await request(app)
+      .get(`/api/employees?stage=2&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s2WhenNoDgm.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '11005'
+    ]);
+
+    // If neither DGM nor GM is present, VP takes over Stage 5
+    dataset = baseWithHigherAuth.filter((r) => r.EMP_NO !== '13004' && r.EMP_NO !== '13006');
+    const s5WhenOnlyVp = await request(app)
+      .get('/api/employees?stage=5')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s5WhenOnlyVp.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '13007'
+    ]);
 
     // Restore original dataset for backend submit + approval transition validation checks
     dataset = buildDirectoryDataset();

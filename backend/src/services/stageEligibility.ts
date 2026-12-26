@@ -98,31 +98,35 @@ export function isDeputyManagerDesignation(designation: string | null | undefine
   );
 }
 
-export function isStrictHodDesignation(designation: string | null | undefined): boolean {
+export function getHodAuthorityTier(designation: string | null | undefined): number | null {
   const d = normalizeDesignation(designation);
   if (!d || isAssistantManagerDesignation(d) || isDeputyManagerDesignation(d)) {
-    return false;
+    return null;
   }
-  return (
+  if (
+    d === 'DEPUTY GENERAL MANAGER' ||
+    d === 'DGM' ||
     d === 'HOD' ||
     d === 'DEPARTMENT HOD' ||
     d.includes('DEPARTMENT HOD') ||
     d.includes('HEAD OF DEPARTMENT') ||
     d.includes('GPS MANAGER / HOD') ||
-    d.includes('GPS MANAGER/HOD') ||
-    d === 'DEPUTY GENERAL MANAGER' ||
-    d === 'DGM' ||
-    d === 'GENERAL MANAGER' ||
-    d === 'GM' ||
-    d === 'SENIOR GENERAL MANAGER' ||
-    d === 'SGM' ||
-    d === 'VICE PRESIDENT' ||
-    d === 'VP' ||
-    d === 'SENIOR VICE PRESIDENT' ||
-    d === 'SVP' ||
-    d === 'MANAGING DIRECTOR' ||
-    d === 'DEPUTY MANAGING DIRECTOR'
-  );
+    d.includes('GPS MANAGER/HOD')
+  ) {
+    return 1; // DGM / explicit HOD
+  }
+  if (d === 'GENERAL MANAGER' || d === 'GM') return 2;
+  if (d === 'SENIOR GENERAL MANAGER' || d === 'SGM') return 3;
+  if (d === 'VICE PRESIDENT' || d === 'VP') return 4;
+  if (d === 'SENIOR VICE PRESIDENT' || d === 'SVP') return 5;
+  if (d === 'DEPUTY MANAGING DIRECTOR' || d === 'DMD' || d === 'MANAGING DIRECTOR' || d === 'MD') {
+    return 6;
+  }
+  return null;
+}
+
+export function isStrictHodDesignation(designation: string | null | undefined): boolean {
+  return getHodAuthorityTier(designation) !== null;
 }
 
 export function isManagerOrSeniorManagerDesignation(designation: string | null | undefined): boolean {
@@ -240,6 +244,75 @@ export function buildStageEligibilityFilter(
     }
   }
 
+  // Precompute the highest-precedence HOD tier available in scope for Stage 2 and Stage 5:
+  // If DGM / explicit HOD (tier 1) is present, ONLY tier 1 qualifies;
+  // only if no DGM is present does the next higher authority (GM -> SGM -> VP -> SVP -> MD/DMD) qualify.
+  const computeMinHodTier = (scopeCandidates: StageCandidateLike[]): number | null => {
+    let minTier: number | null = null;
+    for (const emp of scopeCandidates) {
+      if (isNonApproverRole(emp.designation, emp.empGrade)) continue;
+      const tier = getHodAuthorityTier(emp.designation);
+      if (tier !== null && (minTier === null || tier < minTier)) {
+        minTier = tier;
+      }
+    }
+    return minTier;
+  };
+
+  const inStage2Scope = (candidate: StageCandidateLike): boolean => {
+    if (isNonApproverRole(candidate.designation, candidate.empGrade)) return false;
+    if (
+      isAssistantManagerDesignation(candidate.designation) ||
+      isDeputyManagerDesignation(candidate.designation)
+    ) {
+      return false;
+    }
+    const candCode = normalizeCode(candidate.employeeCode);
+    const inRequesterDept = ctx.requesterDepartment
+      ? matchesDepartment(candidate, ctx.requesterDepartment) ||
+        isSameOrPcApprovalOrg(ctx.requesterDepartment, {
+          id: '',
+          code: candidate.departmentCode,
+          name: candidate.departmentName,
+          isGpsDepartment: strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName)
+        })
+      : true;
+    const isHodOfDept = Boolean(candCode && deptHodCodes.has(candCode));
+    return inRequesterDept || isHodOfDept;
+  };
+
+  const inStage5Scope = (candidate: StageCandidateLike): boolean => {
+    if (isNonApproverRole(candidate.designation, candidate.empGrade)) return false;
+    if (
+      isAssistantManagerDesignation(candidate.designation) ||
+      isDeputyManagerDesignation(candidate.designation)
+    ) {
+      return false;
+    }
+    const candCode = normalizeCode(candidate.employeeCode);
+    const inStrictGpsDept = strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName);
+    const inExactPcLog = isExactPcAndLogisticsDepartment(
+      candidate.departmentCode,
+      candidate.departmentName
+    );
+    const inParentPcOrg =
+      inExactPcLog || isPcParentOrgDepartmentNameOrCode(candidate.departmentCode, candidate.departmentName);
+    const isGpsReportingMgr = Boolean(candCode && gpsReportingManagerCodes.has(candCode));
+    const isGpsHodRef = Boolean(candCode && gpsHodCodes.has(candCode));
+
+    return (
+      inStrictGpsDept ||
+      inExactPcLog ||
+      isGpsHodRef ||
+      (inParentPcOrg && isGpsReportingMgr)
+    );
+  };
+
+  const stage2MinHodTier =
+    ctx.stageNumber === 2 ? computeMinHodTier(ctx.allEmployees.filter(inStage2Scope)) : null;
+  const stage5MinHodTier =
+    ctx.stageNumber === 5 ? computeMinHodTier(ctx.allEmployees.filter(inStage5Scope)) : null;
+
   return (candidate: StageCandidateLike): boolean => {
     if (isNonApproverRole(candidate.designation, candidate.empGrade)) {
       return false;
@@ -276,26 +349,16 @@ export function buildStageEligibilityFilter(
     }
 
     if (ctx.stageNumber === 2) {
-      // Stage 2: Requester's Department HOD (Assistant & Deputy Managers excluded)
-      if (isAssistantManagerDesignation(desig) || isDeputyManagerDesignation(desig)) {
+      // Stage 2: Requester's Department HOD
+      // DGM/explicit HOD first; only if no DGM exists does the next higher authority qualify.
+      if (!inStage2Scope(candidate)) {
         return false;
       }
-      const inRequesterDept = ctx.requesterDepartment
-        ? matchesDepartment(candidate, ctx.requesterDepartment) ||
-          isSameOrPcApprovalOrg(ctx.requesterDepartment, {
-            id: '',
-            code: candidate.departmentCode,
-            name: candidate.departmentName,
-            isGpsDepartment: strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName)
-          })
-        : true;
+      const hodTier = getHodAuthorityTier(desig);
+      if (stage2MinHodTier !== null) {
+        return hodTier === stage2MinHodTier;
+      }
       const isHodOfDept = Boolean(candCode && deptHodCodes.has(candCode));
-      if (!inRequesterDept && !isHodOfDept) {
-        return false;
-      }
-      if (isStrictHodDesignation(desig)) {
-        return true;
-      }
       return isHodOfDept && isManagerOrSeniorManagerDesignation(desig);
     }
 
@@ -318,44 +381,20 @@ export function buildStageEligibilityFilter(
     }
 
     // Stage 5: GPS Manager / HOD
-    // Eligible via:
-    // 1) Manager/Senior Manager/HOD directly inside strict GPS department, OR
-    // 2) Parent PC AND LOGISTICS / PC org HOD-level designation (e.g. DGM is HOD of GPS), OR
-    // 3) Explicitly referenced by a strict GPS employee's REPORTING_MANAGEREMPNO or HOD_EMPNO hierarchy
-    if (isAssistantManagerDesignation(desig) || isDeputyManagerDesignation(desig)) {
+    // Precedence:
+    // 1) If DGM / explicit HOD exists in GPS / PC AND LOGISTICS / GPS-hierarchy scope -> ONLY that DGM/HOD tier qualifies.
+    // 2) Only if NO DGM is present -> next higher authority (GM -> SGM -> VP -> SVP -> MD/DMD) qualifies.
+    // 3) Only if neither DGM nor higher authority exists -> strict-GPS or hierarchy-linked Manager/Senior Manager qualifies.
+    if (!inStage5Scope(candidate)) {
       return false;
     }
 
-    const isGpsReportingMgr = Boolean(candCode && gpsReportingManagerCodes.has(candCode));
-    const isGpsHodRef = Boolean(candCode && gpsHodCodes.has(candCode));
-    const inParentPcLogistics =
-      isExactPcAndLogisticsDepartment(candidate.departmentCode, candidate.departmentName) ||
-      isPcParentOrgDepartmentNameOrCode(candidate.departmentCode, candidate.departmentName);
-
-    if (inStrictGpsDept) {
-      return isManagerOrSeniorManagerDesignation(desig) || isStrictHodDesignation(desig);
+    const hodTier = getHodAuthorityTier(desig);
+    if (stage5MinHodTier !== null) {
+      return hodTier === stage5MinHodTier;
     }
 
-    if (isGpsHodRef && (isStrictHodDesignation(desig) || isManagerOrSeniorManagerDesignation(desig))) {
-      return true;
-    }
-
-    if (
-      inParentPcLogistics &&
-      isGpsReportingMgr &&
-      (isManagerOrSeniorManagerDesignation(desig) || isStrictHodDesignation(desig))
-    ) {
-      return true;
-    }
-
-    if (
-      isExactPcAndLogisticsDepartment(candidate.departmentCode, candidate.departmentName) &&
-      isStrictHodDesignation(desig)
-    ) {
-      return true;
-    }
-
-    return false;
+    return isManagerOrSeniorManagerDesignation(desig);
   };
 }
 
