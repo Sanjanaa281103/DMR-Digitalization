@@ -17,18 +17,18 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-const SAMPLE_SATISH_RECORD = {
+const SAMPLE_ARJUN_RECORD = {
   EMP_NO: '00751',
-  EMP_NAME: 'SATISH R',
+  EMP_NAME: 'ARJUN R',
   EMP_GRADE: 'Z23',
   DESIGNATION: 'ASSISTANT MANAGER',
   DEPARTMENT: '014',
   DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-  MAILID: 'satishr@tiei.toyota-industries.com',
+  MAILID: 'arjun.r@company.example',
   REPORTING_MANAGEREMPNO: '25007',
-  REPORTING_MANAGER: 'BYRE GOWDA T',
+  REPORTING_MANAGER: 'BHARAT GOWDA',
   HOD_EMPNO: '25062',
-  HOD: 'DINESH HARALALLIMATH'
+  HOD: 'CHETAN H'
 };
 
 function createApiAppWithFetch(
@@ -39,7 +39,7 @@ function createApiAppWithFetch(
   const integrations = createIntegrationRegistry(repo);
   const directory = new ApiEmployeeDirectoryService(repo, {
     apiUrl:
-      'http://10.82.126.182:5081/API_EMP_DETAILS_DMR?api_type=from_query&type=json&page=1&db_conn_id=1',
+      'http://directory-api.company.invalid:5081/API_EMP_DETAILS_DMR?api_type=from_query&type=json&page=1&db_conn_id=1',
     apiKey: options?.apiKey,
     cacheTtlMs: options?.cacheTtlMs ?? 60_000,
     fetchFn: fetchMock as unknown as typeof fetch
@@ -56,7 +56,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       /DIRECTORY_API_URL is required/
     );
     expect(
-      () => new ApiEmployeeDirectoryService(repo, { apiUrl: 'ftp://10.82.126.182/emp' })
+      () => new ApiEmployeeDirectoryService(repo, { apiUrl: 'ftp://directory-api.company.invalid/emp' })
     ).toThrow(/valid HTTP\/HTTPS URL/);
   });
 
@@ -64,7 +64,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const fetchMock = vi.fn(async (url: string) => {
       const page = new URL(url).searchParams.get('page');
       if (page === '1') {
-        return jsonResponse({ data: [SAMPLE_SATISH_RECORD] });
+        return jsonResponse({ data: [SAMPLE_ARJUN_RECORD] });
       }
       return jsonResponse({ data: [] });
     });
@@ -94,7 +94,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     expect(firstLogin.status).toBe(200);
     expect(firstLogin.body.status).toBe('ACTIVATION_REQUIRED');
     expect(firstLogin.body.employeeCode).toBe('00751');
-    expect(firstLogin.body.displayName).toBe('SATISH R');
+    expect(firstLogin.body.displayName).toBe('ARJUN R');
     expect(firstLogin.body.activationToken).toBeTruthy();
 
     // Activation token cannot access protected endpoints directly
@@ -114,17 +114,17 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     // 3) Complete activation with personal password -> receives authenticated session & synced API profile
     const activateRes = await request(app).post('/api/auth/activate').send({
       activationToken: firstLogin.body.activationToken,
-      newPassword: 'SatishSecure2026',
-      confirmPassword: 'SatishSecure2026'
+      newPassword: 'ArjunSecure2026',
+      confirmPassword: 'ArjunSecure2026'
     });
     expect(activateRes.status).toBe(200);
     expect(activateRes.body.status).toBe('AUTHENTICATED');
     expect(activateRes.body.token).toBeTruthy();
     expect(activateRes.body.user).toMatchObject({
       employeeCode: '00751',
-      displayName: 'SATISH R',
+      displayName: 'ARJUN R',
       roleTitle: 'ASSISTANT MANAGER',
-      email: 'satishr@tiei.toyota-industries.com',
+      email: 'arjun.r@company.example',
       systemRole: 'REQUESTER',
       isMockUser: false,
       department: {
@@ -139,9 +139,9 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       .set('Authorization', `Bearer ${activateRes.body.token}`);
     expect(meRes.status).toBe(200);
     expect(meRes.body.user.employeeCode).toBe('00751');
-    expect(meRes.body.user.displayName).toBe('SATISH R');
+    expect(meRes.body.user.displayName).toBe('ARJUN R');
     expect(meRes.body.user.roleTitle).toBe('ASSISTANT MANAGER');
-    expect(meRes.body.user.email).toBe('satishr@tiei.toyota-industries.com');
+    expect(meRes.body.user.email).toBe('arjun.r@company.example');
     expect(meRes.body.user.department).toMatchObject({
       code: '014',
       name: 'SAFETY & ENVIRONMENT'
@@ -150,9 +150,9 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const dbUser = await repo.getUserByEmployeeCode('00751');
     expect(dbUser).toMatchObject({
       employeeCode: '00751',
-      displayName: 'SATISH R',
+      displayName: 'ARJUN R',
       roleTitle: 'ASSISTANT MANAGER',
-      email: 'satishr@tiei.toyota-industries.com',
+      email: 'arjun.r@company.example',
       department: { code: '014', name: 'SAFETY & ENVIRONMENT' }
     });
 
@@ -165,7 +165,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
 
     const loginWithLeadingZeros = await request(app).post('/api/auth/login').send({
       employeeId: '00751',
-      password: 'SatishSecure2026'
+      password: 'ArjunSecure2026'
     });
     expect(loginWithLeadingZeros.status).toBe(200);
     expect(loginWithLeadingZeros.body.status).toBe('AUTHENTICATED');
@@ -184,7 +184,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
   it('rejects unknown Employee IDs cleanly without creating DB users', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
-        data: [SAMPLE_SATISH_RECORD]
+        data: [SAMPLE_ARJUN_RECORD]
       })
     );
     const { repo, app } = createApiAppWithFetch(fetchMock);
@@ -202,19 +202,19 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const pagedFetch = vi.fn(async (url: string) => {
       const page = new URL(url).searchParams.get('page');
       if (page === '1') {
-        return jsonResponse({ data: [SAMPLE_SATISH_RECORD] });
+        return jsonResponse({ data: [SAMPLE_ARJUN_RECORD] });
       }
       if (page === '2') {
         return jsonResponse({
           data: [
             {
               EMP_NO: '25007',
-              EMP_NAME: 'BYRE GOWDA T',
+              EMP_NAME: 'BHARAT GOWDA',
               EMP_GRADE: 'Z25',
               DESIGNATION: 'MANAGER',
               DEPARTMENT: '014',
               DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-              MAILID: 'byregowda@tiei.toyota-industries.com'
+              MAILID: 'bharat.gowda@company.example'
             }
           ]
         });
@@ -229,13 +229,13 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ACTIVATION_REQUIRED');
-    expect(res.body.displayName).toBe('BYRE GOWDA T');
+    expect(res.body.displayName).toBe('BHARAT GOWDA');
     expect(pagedFetch).toHaveBeenCalledTimes(3);
 
     // Server ignoring `?page=N` and repeating the same payload does NOT trigger false duplicate errors
     const repeatFetch = vi.fn(async () =>
       jsonResponse({
-        data: [SAMPLE_SATISH_RECORD]
+        data: [SAMPLE_ARJUN_RECORD]
       })
     );
     const repeatSetup = createApiAppWithFetch(repeatFetch, { cacheTtlMs: 0 });
@@ -252,7 +252,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     // 1. Exact duplicate EMP_NO on same page
     const dupExactFetch = vi.fn(async () =>
       jsonResponse({
-        data: [SAMPLE_SATISH_RECORD, { ...SAMPLE_SATISH_RECORD, EMP_NAME: 'SATISH R DUPLICATE' }]
+        data: [SAMPLE_ARJUN_RECORD, { ...SAMPLE_ARJUN_RECORD, EMP_NAME: 'ARJUN R DUPLICATE' }]
       })
     );
     const dupExact = createApiAppWithFetch(dupExactFetch);
@@ -268,11 +268,11 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const dupLeadingZeroFetch = vi.fn(async () =>
       jsonResponse({
         data: [
-          SAMPLE_SATISH_RECORD,
+          SAMPLE_ARJUN_RECORD,
           {
-            ...SAMPLE_SATISH_RECORD,
+            ...SAMPLE_ARJUN_RECORD,
             EMP_NO: '0751',
-            MAILID: 'other751@tiei.toyota-industries.com'
+            MAILID: 'other751@company.example'
           }
         ]
       })
@@ -333,7 +333,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     // Network error
     const errNet = createApiAppWithFetch(
       vi.fn(async () => {
-        throw new Error('connect ECONNREFUSED 10.82.126.182:5081');
+        throw new Error('connect ECONNREFUSED directory-api.company.invalid:5081');
       })
     );
     const rNet = await request(errNet.app).post('/api/auth/login').send({
@@ -356,7 +356,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const errRecord = createApiAppWithFetch(
       vi.fn(async () =>
         jsonResponse({
-          data: [{ ...SAMPLE_SATISH_RECORD, MAILID: 'not-an-email' }]
+          data: [{ ...SAMPLE_ARJUN_RECORD, MAILID: 'not-an-email' }]
         })
       )
     );
@@ -371,25 +371,25 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
   it('identifies real reporting manager & HOD from API and redirects ALL workflow + password-reset emails exclusively to SMTP_TEST_RECIPIENT', async () => {
     const managerRecord = {
       EMP_NO: '25007',
-      EMP_NAME: 'BYRE GOWDA T',
+      EMP_NAME: 'BHARAT GOWDA',
       EMP_GRADE: 'Z25',
       DESIGNATION: 'MANAGER',
       DEPARTMENT: '014',
       DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-      MAILID: 'byregowda@tiei.toyota-industries.com',
+      MAILID: 'bharat.gowda@company.example',
       REPORTING_MANAGEREMPNO: '25062',
-      REPORTING_MANAGER: 'DINESH HARALALLIMATH',
+      REPORTING_MANAGER: 'CHETAN H',
       HOD_EMPNO: '25062',
-      HOD: 'DINESH HARALALLIMATH'
+      HOD: 'CHETAN H'
     };
     const hodRecord = {
       EMP_NO: '25062',
-      EMP_NAME: 'DINESH HARALALLIMATH',
+      EMP_NAME: 'CHETAN H',
       EMP_GRADE: 'Z28',
       DESIGNATION: 'HEAD OF DEPARTMENT',
       DEPARTMENT: '014',
       DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-      MAILID: 'dinesh@tiei.toyota-industries.com',
+      MAILID: 'chetan.h@company.example',
       REPORTING_MANAGEREMPNO: '',
       REPORTING_MANAGER: '',
       HOD_EMPNO: '',
@@ -399,12 +399,12 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const fetchMock = vi.fn(async (url: string) => {
       const page = new URL(url).searchParams.get('page');
       if (page === '1') {
-        return jsonResponse({ data: [SAMPLE_SATISH_RECORD, managerRecord, hodRecord] });
+        return jsonResponse({ data: [SAMPLE_ARJUN_RECORD, managerRecord, hodRecord] });
       }
       return jsonResponse({ data: [] });
     });
 
-    const authorizedTestRecipient = 'sanjanaa.gowda@tiei.toyota-industries.com';
+    const authorizedTestRecipient = 'test-recipient@company.example';
     const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<test-api-smtp@office365>' }));
     const repo = new LocalDevRepository({ persistPath: null });
     const integrations = createIntegrationRegistry(repo);
@@ -414,7 +414,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       SMTP_PORT: '587',
       SMTP_SECURE: 'false',
       SMTP_REQUIRE_TLS: 'true',
-      SMTP_FROM_ADDRESS: 'GWC_DEV_PA5@TIEI.CO.IN',
+      SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
       SMTP_AUTH_METHOD: 'relay',
       SMTP_TEST_MODE: 'true',
       SMTP_TEST_RECIPIENT: authorizedTestRecipient
@@ -425,7 +425,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     });
     const directory = new ApiEmployeeDirectoryService(repo, {
       apiUrl:
-        'http://10.82.126.182:5081/API_EMP_DETAILS_DMR?api_type=from_query&type=json&page=1&db_conn_id=1',
+        'http://directory-api.company.invalid:5081/API_EMP_DETAILS_DMR?api_type=from_query&type=json&page=1&db_conn_id=1',
       cacheTtlMs: 60_000,
       fetchFn: fetchMock as unknown as typeof fetch
     });
@@ -446,8 +446,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       return act.body.token as string;
     };
 
-    // 1. Satish (00751) activates & logs in via API -> auto-identifies Manager (25007) & HOD (25062)
-    const satishToken = await activateApiUser('00751', 'SatishPass2026');
+    // 1. Arjun (00751) activates & logs in via API -> auto-identifies Manager (25007) & HOD (25062)
+    const arjunToken = await activateApiUser('00751', 'ArjunPass2026');
     const mgrToken = await activateApiUser('25007', 'ManagerPass2026');
     const hodToken = await activateApiUser('25062', 'HodPass2026');
 
@@ -455,10 +455,10 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const mapping014 = await repo.getApprovalMappingByDepartmentId(dept014.id);
     expect(mapping014).toBeTruthy();
 
-    // 2. Satish submits a change request -> Stage 1 routes to BYRE GOWDA T, Stage 2 routes to DINESH HARALALLIMATH
+    // 2. Arjun submits a change request -> Stage 1 routes to BHARAT GOWDA, Stage 2 routes to CHETAN H
     const submitRes = await request(app)
       .post('/api/requests/submit')
-      .set('Authorization', `Bearer ${satishToken}`)
+      .set('Authorization', `Bearer ${arjunToken}`)
       .send({
         requestType: 'Change',
         locationDivision: 'GD',
@@ -477,15 +477,15 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       });
     expect(submitRes.status).toBe(201);
     const reqId = submitRes.body.request.id as string;
-    expect(submitRes.body.request.approvalStages[0].assignedApproverName).toBe('BYRE GOWDA T');
+    expect(submitRes.body.request.approvalStages[0].assignedApproverName).toBe('BHARAT GOWDA');
     expect(submitRes.body.request.approvalStages[0].assignedApproverEmail).toBe(
-      'byregowda@tiei.toyota-industries.com'
+      'bharat.gowda@company.example'
     );
     expect(submitRes.body.request.approvalStages[1].assignedApproverName).toBe(
-      'DINESH HARALALLIMATH'
+      'CHETAN H'
     );
     expect(submitRes.body.request.approvalStages[1].assignedApproverEmail).toBe(
-      'dinesh@tiei.toyota-industries.com'
+      'chetan.h@company.example'
     );
 
     // 3. Stage 1 & Stage 2 approvals + Forgot Password trigger emails
@@ -527,12 +527,12 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     const logs = await repo.listNotifications({ requestId: reqId });
     expect(
       logs.some((l) =>
-        l.messageBody.includes('Intended Recipient: BYRE GOWDA T <byregowda@tiei.toyota-industries.com>')
+        l.messageBody.includes('Intended Recipient: BHARAT GOWDA <bharat.gowda@company.example>')
       )
     ).toBe(true);
     expect(
       logs.some((l) =>
-        l.messageBody.includes('Intended Recipient: DINESH HARALALLIMATH <dinesh@tiei.toyota-industries.com>')
+        l.messageBody.includes('Intended Recipient: CHETAN H <chetan.h@company.example>')
       )
     ).toBe(true);
   });
@@ -545,12 +545,12 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
           data: [
             {
               EMP_NO: '23790',
-              EMP_NAME: 'SANJANAA GOWDA A',
+              EMP_NAME: 'DEV TESTER A',
               EMP_GRADE: 'AP3',
               DESIGNATION: 'APPRENTICE',
               DEPARTMENT: '099',
               DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-              MAILID: 'sanjanaa.gowda@tiei.toyota-industries.com',
+              MAILID: 'test-recipient@company.example',
               REPORTING_MANAGEREMPNO: '',
               REPORTING_MANAGER: '',
               HOD_EMPNO: '',
@@ -563,7 +563,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
               DESIGNATION: 'SENIOR ENGINEER',
               DEPARTMENT: '088',
               DEPARTMENTNAME: '',
-              MAILID: 'nodeptname@tiei.toyota-industries.com',
+              MAILID: 'nodeptname@company.example',
               REPORTING_MANAGEREMPNO: '',
               REPORTING_MANAGER: '',
               HOD_EMPNO: '',

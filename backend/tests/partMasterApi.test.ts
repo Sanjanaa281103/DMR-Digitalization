@@ -42,7 +42,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     expect(
       () =>
         new ApiGpsPartMasterService({
-          apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+          apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?page=1',
           apiKey: ''
         })
     ).toThrow(/PART_MASTER_API_KEY is required/);
@@ -76,7 +76,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     );
 
     const adapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&db_conn_id=1',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?api_type=from_query&type=json&db_conn_id=1',
       apiKey: secretToken,
       cacheTtlMs: 60_000,
       fetchFn: fetchMock as unknown as typeof fetch
@@ -135,7 +135,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     });
 
     const pagedAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
       apiKey: 'token-1',
       cacheTtlMs: 0,
       fetchFn: pagedFetch as unknown as typeof fetch
@@ -152,7 +152,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
       })
     );
     const repeatAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?page=1',
       apiKey: 'token-2',
       cacheTtlMs: 0,
       fetchFn: repeatFetch as unknown as typeof fetch
@@ -167,7 +167,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // Empty data
     const emptyAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       fetchFn: vi.fn(async () => jsonResponse({ data: [] })) as unknown as typeof fetch
     });
@@ -176,7 +176,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // Object-valued SPECIFICATION ({}) must normalize cleanly to empty/undefined, never "[object Object]"
     const objSpecAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?api_type=from_query&type=json&page=1&db_conn_id=1',
       apiKey: secret,
       cacheTtlMs: 60_000,
       fetchFn: vi.fn(async (url: string) => {
@@ -212,7 +212,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // 401 auth failure
     const authFailAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       fetchFn: vi.fn(async () => jsonResponse({ error: 'Unauthorized' }, 401)) as unknown as typeof fetch
     });
@@ -223,7 +223,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // HTTP 500 server error
     const httpErrAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       fetchFn: vi.fn(async () => jsonResponse({ error: 'Internal' }, 500)) as unknown as typeof fetch
     });
@@ -234,7 +234,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // Invalid non-JSON response
     const badJsonAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       fetchFn: vi.fn(async () => new Response('<html>502 Bad Gateway</html>', { status: 200 })) as unknown as typeof fetch
     });
@@ -262,7 +262,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
         })
       );
     const timeoutAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       cacheTtlMs: 60_000,
       fetchFn: retryFetch as unknown as typeof fetch
@@ -276,7 +276,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
 
     // Invalid response structure
     const badShapeAdapter = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS',
       apiKey: secret,
       fetchFn: vi.fn(async () => jsonResponse({ status: 'ok' })) as unknown as typeof fetch
     });
@@ -312,7 +312,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     });
 
     integrations.partMaster = new ApiGpsPartMasterService({
-      apiUrl: 'http://10.82.126.182:5081/API_PART_DETAILS?page=1',
+      apiUrl: 'http://partmaster-api.company.invalid:5081/API_PART_DETAILS?page=1',
       apiKey: 'api-token-test',
       cacheTtlMs: 0,
       fetchFn: apiFetchMock as unknown as typeof fetch

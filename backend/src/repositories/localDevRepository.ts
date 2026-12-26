@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { env } from '../config/env';
+import { env, getRequiredDevTempPassword } from '../config/env';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
   ApprovalMappingRecord,
@@ -62,7 +62,7 @@ function buildInitialState(): LocalDbState {
   const isoNow = now.toISOString();
 
   // Seed unactivated credentials using hashed dev-only temporary password (never stored in plain text)
-  const tempPasswordHash = hashPasswordSync(env.DEV_TEMP_PASSWORD);
+  const tempPasswordHash = hashPasswordSync(getRequiredDevTempPassword());
   const authCredentials: AuthCredentialRecord[] = SEED_USERS.map((u) => ({
     userId: u.id,
     employeeCode: u.employeeCode,
@@ -363,7 +363,7 @@ export class LocalDevRepository implements IDataRepository {
         this.state.authCredentials.push({
           userId: seedUser.id,
           employeeCode: seedUser.employeeCode,
-          passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+          passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
           isActivated: false,
           activatedAt: null,
           updatedAt: nowIso
@@ -595,7 +595,7 @@ export class LocalDevRepository implements IDataRepository {
     this.state.authCredentials.push({
       userId: user.id,
       employeeCode: user.employeeCode,
-      passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+      passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
       isActivated: false,
       activatedAt: null,
       updatedAt: new Date().toISOString()
@@ -703,7 +703,7 @@ export class LocalDevRepository implements IDataRepository {
       this.state.authCredentials.push({
         userId: user.id,
         employeeCode: user.employeeCode,
-        passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
+        passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
         isActivated: false,
         activatedAt: null,
         updatedAt: nowIso

@@ -22,16 +22,16 @@ const ORG_API_RECORDS = [
   // Requester in another department (014 SAFETY & ENVIRONMENT)
   {
     EMP_NO: '00751',
-    EMP_NAME: 'SATISH R',
+    EMP_NAME: 'ARJUN R',
     EMP_GRADE: 'Z23',
     DESIGNATION: 'ASSISTANT MANAGER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'satishr@tiei.toyota-industries.com',
+    MAILID: 'arjun.r@company.invalid',
     REPORTING_MANAGERNO: '25007',
-    REPORTING_MANAGER: 'BYRE GOWDA T',
+    REPORTING_MANAGER: 'BHARAT GOWDA',
     HOD_NO: '25062',
-    HOD: 'DINESH HARALALLIMATH'
+    HOD: 'CHETAN H'
   },
   // Colleague requester in same department (014) to verify private requester dashboard isolation
   {
@@ -41,130 +41,130 @@ const ORG_API_RECORDS = [
     DESIGNATION: 'SENIOR ENGINEER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'safety.colleague@tiei.toyota-industries.com',
+    MAILID: 'safety.colleague@company.invalid',
     REPORTING_MANAGERNO: '25007',
-    REPORTING_MANAGER: 'BYRE GOWDA T',
+    REPORTING_MANAGER: 'BHARAT GOWDA',
     HOD_NO: '25062',
-    HOD: 'DINESH HARALALLIMATH'
+    HOD: 'CHETAN H'
   },
   {
     EMP_NO: '25007',
-    EMP_NAME: 'BYRE GOWDA T',
+    EMP_NAME: 'BHARAT GOWDA',
     EMP_GRADE: 'Z32',
     DESIGNATION: 'MANAGER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'byregowda@tiei.toyota-industries.com',
+    MAILID: 'bharat.gowda@company.invalid',
     REPORTING_MANAGERNO: '25062',
-    REPORTING_MANAGER: 'DINESH HARALALLIMATH',
+    REPORTING_MANAGER: 'CHETAN H',
     HOD_NO: '25062',
-    HOD: 'DINESH HARALALLIMATH'
+    HOD: 'CHETAN H'
   },
   {
     EMP_NO: '25062',
-    EMP_NAME: 'DINESH HARALALLIMATH',
+    EMP_NAME: 'CHETAN H',
     EMP_GRADE: 'Z42',
     DESIGNATION: 'DEPUTY GENERAL MANAGER',
     DEPARTMENT: '015',
     DEPARTMENTNAME: 'PLANT ADMIN',
-    MAILID: 'dinesh@tiei.toyota-industries.com',
+    MAILID: 'chetan.h@company.invalid',
     REPORTING_MANAGERNO: '',
     REPORTING_MANAGER: '',
     HOD_NO: '25062',
-    HOD: 'DINESH HARALALLIMATH'
+    HOD: 'CHETAN H'
   },
   // PC AND LOGISTICS + PC - GPS organizational mapping
   {
     EMP_NO: '00991',
-    EMP_NAME: 'MAHESH H S',
+    EMP_NAME: 'MANOJ S',
     EMP_GRADE: 'Z33',
     DESIGNATION: 'SENIOR MANAGER',
     DEPARTMENT: '130',
     DEPARTMENTNAME: 'PC AND LOGISTICS',
-    MAILID: 'mahesh.hs@tiei.toyota-industries.com',
+    MAILID: 'manoj.s@company.invalid',
     REPORTING_MANAGERNO: '25564',
-    REPORTING_MANAGER: 'KRISHNACHARYA KAMMAR',
+    REPORTING_MANAGER: 'KARTHIK K',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   {
     EMP_NO: '25564',
-    EMP_NAME: 'KRISHNACHARYA KAMMAR',
+    EMP_NAME: 'KARTHIK K',
     EMP_GRADE: 'Z41',
     DESIGNATION: 'DEPUTY GENERAL MANAGER',
     DEPARTMENT: '130',
     DEPARTMENTNAME: 'PC AND LOGISTICS',
-    MAILID: 'krishnacharya.kammar@tiei.toyota-industries.com',
+    MAILID: 'karthik.k@company.invalid',
     REPORTING_MANAGERNO: '',
     REPORTING_MANAGER: '',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   {
     EMP_NO: '25189',
-    EMP_NAME: 'RAMESH M',
+    EMP_NAME: 'ROHAN M',
     EMP_GRADE: 'Z22',
     DESIGNATION: 'SENIOR ENGINEER',
     DEPARTMENT: '130',
     DEPARTMENTNAME: 'PC AND LOGISTICS',
-    MAILID: 'ramesh.m@tiei.toyota-industries.com',
+    MAILID: 'rohan.m@company.invalid',
     REPORTING_MANAGERNO: '00991',
-    REPORTING_MANAGER: 'MAHESH H S',
+    REPORTING_MANAGER: 'MANOJ S',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   {
     EMP_NO: '25259',
-    EMP_NAME: 'RAJESH H P',
+    EMP_NAME: 'RAKESH P',
     EMP_GRADE: 'Z12',
     DESIGNATION: 'OFFICER',
     DEPARTMENT: '137',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'rajesh.hp@tiei.toyota-industries.com',
+    MAILID: 'rakesh.p@company.invalid',
     REPORTING_MANAGERNO: '25054',
-    REPORTING_MANAGER: 'VENKATESHA M',
+    REPORTING_MANAGER: 'VIKRAM M',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   {
     EMP_NO: '00828',
-    EMP_NAME: 'R SIVAKUMAR',
+    EMP_NAME: 'SANJAY K',
     EMP_GRADE: 'Z21',
     DESIGNATION: 'SENIOR ENGINEER',
     DEPARTMENT: '137',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'r.sivakumar@tiei.toyota-industries.com',
+    MAILID: 'sanjay.k@company.invalid',
     REPORTING_MANAGERNO: '25054',
-    REPORTING_MANAGER: 'VENKATESHA M',
+    REPORTING_MANAGER: 'VIKRAM M',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   {
     EMP_NO: '25054',
-    EMP_NAME: 'VENKATESHA M',
+    EMP_NAME: 'VIKRAM M',
     EMP_GRADE: 'Z31',
     DESIGNATION: 'DEPUTY MANAGER',
     DEPARTMENT: '137',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'venkatesha.m@tiei.toyota-industries.com',
+    MAILID: 'vikram.m@company.invalid',
     REPORTING_MANAGERNO: '00991',
-    REPORTING_MANAGER: 'MAHESH H S',
+    REPORTING_MANAGER: 'MANOJ S',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   },
   // Another Executive in PC - GPS
   {
     EMP_NO: '00778',
-    EMP_NAME: 'SURESH JOSHI',
+    EMP_NAME: 'SUMIT J',
     EMP_GRADE: 'Z12',
     DESIGNATION: 'EXECUTIVE',
     DEPARTMENT: '137',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'suresh.joshi@tiei.toyota-industries.com',
+    MAILID: 'sumit.j@company.invalid',
     REPORTING_MANAGERNO: '25054',
-    REPORTING_MANAGER: 'VENKATESHA M',
+    REPORTING_MANAGER: 'VIKRAM M',
     HOD_NO: '25564',
-    HOD: 'KRISHNACHARYA KAMMAR'
+    HOD: 'KARTHIK K'
   }
 ];
 
@@ -259,51 +259,51 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
 
   it('verifies GPS employee login (ENGINEER (TL) • PC - GPS), keeps raw DB designation, prevents cross-user profile leakage, and rejects ambiguous leading zeros', async () => {
     const { repo, app } = createOrgHarness();
-    const rajesh = await activateAndLogin(app, '25259', 'RajeshPass#1');
-    const sivakumar = await activateAndLogin(app, '00828', 'SivaPass#1');
-    const satish = await activateAndLogin(app, '751', 'SatishPass#1'); // matches 00751
+    const rakesh = await activateAndLogin(app, '25259', 'RakeshPass#1');
+    const sanjay = await activateAndLogin(app, '00828', 'SanjayPass#1');
+    const arjun = await activateAndLogin(app, '751', 'ArjunPass#1'); // matches 00751
 
-    // Rajesh H P: OFFICER -> ENGINEER (TL), DEPARTMENT 137 -> PC - GPS
-    expect(rajesh.user.employeeCode).toBe('25259');
-    expect(rajesh.user.roleTitle).toBe('OFFICER');
-    expect(rajesh.user.roleTitleDisplay).toBe('ENGINEER (TL)');
-    expect(rajesh.user.department).toMatchObject({
+    // Rakesh H P: OFFICER -> ENGINEER (TL), DEPARTMENT 137 -> PC - GPS
+    expect(rakesh.user.employeeCode).toBe('25259');
+    expect(rakesh.user.roleTitle).toBe('OFFICER');
+    expect(rakesh.user.roleTitleDisplay).toBe('ENGINEER (TL)');
+    expect(rakesh.user.department).toMatchObject({
       code: '137',
       name: 'PC - GPS',
       isGpsDepartment: true
     });
     // Designation OFFICER -> ENGINEER (TL) alone does NOT grant approval permission
-    expect(rajesh.user.isApprover).toBe(false);
-    expect(rajesh.user.isGpsUser).toBe(true);
+    expect(rakesh.user.isApprover).toBe(false);
+    expect(rakesh.user.isGpsUser).toBe(true);
 
     // Stored DB designation remains untouched
-    const rawDbRajesh = await repo.getUserByEmployeeCode('25259');
-    expect(rawDbRajesh?.roleTitle).toBe('OFFICER');
+    const rawDbRakesh = await repo.getUserByEmployeeCode('25259');
+    expect(rawDbRakesh?.roleTitle).toBe('OFFICER');
 
-    // R SIVAKUMAR: SENIOR ENGINEER -> SENIOR ENGINEER (GL)
-    expect(sivakumar.user.employeeCode).toBe('00828');
-    expect(sivakumar.user.roleTitle).toBe('SENIOR ENGINEER');
-    expect(sivakumar.user.roleTitleDisplay).toBe('SENIOR ENGINEER (GL)');
-    expect(sivakumar.user.department.name).toBe('PC - GPS');
+    // SANJAY K: SENIOR ENGINEER -> SENIOR ENGINEER (GL)
+    expect(sanjay.user.employeeCode).toBe('00828');
+    expect(sanjay.user.roleTitle).toBe('SENIOR ENGINEER');
+    expect(sanjay.user.roleTitleDisplay).toBe('SENIOR ENGINEER (GL)');
+    expect(sanjay.user.department.name).toBe('PC - GPS');
 
-    // SATISH R matched cleanly via 751 -> preserves API leading-zero 00751 and own profile
-    expect(satish.user.employeeCode).toBe('00751');
-    expect(satish.user.displayName).toBe('SATISH R');
-    expect(satish.user.department).toMatchObject({
+    // ARJUN R matched cleanly via 751 -> preserves API leading-zero 00751 and own profile
+    expect(arjun.user.employeeCode).toBe('00751');
+    expect(arjun.user.displayName).toBe('ARJUN R');
+    expect(arjun.user.department).toMatchObject({
       code: '014',
       name: 'SAFETY & ENVIRONMENT',
       isGpsDepartment: false
     });
 
     // Different sessions never leak another employee's identity on /api/auth/me
-    const rajeshMe = await request(app)
+    const rakeshMe = await request(app)
       .get('/api/auth/me')
-      .set('Authorization', `Bearer ${rajesh.token}`);
-    const satishMe = await request(app)
+      .set('Authorization', `Bearer ${rakesh.token}`);
+    const arjunMe = await request(app)
       .get('/api/auth/me')
-      .set('Authorization', `Bearer ${satish.token}`);
-    expect(rajeshMe.body.user.employeeCode).toBe('25259');
-    expect(satishMe.body.user.employeeCode).toBe('00751');
+      .set('Authorization', `Bearer ${arjun.token}`);
+    expect(rakeshMe.body.user.employeeCode).toBe('25259');
+    expect(arjunMe.body.user.employeeCode).toBe('00751');
 
     // Ambiguous duplicate leading-zero records must throw 409 instead of picking arbitrarily
     const dupHarness = createOrgHarness([
@@ -312,7 +312,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         ...ORG_API_RECORDS[0],
         EMP_NO: '751',
         EMP_NAME: 'DUPLICATE EMP',
-        MAILID: 'dup@tiei.toyota-industries.com'
+        MAILID: 'dup@company.invalid'
       }
     ]);
     const dupRes = await request(dupHarness.app).post('/api/auth/login').send({
@@ -325,19 +325,19 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
 
   it('enforces PC & Logistics GPS organizational mapping, requester/manager/HOD/GPS dashboard visibility vs approval isolation, and exact counts parity', async () => {
     const { repo, app } = createOrgHarness();
-    const satish = await activateAndLogin(app, '00751', 'PassWord#1');
+    const arjun = await activateAndLogin(app, '00751', 'PassWord#1');
     const colleague = await activateAndLogin(app, '00752', 'PassWord#1');
     const safetyMgr = await activateAndLogin(app, '25007', 'PassWord#1');
-    const dineshHod = await activateAndLogin(app, '25062', 'PassWord#1');
-    const rajeshGps = await activateAndLogin(app, '25259', 'PassWord#1');
-    const sivaGps = await activateAndLogin(app, '00828', 'PassWord#1');
-    const pcReq = await activateAndLogin(app, '25189', 'PassWord#1'); // RAMESH M in PC AND LOGISTICS
-    const pcMgr = await activateAndLogin(app, '00991', 'PassWord#1'); // MAHESH H S in PC AND LOGISTICS (HOD_NO = 25564)
-    const pcDgm = await activateAndLogin(app, '25564', 'PassWord#1'); // KRISHNACHARYA KAMMAR DGM PC AND LOGISTICS
+    const chetanHod = await activateAndLogin(app, '25062', 'PassWord#1');
+    const rakeshGps = await activateAndLogin(app, '25259', 'PassWord#1');
+    const sanjayGps = await activateAndLogin(app, '00828', 'PassWord#1');
+    const pcReq = await activateAndLogin(app, '25189', 'PassWord#1'); // ROHAN M in PC AND LOGISTICS
+    const pcMgr = await activateAndLogin(app, '00991', 'PassWord#1'); // MANOJ S in PC AND LOGISTICS (HOD_NO = 25564)
+    const pcDgm = await activateAndLogin(app, '25564', 'PassWord#1'); // KARTHIK K DGM PC AND LOGISTICS
     expect(pcDgm.user.systemRole).toBe('HOD');
     void pcMgr;
 
-    // Safety Colleague saves a private draft -> must NOT appear on Satish's requester dashboard counts or GPS dashboard
+    // Safety Colleague saves a private draft -> must NOT appear on Arjun's requester dashboard counts or GPS dashboard
     const colDraft = await request(app)
       .post('/api/requests/drafts')
       .set('Authorization', `Bearer ${colleague.token}`)
@@ -361,10 +361,10 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
       });
     expect(colDraft.status).toBe(201);
 
-    // Satish submits a request with Stage 1 Manager = BYRE GOWDA T (25007)
-    const satishSubmit = await request(app)
+    // Arjun submits a request with Stage 1 Manager = BHARAT GOWDA (25007)
+    const arjunSubmit = await request(app)
       .post('/api/requests/submit')
-      .set('Authorization', `Bearer ${satish.token}`)
+      .set('Authorization', `Bearer ${arjun.token}`)
       .send({
         requestType: 'Change',
         locationDivision: 'Common',
@@ -372,8 +372,8 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         operation: 'OP-20',
         purpose: 'New project requirement',
         changingPoint: 'Standard stock need to revise',
-        requesterDeptId: satish.user.departmentId,
-        requesterPicEmail: satish.user.email,
+        requesterDeptId: arjun.user.departmentId,
+        requesterPicEmail: arjun.user.email,
         stageApprovers: { '1': '25007' },
         items: [
           {
@@ -384,24 +384,24 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
           }
         ]
       });
-    expect(satishSubmit.status).toBe(201);
-    const reqId = satishSubmit.body.request.id as string;
-    expect(satishSubmit.body.request.requesterEmployeeCode).toBe('00751');
-    expect(satishSubmit.body.request.requesterRoleTitleDisplay).toBe('ASSISTANT MANAGER');
+    expect(arjunSubmit.status).toBe(201);
+    const reqId = arjunSubmit.body.request.id as string;
+    expect(arjunSubmit.body.request.requesterEmployeeCode).toBe('00751');
+    expect(arjunSubmit.body.request.requesterRoleTitleDisplay).toBe('ASSISTANT MANAGER');
 
     // Requester dashboard counts use authenticated requester's OWN requests only (excludes colleague's draft!)
-    const satishDash = await request(app)
+    const arjunDash = await request(app)
       .get('/api/dashboard')
-      .set('Authorization', `Bearer ${satish.token}`);
-    const satishMine = await request(app)
+      .set('Authorization', `Bearer ${arjun.token}`);
+    const arjunMine = await request(app)
       .get('/api/requests?scope=mine')
-      .set('Authorization', `Bearer ${satish.token}`);
-    expect(satishDash.body.counts.total).toBe(1);
-    expect(satishDash.body.counts.draft).toBe(0);
-    expect(satishDash.body.counts.inApproval).toBe(1);
-    expect(satishDash.body.counts.total).toBe(satishMine.body.requests.length);
+      .set('Authorization', `Bearer ${arjun.token}`);
+    expect(arjunDash.body.counts.total).toBe(1);
+    expect(arjunDash.body.counts.draft).toBe(0);
+    expect(arjunDash.body.counts.inApproval).toBe(1);
+    expect(arjunDash.body.counts.total).toBe(arjunMine.body.requests.length);
 
-    // Safety Manager (25007) sees pending Stage 1 approval and approves -> assigns cross-dept DGM HOD (25062 DINESH)
+    // Safety Manager (25007) sees pending Stage 1 approval and approves -> assigns cross-dept DGM HOD (25062 CHETAN H)
     const mgrDashBefore = await request(app)
       .get('/api/dashboard')
       .set('Authorization', `Bearer ${safetyMgr.token}`);
@@ -417,50 +417,50 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     // Cross-dept DGM HOD (25062 in PLANT ADMIN) sees this request in BOTH inbox AND dashboard counts/list
     const hodDash = await request(app)
       .get('/api/dashboard')
-      .set('Authorization', `Bearer ${dineshHod.token}`);
+      .set('Authorization', `Bearer ${chetanHod.token}`);
     expect(hodDash.body.isApprover).toBe(true);
     expect(hodDash.body.counts.pendingMyApprovalCount).toBe(1);
     expect(hodDash.body.counts.inApproval).toBe(1);
     expect(hodDash.body.recentRequests.some((r: { id: string }) => r.id === reqId)).toBe(true);
 
-    // Stage 2 HOD (25062) approves -> assigns ONLY Rajesh H P (25259) for Stage 3 GPS TL/GL
+    // Stage 2 HOD (25062) approves -> assigns ONLY Rakesh H P (25259) for Stage 3 GPS TL/GL
     const s2Approve = await request(app)
       .post(`/api/requests/${reqId}/approve`)
-      .set('Authorization', `Bearer ${dineshHod.token}`)
+      .set('Authorization', `Bearer ${chetanHod.token}`)
       .send({ expectedStage: 2, nextApproverEmployeeCode: '25259' });
     expect(s2Approve.status).toBe(200);
 
-    // Both PC - GPS users (Rajesh 25259 & Sivakumar 00828) see cross-dept requests (excluding drafts!),
+    // Both PC - GPS users (Rakesh 25259 & Sanjay 00828) see cross-dept requests (excluding drafts!),
     // matching GET /api/requests count cleanly
-    const rajeshDash = await request(app)
+    const rakeshDash = await request(app)
       .get('/api/dashboard')
-      .set('Authorization', `Bearer ${rajeshGps.token}`);
-    const rajeshAll = await request(app)
+      .set('Authorization', `Bearer ${rakeshGps.token}`);
+    const rakeshAll = await request(app)
       .get('/api/requests')
-      .set('Authorization', `Bearer ${rajeshGps.token}`);
-    expect(rajeshDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
-    expect(rajeshDash.body.counts.draft).toBe(0);
-    expect(rajeshDash.body.counts.total).toBe(rajeshAll.body.requests.length);
-    expect(rajeshDash.body.counts.pendingMyApprovalCount).toBe(1);
+      .set('Authorization', `Bearer ${rakeshGps.token}`);
+    expect(rakeshDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
+    expect(rakeshDash.body.counts.draft).toBe(0);
+    expect(rakeshDash.body.counts.total).toBe(rakeshAll.body.requests.length);
+    expect(rakeshDash.body.counts.pendingMyApprovalCount).toBe(1);
 
-    const sivaDash = await request(app)
+    const sanjayDash = await request(app)
       .get('/api/dashboard')
-      .set('Authorization', `Bearer ${sivaGps.token}`);
-    expect(sivaDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
-    expect(sivaDash.body.counts.total).toBe(rajeshAll.body.requests.length);
-    expect(sivaDash.body.counts.pendingMyApprovalCount).toBe(0); // visible for info, NOT actionable for Sivakumar!
+      .set('Authorization', `Bearer ${sanjayGps.token}`);
+    expect(sanjayDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
+    expect(sanjayDash.body.counts.total).toBe(rakeshAll.body.requests.length);
+    expect(sanjayDash.body.counts.pendingMyApprovalCount).toBe(0); // visible for info, NOT actionable for Sanjay!
 
-    // Unassigned GPS employee (Sivakumar 00828) CANNOT approve Stage 3 -> 403
+    // Unassigned GPS employee (Sanjay 00828) CANNOT approve Stage 3 -> 403
     const unauthS3 = await request(app)
       .post(`/api/requests/${reqId}/approve`)
-      .set('Authorization', `Bearer ${sivaGps.token}`)
+      .set('Authorization', `Bearer ${sanjayGps.token}`)
       .send({ expectedStage: 3, nextApproverEmployeeCode: '25054' });
     expect(unauthS3.status).toBe(403);
 
-    // Assigned Rajesh (25259) approves Stage 3 -> assigns Stage 4 Venkatesha M (25054)
+    // Assigned Rakesh (25259) approves Stage 3 -> assigns Stage 4 Vikram M (25054)
     const s3Approve = await request(app)
       .post(`/api/requests/${reqId}/approve`)
-      .set('Authorization', `Bearer ${rajeshGps.token}`)
+      .set('Authorization', `Bearer ${rakeshGps.token}`)
       .send({ expectedStage: 3, nextApproverEmployeeCode: '25054' });
     expect(s3Approve.status).toBe(200);
     expect(s3Approve.body.request.changeNo).toMatch(/^GPS\d{8}$/);
@@ -471,14 +471,14 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     );
     expect(s3Data.assignedApprovers[0]).toMatchObject({
       employeeCode: '25259',
-      displayName: 'RAJESH H P',
+      displayName: 'RAKESH P',
       roleTitle: 'OFFICER',
       roleTitleDisplay: 'ENGINEER (TL)',
       departmentName: 'PC - GPS',
-      email: 'rajesh.hp@tiei.toyota-industries.com'
+      email: 'rakesh.p@company.invalid'
     });
 
-    // Verify PC AND LOGISTICS DGM (Krishnacharya Kammar 25564) sees PC AND LOGISTICS + PC - GPS organizational mapping
+    // Verify PC AND LOGISTICS DGM (Karthik K 25564) sees PC AND LOGISTICS + PC - GPS organizational mapping
     const pcUserSubmit = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${pcReq.token}`)
@@ -532,7 +532,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DESIGNATION: 'OFFICER',
         DEPARTMENT: '137',
         DEPARTMENTNAME: 'PC - GPS',
-        MAILID: 'pcgps.officer@tiei.toyota-industries.com',
+        MAILID: 'pcgps.officer@company.invalid',
         REPORTING_MANAGERNO: '',
         REPORTING_MANAGER: '',
         HOD_NO: '',
@@ -545,7 +545,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DESIGNATION: 'SENIOR ENGINEER',
         DEPARTMENT: '099',
         DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-        MAILID: 'is.engineer@tiei.toyota-industries.com',
+        MAILID: 'is.engineer@company.invalid',
         REPORTING_MANAGERNO: '',
         REPORTING_MANAGER: '',
         HOD_NO: '',
@@ -638,11 +638,11 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DESIGNATION: 'OFFICER',
         DEPARTMENT: '099',
         DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-        MAILID: 'is.tl@tiei.toyota-industries.com',
+        MAILID: 'is.tl@company.invalid',
         REPORTING_MANAGERNO: '25007',
-        REPORTING_MANAGER: 'BYRE GOWDA T',
+        REPORTING_MANAGER: 'BHARAT GOWDA',
         HOD_NO: '25062',
-        HOD: 'DINESH HARALALLIMATH'
+        HOD: 'CHETAN H'
       },
       {
         EMP_NO: '23792',
@@ -651,11 +651,11 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DESIGNATION: 'APPRENTICE',
         DEPARTMENT: '099',
         DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-        MAILID: 'is.trainee.a@tiei.toyota-industries.com',
+        MAILID: 'is.trainee.a@company.invalid',
         REPORTING_MANAGERNO: '25007',
-        REPORTING_MANAGER: 'BYRE GOWDA T',
+        REPORTING_MANAGER: 'BHARAT GOWDA',
         HOD_NO: '25062',
-        HOD: 'DINESH HARALALLIMATH'
+        HOD: 'CHETAN H'
       },
       {
         EMP_NO: '23793',
@@ -664,11 +664,11 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DESIGNATION: 'APPRENTICE',
         DEPARTMENT: '099',
         DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-        MAILID: 'is.trainee.b@tiei.toyota-industries.com',
+        MAILID: 'is.trainee.b@company.invalid',
         REPORTING_MANAGERNO: '25007',
-        REPORTING_MANAGER: 'BYRE GOWDA T',
+        REPORTING_MANAGER: 'BHARAT GOWDA',
         HOD_NO: '25062',
-        HOD: 'DINESH HARALALLIMATH'
+        HOD: 'CHETAN H'
       }
     ];
 

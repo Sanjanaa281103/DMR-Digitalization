@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { env } from '../src/config/env';
+import { env, getRequiredDevTempPassword } from '../src/config/env';
 import {
   SEED_APPROVAL_MAPPINGS,
   SEED_DEPARTMENTS,
@@ -22,7 +22,7 @@ async function main() {
     });
   }
 
-  const tempPasswordHash = hashPasswordSync(env.DEV_TEMP_PASSWORD);
+  const tempPasswordHash = hashPasswordSync(getRequiredDevTempPassword());
 
   for (const user of SEED_USERS) {
     await prisma.user.upsert({

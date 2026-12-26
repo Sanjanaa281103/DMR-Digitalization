@@ -2,20 +2,28 @@
 node_modules/
 **/node_modules/
 
-# Build outputs
+# Build outputs & caches
 dist/
 build/
 **/dist/
 **/build/
+*.tsbuildinfo
 
 # Environment & secrets
 .env
 .env.local
-.env.*.local
+.env.*
+!.env.example
 backend/.env
 backend/.env.*
 !backend/.env.example
 frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.pem
+*.key
+*.pfx
+*.p12
 
 # Local dev fallback data & logs
 backend/.dev-data/

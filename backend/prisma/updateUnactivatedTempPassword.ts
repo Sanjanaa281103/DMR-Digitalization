@@ -192,8 +192,18 @@ async function main() {
     );
   }
 
-  const oldPassword = process.env.OLD_TEMP_PASSWORD ?? 'TempPass#2026';
-  const newPassword = process.env.NEW_TEMP_PASSWORD ?? 'Tiei@2026';
+  const oldPassword = process.env.OLD_TEMP_PASSWORD?.trim();
+  const newPassword = process.env.NEW_TEMP_PASSWORD?.trim();
+  if (!oldPassword) {
+    throw new Error(
+      'OLD_TEMP_PASSWORD environment variable is required when running updateUnactivatedTempPassword.'
+    );
+  }
+  if (apply && !newPassword) {
+    throw new Error(
+      'NEW_TEMP_PASSWORD environment variable is required when running with --apply.'
+    );
+  }
 
   const prisma = new PrismaClient();
   try {
@@ -216,7 +226,7 @@ async function main() {
 
     const result = await updateUnactivatedTempPasswords(prisma, {
       oldPassword,
-      newPassword,
+      newPassword: newPassword!,
       apply: true
     });
     console.info(

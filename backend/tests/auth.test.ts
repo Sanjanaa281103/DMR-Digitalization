@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { getRequiredDevTempPassword, parseEnv } from '../src/config/env';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 
 describe('Mock Employee Authentication, Activation, Password Reset & Session Security', () => {
@@ -10,10 +10,11 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     const app = createApp(repo);
 
     // Verify stored credential is scrypt-hashed and not plain text
+    const devTempPassword = getRequiredDevTempPassword();
     const credBefore = await repo.getAuthCredentialByEmployeeCode('EMP1001');
     expect(credBefore).toBeDefined();
     expect(credBefore?.passwordHash.startsWith('scrypt$')).toBe(true);
-    expect(credBefore?.passwordHash).not.toContain(env.DEV_TEMP_PASSWORD);
+    expect(credBefore?.passwordHash).not.toContain(devTempPassword);
     expect(credBefore?.isActivated).toBe(false);
 
     // Invalid credentials fail with 401
@@ -26,7 +27,7 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     // First-time login with dev temporary password returns ACTIVATION_REQUIRED (no full session)
     const firstLogin = await request(app).post('/api/auth/login').send({
       employeeId: 'EMP1001',
-      password: env.DEV_TEMP_PASSWORD
+      password: devTempPassword
     });
     expect(firstLogin.status).toBe(200);
     expect(firstLogin.body.status).toBe('ACTIVATION_REQUIRED');
@@ -42,8 +43,8 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     // Reusing temporary password as individual password is rejected
     const sameTempRes = await request(app).post('/api/auth/activate').send({
       activationToken: firstLogin.body.activationToken,
-      newPassword: env.DEV_TEMP_PASSWORD,
-      confirmPassword: env.DEV_TEMP_PASSWORD
+      newPassword: devTempPassword,
+      confirmPassword: devTempPassword
     });
     expect(sameTempRes.status).toBe(400);
 
@@ -62,7 +63,7 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     // Subsequent login with temporary password fails once activated
     const oldTempAfter = await request(app).post('/api/auth/login').send({
       employeeId: 'EMP1001',
-      password: env.DEV_TEMP_PASSWORD
+      password: devTempPassword
     });
     expect(oldTempAfter.status).toBe(401);
 
@@ -100,7 +101,7 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     // Activate EMP1002 directly via temporary password
     const actRes = await request(app).post('/api/auth/activate').send({
       employeeId: 'EMP1002',
-      temporaryPassword: env.DEV_TEMP_PASSWORD,
+      temporaryPassword: getRequiredDevTempPassword(),
       newPassword: 'InitialMgrPass1',
       confirmPassword: 'InitialMgrPass1'
     });
@@ -160,5 +161,35 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
       .set('x-dev-user-id', 'user-admin-dev')
       .set('x-employee-id', 'EMP9001');
     expect(spoofAttempt.status).toBe(401);
+  });
+
+  it('requires explicit DEV_AUTH_SECRET and DEV_TEMP_PASSWORD in mock-dev mode, but not in sso-oidc mode', () => {
+    expect(() =>
+      parseEnv({
+        AUTH_MODE: 'mock-dev'
+      })
+    ).toThrow(/DEV_AUTH_SECRET|DEV_TEMP_PASSWORD/);
+
+    expect(() =>
+      parseEnv({
+        AUTH_MODE: 'mock-dev',
+        DEV_AUTH_SECRET: 'local-secret',
+        DEV_TEMP_PASSWORD: '   '
+      })
+    ).toThrow(/DEV_TEMP_PASSWORD/);
+
+    const mockParsed = parseEnv({
+      AUTH_MODE: 'mock-dev',
+      DEV_AUTH_SECRET: 'local-dev-secret-value',
+      DEV_TEMP_PASSWORD: 'LocalTempPass#1'
+    });
+    expect(getRequiredDevTempPassword(mockParsed)).toBe('LocalTempPass#1');
+
+    const ssoParsed = parseEnv({
+      NODE_ENV: 'production',
+      AUTH_MODE: 'sso-oidc'
+    });
+    expect(ssoParsed.AUTH_MODE).toBe('sso-oidc');
+    expect(() => getRequiredDevTempPassword(ssoParsed)).toThrow(/DEV_TEMP_PASSWORD/);
   });
 });

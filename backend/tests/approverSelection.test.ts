@@ -13,7 +13,7 @@ import {
 import { buildSmtpConfig } from '../src/integrations/smtp/smtpConfig';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 
-const AUTHORIZED_TEST_RECIPIENT = 'sanjanaa.gowda@tiei.toyota-industries.com';
+const AUTHORIZED_TEST_RECIPIENT = 'test-recipient@company.example';
 
 const MULTI_MANAGER_API_RECORDS = [
   {
@@ -23,7 +23,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'ENGINEER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'ravi.requester@tiei.toyota-industries.com',
+    MAILID: 'ravi.requester@company.example',
     REPORTING_MANAGEREMPNO: '00101',
     REPORTING_MANAGER: 'ALICE MANAGER',
     HOD_EMPNO: '00201',
@@ -36,7 +36,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'MANAGER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'alice.mgr@tiei.toyota-industries.com',
+    MAILID: 'alice.mgr@company.example',
     REPORTING_MANAGEREMPNO: '00201',
     REPORTING_MANAGER: 'CAROL HOD',
     HOD_EMPNO: '00201',
@@ -49,7 +49,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'DEPUTY MANAGER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'bob.mgr@tiei.toyota-industries.com',
+    MAILID: 'bob.mgr@company.example',
     REPORTING_MANAGEREMPNO: '00201',
     REPORTING_MANAGER: 'CAROL HOD',
     HOD_EMPNO: '00201',
@@ -62,7 +62,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'HOD',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
-    MAILID: 'carol.hod@tiei.toyota-industries.com',
+    MAILID: 'carol.hod@company.example',
     REPORTING_MANAGEREMPNO: '',
     REPORTING_MANAGER: '',
     HOD_EMPNO: '00201',
@@ -75,7 +75,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'OFFICER',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'dave.gpstl@tiei.toyota-industries.com',
+    MAILID: 'dave.gpstl@company.example',
     REPORTING_MANAGEREMPNO: '00401',
     REPORTING_MANAGER: 'EVA GPS DM',
     HOD_EMPNO: '00501',
@@ -88,7 +88,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'SENIOR ENGINEER',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'grace.gpsgl@tiei.toyota-industries.com',
+    MAILID: 'grace.gpsgl@company.example',
     REPORTING_MANAGEREMPNO: '00401',
     REPORTING_MANAGER: 'EVA GPS DM',
     HOD_EMPNO: '00501',
@@ -101,7 +101,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'DEPUTY MANAGER',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'eva.gpsdm@tiei.toyota-industries.com',
+    MAILID: 'eva.gpsdm@company.example',
     REPORTING_MANAGEREMPNO: '00501',
     REPORTING_MANAGER: 'FRANK GPS HOD',
     HOD_EMPNO: '00501',
@@ -114,7 +114,7 @@ const MULTI_MANAGER_API_RECORDS = [
     DESIGNATION: 'SENIOR MANAGER',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'frank.gpshod@tiei.toyota-industries.com',
+    MAILID: 'frank.gpshod@company.example',
     REPORTING_MANAGEREMPNO: '',
     REPORTING_MANAGER: '',
     HOD_EMPNO: '00501',
@@ -122,24 +122,24 @@ const MULTI_MANAGER_API_RECORDS = [
   },
   {
     EMP_NO: '23790',
-    EMP_NAME: 'SANJANAA GOWDA A',
+    EMP_NAME: 'DEV TESTER A',
     EMP_GRADE: 'AP3',
     DESIGNATION: 'APPRENTICE',
     DEPARTMENT: '030',
     DEPARTMENTNAME: 'INFORMATION SYSTEMS',
-    MAILID: 'sanjanaa.gowda@tiei.toyota-industries.com',
+    MAILID: 'test-recipient@company.example',
     REPORTING_MANAGEREMPNO: '',
     REPORTING_MANAGER: '',
     HOD_EMPNO: ''
   },
   {
     EMP_NO: '09280',
-    EMP_NAME: 'PRAVEENA N',
+    EMP_NAME: 'PATRICIA N',
     EMP_GRADE: 'OP5',
     DESIGNATION: 'SENIOR MULTI SKILLED OPERATOR',
     DEPARTMENT: '020',
     DEPARTMENTNAME: 'PC - GPS',
-    MAILID: 'praveena.n@tiei.toyota-industries.com',
+    MAILID: 'patricia.n@company.example',
     REPORTING_MANAGEREMPNO: '00401',
     REPORTING_MANAGER: 'EVA GPS DM',
     HOD_EMPNO: '00501',
@@ -173,9 +173,9 @@ function createTestHarness() {
     SMTP_SECURE: 'false',
     SMTP_STARTTLS: 'true',
     SMTP_AUTH_METHOD: 'login',
-    SMTP_USER: 'dmr-noreply@tiei.toyota-industries.com',
+    SMTP_USER: 'dmr-noreply@company.example',
     SMTP_PASS: 'test-app-password',
-    SMTP_FROM_ADDRESS: 'dmr-noreply@tiei.toyota-industries.com',
+    SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
     SMTP_TEST_MODE: 'true',
     SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT,
     FRONTEND_BASE_URL: 'http://localhost:5173'
@@ -263,7 +263,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       displayName: 'BOB MANAGER',
       designation: 'DEPUTY MANAGER',
       departmentName: 'SAFETY & ENVIRONMENT',
-      email: 'bob.mgr@tiei.toyota-industries.com'
+      email: 'bob.mgr@company.example'
     });
 
     // Leading zeros ignored when searching by numeric digits
@@ -290,7 +290,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .set('Authorization', `Bearer ${devAuth.token}`);
     expect(devMe.status).toBe(200);
     expect(devMe.body.user.employeeCode).toBe('23790');
-    expect(devMe.body.user.displayName).toBe('SANJANAA GOWDA A');
+    expect(devMe.body.user.displayName).toBe('DEV TESTER A');
 
     // Employee search is unrestricted by stage/department/designation so typing any name (e.g. "Ravi" or "Eva") works independently in every stage
     const stage2Search = await request(app)
@@ -325,7 +325,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     const missingStage1 = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
-      .send(buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {}));
+      .send(buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {}));
     expect(missingStage1.status).toBe(400);
 
     // Same employee (e.g. 00401 Eva GPS DM) can be selected in Stage 2 even if also selected in Stage 4
@@ -333,7 +333,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
-        buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00102',
           '2': '00401',
           '4': '00401'
@@ -371,7 +371,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
-        buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00102'
         })
       );
@@ -407,8 +407,8 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     const s1ApprovalLogs = logsAfterSubmit.filter((l) => l.eventType === 'APPROVAL_REQUEST');
     expect(s1ApprovalLogs).toHaveLength(1);
     expect(s1ApprovalLogs[0].recipientEmail).toBe(AUTHORIZED_TEST_RECIPIENT);
-    expect(s1ApprovalLogs[0].messageBody).toContain('bob.mgr@tiei.toyota-industries.com');
-    expect(s1ApprovalLogs[0].messageBody).not.toContain('alice.mgr@tiei.toyota-industries.com');
+    expect(s1ApprovalLogs[0].messageBody).toContain('bob.mgr@company.example');
+    expect(s1ApprovalLogs[0].messageBody).not.toContain('alice.mgr@company.example');
 
     // Unselected manager Alice cannot approve Stage 1
     const unauthApprove = await request(app)
@@ -481,12 +481,12 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
 
     const allEmailLogs = await repo.listNotifications({ requestId });
     const intendedBodies = allEmailLogs.map((l) => l.messageBody).join('\n');
-    expect(intendedBodies).toContain('bob.mgr@tiei.toyota-industries.com');
-    expect(intendedBodies).toContain('carol.hod@tiei.toyota-industries.com');
-    expect(intendedBodies).toContain('dave.gpstl@tiei.toyota-industries.com');
-    expect(intendedBodies).toContain('eva.gpsdm@tiei.toyota-industries.com');
-    expect(intendedBodies).toContain('frank.gpshod@tiei.toyota-industries.com');
-    expect(intendedBodies).not.toContain('alice.mgr@tiei.toyota-industries.com');
+    expect(intendedBodies).toContain('bob.mgr@company.example');
+    expect(intendedBodies).toContain('carol.hod@company.example');
+    expect(intendedBodies).toContain('dave.gpstl@company.example');
+    expect(intendedBodies).toContain('eva.gpsdm@company.example');
+    expect(intendedBodies).toContain('frank.gpshod@company.example');
+    expect(intendedBodies).not.toContain('alice.mgr@company.example');
   });
 
   it('supports rejection and return-for-correction without next-approver selection and redirects emails to test recipient', async () => {
@@ -507,7 +507,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
-        buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00101'
         })
       );
@@ -526,7 +526,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
-        buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00101'
         })
       );
@@ -545,7 +545,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .post(`/api/requests/${returnId}/submit`)
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
-        buildValidRequestBody(requesterDeptId, 'ravi.requester@tiei.toyota-industries.com', {
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00102'
         })
       );

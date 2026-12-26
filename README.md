@@ -38,7 +38,7 @@ An enterprise web application for managing GPS part specification and change poi
 
 ## Development Mock Test Accounts
 
-Seeded test employees live in the mock directory (`backend/src/repositories/seedData.ts`, separated from credential storage). All unactivated accounts start with the development temporary password configured via `DEV_TEMP_PASSWORD` in `.env` (default in `.env.example`: `Tiei@2026`). **Shared/temporary dev passwords are strictly blocked when `NODE_ENV=production`.**
+Seeded test employees live in the mock directory (`backend/src/repositories/seedData.ts`, separated from credential storage). All unactivated accounts use the development temporary password you explicitly configure in `DEV_TEMP_PASSWORD` inside your local `.env` file (along with `DEV_AUTH_SECRET` when `AUTH_MODE=mock-dev`). **Shared/temporary dev passwords are strictly blocked when `NODE_ENV=production`, and neither `DEV_*` setting is required when `AUTH_MODE=sso-oidc`.**
 
 | Employee ID | Fictional Name | Official-Style Mock Email | Department | Role |
 |---|---|---|---|---|
@@ -59,6 +59,7 @@ Seeded test employees live in the mock directory (`backend/src/repositories/seed
 
 ```powershell
 Copy-Item .env.example .env
+# Edit .env to set DEV_AUTH_SECRET and DEV_TEMP_PASSWORD (when AUTH_MODE=mock-dev)
 npm install --prefix backend
 npm install --prefix frontend
 npm run db:generate
@@ -85,7 +86,7 @@ When ready to send real emails via **Nodemailer** (`NOTIFICATION_ADAPTER=smtp`),
   - `SMTP_HOST=smtp.office365.com`
   - `SMTP_PORT=587`
   - `SMTP_SECURE=false` and `SMTP_REQUIRE_TLS=true` (STARTTLS)
-  - `SMTP_FROM_ADDRESS=GWC_DEV_PA5@TIEI.CO.IN`
+  - `SMTP_FROM_ADDRESS=dmr-noreply@company.example`
   - `SMTP_FROM_NAME=DMR Digitalization`
 - **Authentication Method (`SMTP_AUTH_METHOD`)** — Microsoft 365 typically disables basic username/password SMTP AUTH; IT must confirm one of:
   - `oauth2` (Microsoft Entra ID / M365 XOAUTH2): requires `SMTP_USER`, `SMTP_OAUTH_CLIENT_ID`, `SMTP_OAUTH_CLIENT_SECRET`, and either `SMTP_OAUTH_TENANT_ID` (client credentials with `https://outlook.office365.com/.default` permission) or `SMTP_OAUTH_REFRESH_TOKEN` / `SMTP_OAUTH_ACCESS_TOKEN` (leave blank/placeholders in `.env.example`).
@@ -96,7 +97,7 @@ When ready to send real emails via **Nodemailer** (`NOTIFICATION_ADAPTER=smtp`),
 
 Seeded development employees use fictional `.invalid` email addresses (`@gps-demo.invalid`), which are **always blocked** from real SMTP delivery. To test SMTP end-to-end with seeded users in non-production environments on the company laptop:
 
-- Set `SMTP_TEST_MODE=true` and `SMTP_TEST_RECIPIENT=sanjanaa.gowda@tiei.toyota-industries.com` (blocked automatically if `NODE_ENV=production` or if `SMTP_TEST_RECIPIENT` is missing/invalid).
+- Set `SMTP_TEST_MODE=true` and `SMTP_TEST_RECIPIENT=tester@company.example` (blocked automatically if `NODE_ENV=production` or if `SMTP_TEST_RECIPIENT` is missing/invalid).
 - All outgoing notifications (submission, Stages 1–5 approvals, final approval, rejection, password reset) are redirected exclusively to `SMTP_TEST_RECIPIENT` with a `[SMTP TEST]` subject prefix and the intended recipient, stage, Change Number, and notification type included in the message body.
 
 ---

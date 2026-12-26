@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { env } from '../config/env';
+import { env, getRequiredDevTempPassword } from '../config/env';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import { hashPasswordSync } from '../utils/passwordHash';
 import {
@@ -582,15 +582,17 @@ export class PrismaRepository implements IDataRepository {
         where: { userId: savedUser.id }
       });
       if (!existingCred) {
-        await tx.authCredential.create({
-          data: {
-            userId: savedUser.id,
-            employeeCode: savedUser.employeeCode,
-            passwordHash: hashPasswordSync(env.DEV_TEMP_PASSWORD),
-            isActivated: false,
-            activatedAt: null
-          }
-        });
+        if (env.AUTH_MODE === 'mock-dev') {
+          await tx.authCredential.create({
+            data: {
+              userId: savedUser.id,
+              employeeCode: savedUser.employeeCode,
+              passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
+              isActivated: false,
+              activatedAt: null
+            }
+          });
+        }
       } else if (existingCred.employeeCode !== savedUser.employeeCode) {
         await tx.authCredential.update({
           where: { userId: savedUser.id },

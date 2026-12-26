@@ -15,7 +15,7 @@ import { dispatchNotificationOnce } from '../src/services/notificationHelper';
 import { RequestService } from '../src/services/requestService';
 import { WorkflowService } from '../src/services/workflowService';
 
-const AUTHORIZED_TEST_RECIPIENT = 'sanjanaa.gowda@tiei.toyota-industries.com';
+const AUTHORIZED_TEST_RECIPIENT = 'test-recipient@company.example';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
@@ -292,7 +292,7 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(thirdAttempt).toBeNull();
   });
 
-  it('routes ALL workflow & rejection emails exclusively to sanjanaa.gowda@tiei.toyota-industries.com in SMTP test mode without breaking workflow or authorization', async () => {
+  it('routes ALL workflow & rejection emails exclusively to test recipient in SMTP test mode without breaking workflow or authorization', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<test-msg@office365>' }));
     const config = buildSmtpConfig({

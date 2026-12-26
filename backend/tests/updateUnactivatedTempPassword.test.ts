@@ -62,11 +62,11 @@ function createMockCredentialPrisma(initialRows: Array<{
 }
 
 describe('updateUnactivatedTempPassword Prisma script', () => {
-  it('previews only unactivated accounts matching TempPass#2026 without modifying rows', async () => {
-    const oldHash1 = await hashPassword('TempPass#2026');
-    const oldHash2 = await hashPassword('TempPass#2026');
+  it('previews only unactivated accounts matching old temp password without modifying rows', async () => {
+    const oldHash1 = await hashPassword('OldTempPass#1');
+    const oldHash2 = await hashPassword('OldTempPass#1');
     const otherUnactivatedHash = await hashPassword('DifferentPass99');
-    const activatedOldHash = await hashPassword('TempPass#2026');
+    const activatedOldHash = await hashPassword('OldTempPass#1');
 
     const prisma = createMockCredentialPrisma([
       {
@@ -99,7 +99,7 @@ describe('updateUnactivatedTempPassword Prisma script', () => {
       }
     ]);
 
-    const preview = await previewUnactivatedTempPasswords(prisma, 'TempPass#2026');
+    const preview = await previewUnactivatedTempPasswords(prisma, 'OldTempPass#1');
     expect(preview.matchingEmployeeCodes).toEqual(['EMP2002', 'EMP9001']);
     expect(preview.totalMatching).toBe(2);
     expect(preview.totalUnactivatedChecked).toBe(3);
@@ -109,8 +109,8 @@ describe('updateUnactivatedTempPassword Prisma script', () => {
   });
 
   it('updates matching unactivated rows with individually salted scrypt hashes in a transaction and verifies old/new passwords', async () => {
-    const oldHash1 = await hashPassword('TempPass#2026');
-    const oldHash2 = await hashPassword('TempPass#2026');
+    const oldHash1 = await hashPassword('OldTempPass#1');
+    const oldHash2 = await hashPassword('OldTempPass#1');
     const otherUnactivatedHash = await hashPassword('DifferentPass99');
     const activatedPersonalHash = await hashPassword('PersonalPass2026');
 
@@ -146,8 +146,8 @@ describe('updateUnactivatedTempPassword Prisma script', () => {
     ]);
 
     const result = await updateUnactivatedTempPasswords(prisma, {
-      oldPassword: 'TempPass#2026',
-      newPassword: 'Tiei@2026',
+      oldPassword: 'OldTempPass#1',
+      newPassword: 'NewTempPass#2',
       apply: true
     });
 
@@ -180,7 +180,7 @@ describe('updateUnactivatedTempPassword Prisma script', () => {
     expect(prisma._rows[0].employeeCode).toBe('EMP2002');
     expect(prisma._rows[0].userId).toBe('user-1');
     expect(prisma._rows[0].isActivated).toBe(false);
-    expect(await verifyPassword('Tiei@2026', prisma._rows[0].passwordHash)).toBe(true);
-    expect(await verifyPassword('TempPass#2026', prisma._rows[0].passwordHash)).toBe(false);
+    expect(await verifyPassword('NewTempPass#2', prisma._rows[0].passwordHash)).toBe(true);
+    expect(await verifyPassword('OldTempPass#1', prisma._rows[0].passwordHash)).toBe(false);
   });
 });
