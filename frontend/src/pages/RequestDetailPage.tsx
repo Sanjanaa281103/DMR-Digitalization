@@ -153,15 +153,18 @@ export const RequestDetailPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!requiresNextApproverSelection) return;
+    if (!requiresNextApproverSelection || !nextApprovalStage) return;
     let active = true;
     setLoadingEmployees(true);
-    getCachedEmployees()
+    getCachedEmployees({
+      stage: nextApprovalStage.stageNumber,
+      requesterDeptId: request?.requesterDeptId
+    })
       .then((res) => {
         if (active) setEmployees(res.employees);
       })
       .catch(() => {
-        // Non-fatal; user will see empty dropdown notice if unavailable
+        if (active) setEmployees([]);
       })
       .finally(() => {
         if (active) setLoadingEmployees(false);
@@ -169,7 +172,7 @@ export const RequestDetailPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [requiresNextApproverSelection, request?.id, nextApprovalStage?.stageNumber]);
+  }, [requiresNextApproverSelection, request?.id, request?.requesterDeptId, nextApprovalStage?.stageNumber]);
 
   const preselectedNextCode =
     nextApprovalStage?.assignedApprovers && nextApprovalStage.assignedApprovers.length === 1

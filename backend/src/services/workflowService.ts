@@ -15,6 +15,7 @@ import {
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
+import { ApprovalStageNumber, assertUserEligibleForStage } from './stageEligibility';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
@@ -224,6 +225,18 @@ export class WorkflowService {
             { nextApproverEmployeeCode: 'Select a valid active employee for the next stage.' }
           );
         }
+
+        const requesterDept =
+          nextStageNumber <= 2 && request.requesterDeptId
+            ? await this.integrations.directory.getDepartmentById(request.requesterDeptId)
+            : null;
+        await assertUserEligibleForStage({
+          user: selectedNextUser,
+          stageNumber: nextStageNumber as ApprovalStageNumber,
+          integrations: this.integrations,
+          requesterDepartment: requesterDept,
+          fieldName: 'nextApproverEmployeeCode'
+        });
       }
 
       const nextEligibleIds = selectedNextUser

@@ -6,6 +6,7 @@ import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
 import { canUserViewRequest } from '../services/requestService';
+import { ApprovalStageNumber, buildStageEligibilityFilter } from '../services/stageEligibility';
 import { resolveMappingStageApproverIds } from '../types/domain';
 import { AppError } from '../utils/errors';
 
@@ -20,7 +21,42 @@ export class SupportController {
   searchEmployees = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q : undefined;
-      const employees = await this.integrations.directory.searchEmployees(q);
+      const rawStage = typeof req.query.stage === 'string' ? req.query.stage.trim() : '';
+      const rawDeptId =
+        typeof req.query.requesterDeptId === 'string' ? req.query.requesterDeptId.trim() : '';
+
+      if (!rawStage) {
+        const employees = await this.integrations.directory.searchEmployees(q);
+        res.json({
+          adapter: this.integrations.directory.adapterName,
+          employees
+        });
+        return;
+      }
+
+      const stageNum = Number(rawStage);
+      if (!Number.isInteger(stageNum) || stageNum < 1 || stageNum > 5) {
+        throw new AppError(400, 'Invalid stage filter. Expected stage 1 through 5.', 'VALIDATION_ERROR', {
+          stage: 'Stage filter must be an integer between 1 and 5.'
+        });
+      }
+
+      const [allEmployees, queryMatched, allDepartments, requesterDepartment] = await Promise.all([
+        this.integrations.directory.searchEmployees(),
+        q?.trim() ? this.integrations.directory.searchEmployees(q) : Promise.resolve(null),
+        this.integrations.directory.listDepartments(),
+        rawDeptId ? this.integrations.directory.getDepartmentById(rawDeptId) : Promise.resolve(null)
+      ]);
+
+      const predicate = buildStageEligibilityFilter({
+        stageNumber: stageNum as ApprovalStageNumber,
+        requesterDepartment,
+        allEmployees,
+        gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+      });
+
+      const baseList = queryMatched ?? allEmployees;
+      const employees = baseList.filter((emp) => predicate(emp));
       res.json({
         adapter: this.integrations.directory.adapterName,
         employees

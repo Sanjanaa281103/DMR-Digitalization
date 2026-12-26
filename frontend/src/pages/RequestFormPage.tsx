@@ -47,7 +47,15 @@ export const RequestFormPage: React.FC = () => {
   const { currentUser } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [employees, setEmployees] = useState<DirectoryEmployeeOption[]>([]);
+  const [stageEmployees, setStageEmployees] = useState<
+    Record<'1' | '2' | '3' | '4' | '5', DirectoryEmployeeOption[]>
+  >({
+    '1': [],
+    '2': [],
+    '3': [],
+    '4': [],
+    '5': []
+  });
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [stageApprovers, setStageApprovers] = useState<Record<'1' | '2' | '3' | '4' | '5', string>>({
     '1': '',
@@ -132,20 +140,44 @@ export const RequestFormPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     setLoadingEmployees(true);
+    const effectiveDeptId = requesterDeptId || currentUser?.departmentId?.trim() || '';
 
-    // Load employees non-blockingly so slow directory API fetches never block form rendering
-    getCachedEmployees()
-      .then((empRes) => {
-        if (active) setEmployees(empRes.employees);
+    Promise.all([
+      getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId || undefined }),
+      getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId || undefined }),
+      getCachedEmployees({ stage: 3 }),
+      getCachedEmployees({ stage: 4 }),
+      getCachedEmployees({ stage: 5 })
+    ])
+      .then(([s1, s2, s3, s4, s5]) => {
+        if (active) {
+          setStageEmployees({
+            '1': s1.employees,
+            '2': s2.employees,
+            '3': s3.employees,
+            '4': s4.employees,
+            '5': s5.employees
+          });
+        }
       })
       .catch(() => {
-        if (active) setEmployees([]);
+        if (active) {
+          setStageEmployees({ '1': [], '2': [], '3': [], '4': [], '5': [] });
+        }
       })
       .finally(() => {
         if (active) setLoadingEmployees(false);
       });
+
+    return () => {
+      active = false;
+    };
+  }, [requesterDeptId, currentUser?.departmentId]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
 
     const load = async () => {
       try {
@@ -737,7 +769,7 @@ export const RequestFormPage: React.FC = () => {
                           id={`stage-${item.step}-approver`}
                           ariaLabel={`Stage ${item.step} (${item.role}) approver`}
                           value={stageApprovers[item.key]}
-                          employees={employees}
+                          employees={stageEmployees[item.key]}
                           loadingEmployees={loadingEmployees}
                           disabled={isReadOnlyLocked}
                           allowClear={!item.required}

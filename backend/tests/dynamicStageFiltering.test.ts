@@ -1,0 +1,548 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app';
+import { getRequiredDevTempPassword } from '../src/config/env';
+import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
+import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
+import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
+import { createIntegrationRegistry } from '../src/integrations/registry';
+import { LocalDevRepository } from '../src/repositories/localDevRepository';
+
+interface MockDirRow {
+  EMP_NO: string;
+  EMP_NAME: string;
+  EMP_GRADE: string;
+  DESIGNATION: string;
+  DEPARTMENT: string;
+  DEPARTMENTNAME: string;
+  MAILID: string;
+  REPORTING_MANAGEREMPNO: string;
+  REPORTING_MANAGER: string;
+  HOD_EMPNO: string;
+  HOD: string;
+}
+
+function buildDirectoryDataset(): MockDirRow[] {
+  return [
+    // Unrelated Dept 099 (INFORMATION SYSTEMS)
+    {
+      EMP_NO: '11001',
+      EMP_NAME: 'IS ENGINEER REQ',
+      EMP_GRADE: 'Z21',
+      DESIGNATION: 'SENIOR ENGINEER',
+      DEPARTMENT: '099',
+      DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+      MAILID: 'is.req@company.invalid',
+      REPORTING_MANAGEREMPNO: '11003',
+      REPORTING_MANAGER: 'IS DEPT MANAGER',
+      HOD_EMPNO: '11004',
+      HOD: 'IS DEPT DGM'
+    },
+    {
+      EMP_NO: '11002',
+      EMP_NAME: 'IS ASST MGR',
+      EMP_GRADE: 'Z23',
+      DESIGNATION: 'ASSISTANT MANAGER',
+      DEPARTMENT: '099',
+      DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+      MAILID: 'is.am@company.invalid',
+      REPORTING_MANAGEREMPNO: '11003',
+      REPORTING_MANAGER: 'IS DEPT MANAGER',
+      HOD_EMPNO: '11004',
+      HOD: 'IS DEPT DGM'
+    },
+    {
+      EMP_NO: '11003',
+      EMP_NAME: 'IS DEPT MANAGER',
+      EMP_GRADE: 'Z32',
+      DESIGNATION: 'MANAGER',
+      DEPARTMENT: '099',
+      DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+      MAILID: 'is.mgr@company.invalid',
+      REPORTING_MANAGEREMPNO: '11004',
+      REPORTING_MANAGER: 'IS DEPT DGM',
+      HOD_EMPNO: '11004',
+      HOD: 'IS DEPT DGM'
+    },
+    {
+      EMP_NO: '11004',
+      EMP_NAME: 'IS DEPT DGM',
+      EMP_GRADE: 'Z41',
+      DESIGNATION: 'DEPUTY GENERAL MANAGER',
+      DEPARTMENT: '099',
+      DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+      MAILID: 'is.dgm@company.invalid',
+      REPORTING_MANAGEREMPNO: '',
+      REPORTING_MANAGER: '',
+      HOD_EMPNO: '11004',
+      HOD: 'IS DEPT DGM'
+    },
+
+    // Strict PC - GPS Department (137)
+    {
+      EMP_NO: '12001',
+      EMP_NAME: 'GPS OFFICER TL',
+      EMP_GRADE: 'Z12',
+      DESIGNATION: 'OFFICER',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.tl@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12002',
+      EMP_NAME: 'GPS SR ENG GL',
+      EMP_GRADE: 'Z21',
+      DESIGNATION: 'SENIOR ENGINEER',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.gl@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12003',
+      EMP_NAME: 'GPS EXECUTIVE EXCLUDED',
+      EMP_GRADE: 'Z12',
+      DESIGNATION: 'EXECUTIVE',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.exec@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12004',
+      EMP_NAME: 'GPS DEPUTY MGR',
+      EMP_GRADE: 'Z31',
+      DESIGNATION: '  deputy manager ',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.dm@company.invalid',
+      REPORTING_MANAGEREMPNO: '13004',
+      REPORTING_MANAGER: 'PC LOGISTICS DGM',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12005',
+      EMP_NAME: 'GPS ASST MGR EXCLUDED',
+      EMP_GRADE: 'Z23',
+      DESIGNATION: 'ASSISTANT MANAGER',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.am@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12006',
+      EMP_NAME: 'GPS OPERATOR EXCLUDED',
+      EMP_GRADE: 'OP5',
+      DESIGNATION: 'SENIOR MULTI SKILLED OPERATOR',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.op@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '12007',
+      EMP_NAME: 'GPS TRAINEE EXCLUDED',
+      EMP_GRADE: 'TD1',
+      DESIGNATION: 'TRAINEE',
+      DEPARTMENT: '137',
+      DEPARTMENTNAME: 'PC - GPS',
+      MAILID: 'gps.trainee@company.invalid',
+      REPORTING_MANAGEREMPNO: '12004',
+      REPORTING_MANAGER: 'GPS DEPUTY MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+
+    // Parent PC AND LOGISTICS (130) & PC - PLANNING (135)
+    {
+      EMP_NO: '13001',
+      EMP_NAME: 'PC NON-GPS SR ENG',
+      EMP_GRADE: 'Z22',
+      DESIGNATION: 'SENIOR ENGINEER',
+      DEPARTMENT: '135',
+      DEPARTMENTNAME: 'PC - PLANNING',
+      MAILID: 'pcplan.sreng@company.invalid',
+      REPORTING_MANAGEREMPNO: '13003',
+      REPORTING_MANAGER: 'PC LOGISTICS SR MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '13002',
+      EMP_NAME: 'PC LOGISTICS DM NON-GPS',
+      EMP_GRADE: 'Z31',
+      DESIGNATION: 'DEPUTY MANAGER',
+      DEPARTMENT: '130',
+      DEPARTMENTNAME: 'PC AND LOGISTICS',
+      MAILID: 'pc.dm@company.invalid',
+      REPORTING_MANAGEREMPNO: '13003',
+      REPORTING_MANAGER: 'PC LOGISTICS SR MGR',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '13003',
+      EMP_NAME: 'PC LOGISTICS SR MGR UNLINKED',
+      EMP_GRADE: 'Z33',
+      DESIGNATION: 'SENIOR MANAGER',
+      DEPARTMENT: '130',
+      DEPARTMENTNAME: 'PC AND LOGISTICS',
+      MAILID: 'pc.srmgr@company.invalid',
+      REPORTING_MANAGEREMPNO: '13004',
+      REPORTING_MANAGER: 'PC LOGISTICS DGM',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '13005',
+      EMP_NAME: 'PC LOGISTICS MGR UNLINKED',
+      EMP_GRADE: 'Z32',
+      DESIGNATION: 'MANAGER',
+      DEPARTMENT: '130',
+      DEPARTMENTNAME: 'PC AND LOGISTICS',
+      MAILID: 'pc.mgr@company.invalid',
+      REPORTING_MANAGEREMPNO: '13004',
+      REPORTING_MANAGER: 'PC LOGISTICS DGM',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    },
+    {
+      EMP_NO: '13004',
+      EMP_NAME: 'PC LOGISTICS DGM',
+      EMP_GRADE: 'Z41',
+      DESIGNATION: 'DEPUTY GENERAL MANAGER',
+      DEPARTMENT: '130',
+      DEPARTMENTNAME: 'PC AND LOGISTICS',
+      MAILID: 'pc.dgm@company.invalid',
+      REPORTING_MANAGEREMPNO: '',
+      REPORTING_MANAGER: '',
+      HOD_EMPNO: '13004',
+      HOD: 'PC LOGISTICS DGM'
+    }
+  ];
+}
+
+function createDynamicTestApp(getRows: () => MockDirRow[]) {
+  const repo = new LocalDevRepository({ persistPath: null });
+  const integrations = createIntegrationRegistry(repo);
+  const fetchMock = vi.fn(async (url: string) => {
+    const page = new URL(url).searchParams.get('page');
+    return new Response(JSON.stringify({ data: page === '1' ? getRows() : [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  });
+
+  const directory = new ApiEmployeeDirectoryService(repo, {
+    apiUrl: 'http://directory.company.invalid/api/employees?page=1',
+    cacheTtlMs: 0,
+    fetchFn: fetchMock as unknown as typeof fetch
+  });
+  const notifications = new MockNotificationService(repo);
+  integrations.directory = directory;
+  integrations.notifications = notifications;
+  integrations.partMaster = new MockGpsPartMasterService(repo);
+  integrations.auth = new MockDevAuthService(repo, directory, notifications);
+  return { repo, app: createApp(repo, integrations) };
+}
+
+async function activateUser(app: ReturnType<typeof createApp>, empNo: string, pass = 'DynamicPass#1') {
+  const res = await request(app).post('/api/auth/activate').send({
+    employeeId: empNo,
+    temporaryPassword: getRequiredDevTempPassword(),
+    newPassword: pass,
+    confirmPassword: pass
+  });
+  expect(res.status).toBe(200);
+  return { token: res.body.token as string, user: res.body.user };
+}
+
+describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy — No Hardcoding)', () => {
+  it('filters Stage 3 (TL/GL), Stage 4 (DM), Stage 5 (HOD) and Stages 1-2 dynamically and rejects ineligible selections on backend', async () => {
+    let dataset = buildDirectoryDataset();
+    const { app } = createDynamicTestApp(() => dataset);
+
+    const reqUser = await activateUser(app, '11001');
+    const isMgr = await activateUser(app, '11003');
+    const isDgm = await activateUser(app, '11004');
+    const gpsTl = await activateUser(app, '12001');
+    const gpsDm = await activateUser(app, '12004');
+    const pcDgm = await activateUser(app, '13004');
+
+    const requesterDeptId = reqUser.user.departmentId as string;
+
+    // 1. Stage 3 (GPS TL/GL): ONLY OFFICER (12001) and SENIOR ENGINEER (12002) in strict PC - GPS
+    const s3Res = await request(app)
+      .get('/api/employees?stage=3')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s3Res.status).toBe(200);
+    expect(
+      s3Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['12001', '12002']);
+
+    // 2. Stage 4 (GPS DM): ONLY DEPUTY MANAGER (12004) in strict PC - GPS — excludes AM (12005), non-GPS DM (13002), Manager/SrMgr
+    const s4Res = await request(app)
+      .get('/api/employees?stage=4')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s4Res.status).toBe(200);
+    expect(s4Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '12004'
+    ]);
+
+    // 3. Stage 5 (GPS Manager/HOD): ONLY PC AND LOGISTICS DGM (13004) via DGM HOD rule & hierarchy — NOT unlinked SrMgr (13003), Mgr (13005), or IS DGM (11004)
+    const s5Res = await request(app)
+      .get('/api/employees?stage=5')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s5Res.status).toBe(200);
+    expect(s5Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '13004'
+    ]);
+
+    // 4. Stage 1 & 2 for IS dept: Assistant Manager (11002) excluded automatically
+    const s1Res = await request(app)
+      .get(`/api/employees?stage=1&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s1Res.status).toBe(200);
+    expect(
+      s1Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['11003', '11004']);
+
+    const s2Res = await request(app)
+      .get(`/api/employees?stage=2&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s2Res.status).toBe(200);
+    expect(s2Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '11004'
+    ]);
+
+    // 5. Dynamic updates without code changes:
+    //    - Promote/transfer: change 12002 from SENIOR ENGINEER -> DEPUTY MANAGER,
+    //      change 12001 to EXECUTIVE, and link PC - GPS DM's REPORTING_MANAGEREMPNO to 13003 (PC Sr Mgr)
+    dataset = dataset.map((row) => {
+      if (row.EMP_NO === '12002') return { ...row, DESIGNATION: 'DEPUTY MANAGER', EMP_GRADE: 'Z31' };
+      if (row.EMP_NO === '12001') return { ...row, DESIGNATION: 'EXECUTIVE', EMP_GRADE: 'Z12' };
+      if (row.EMP_NO === '12004') return { ...row, REPORTING_MANAGEREMPNO: '13003' };
+      return row;
+    });
+
+    const s3After = await request(app)
+      .get('/api/employees?stage=3')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(s3After.body.employees).toEqual([]); // Both 12001 (EXECUTIVE) and 12002 (now DM) excluded
+
+    const s4After = await request(app)
+      .get('/api/employees?stage=4')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(
+      s4After.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['12002', '12004']);
+
+    const s5After = await request(app)
+      .get('/api/employees?stage=5')
+      .set('Authorization', `Bearer ${reqUser.token}`);
+    expect(
+      s5After.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['13003', '13004']);
+
+    // Restore original dataset for backend submit + approval transition validation checks
+    dataset = buildDirectoryDataset();
+
+    // 6. Backend enforcement on POST /api/requests/submit
+    const baseBody = {
+      requestType: 'Change',
+      locationDivision: 'Common',
+      line: 'Common',
+      operation: 'OP-DYN',
+      purpose: 'New project requirement',
+      changingPoint: 'Standard stock need to revise',
+      requesterDeptId,
+      requesterPicEmail: reqUser.user.email,
+      items: [
+        {
+          gpsPartNumber: 'MOCK-GPS-001',
+          itemDescriptionSpec: 'SAMPLE PART',
+          presentValue: '10',
+          proposedValue: '20'
+        }
+      ]
+    };
+
+    // Assistant Manager (11002) rejected for Stage 1 Manager
+    const badAmS1 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11002' } });
+    expect(badAmS1.status).toBe(400);
+    expect(badAmS1.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // EXECUTIVE (12003) rejected for Stage 3 GPS TL/GL
+    const badExecS3 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11003', '3': '12003' } });
+    expect(badExecS3.status).toBe(400);
+    expect(badExecS3.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // Assistant Manager (12005) & PC Logistics DM (13002) rejected for Stage 4 GPS DM
+    const badAmS4 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11003', '4': '12005' } });
+    expect(badAmS4.status).toBe(400);
+    expect(badAmS4.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    const badNonGpsDmS4 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11003', '4': '13002' } });
+    expect(badNonGpsDmS4.status).toBe(400);
+    expect(badNonGpsDmS4.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // Unlinked PC & Logistics Senior Manager (13003) & IS DGM (11004) rejected for Stage 5
+    const badUnlinkedMgrS5 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11003', '5': '13003' } });
+    expect(badUnlinkedMgrS5.status).toBe(400);
+    expect(badUnlinkedMgrS5.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // 7. Submit valid request and verify Stage approval transitions enforce eligibility too
+    const validSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqUser.token}`)
+      .send({ ...baseBody, stageApprovers: { '1': '11003' } });
+    expect(validSubmit.status).toBe(201);
+    const reqId = validSubmit.body.request.id as string;
+
+    // Stage 1 -> Stage 2: reject non-HOD 11002; accept IS DGM (11004)
+    const badNextS2 = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${isMgr.token}`)
+      .send({ expectedStage: 1, nextApproverEmployeeCode: '11002' });
+    expect(badNextS2.status).toBe(400);
+    expect(badNextS2.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${isMgr.token}`)
+          .send({ expectedStage: 1, nextApproverEmployeeCode: '11004' })
+      ).status
+    ).toBe(200);
+
+    // Stage 2 -> Stage 3: reject EXECUTIVE (12003) & non-GPS Senior Engineer (13001); accept GPS TL (12001)
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${isDgm.token}`)
+          .send({ expectedStage: 2, nextApproverEmployeeCode: '12003' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${isDgm.token}`)
+          .send({ expectedStage: 2, nextApproverEmployeeCode: '13001' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${isDgm.token}`)
+          .send({ expectedStage: 2, nextApproverEmployeeCode: '12001' })
+      ).status
+    ).toBe(200);
+
+    // Stage 3 -> Stage 4: reject AM (12005); accept GPS DM (12004)
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsTl.token}`)
+          .send({ expectedStage: 3, nextApproverEmployeeCode: '12005' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsTl.token}`)
+          .send({ expectedStage: 3, nextApproverEmployeeCode: '12004' })
+      ).status
+    ).toBe(200);
+
+    // Stage 4 -> Stage 5: reject unlinked PC Manager (13005); accept PC AND LOGISTICS DGM (13004)
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsDm.token}`)
+          .send({ expectedStage: 4, nextApproverEmployeeCode: '13005' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsDm.token}`)
+          .send({ expectedStage: 4, nextApproverEmployeeCode: '13004' })
+      ).status
+    ).toBe(200);
+
+    // Stage 5 Final Approval succeeds cleanly
+    const finalRes = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${pcDgm.token}`)
+      .send({ expectedStage: 5, comments: 'Approved by PC & Logistics DGM (HOD of GPS)' });
+    expect(finalRes.status).toBe(200);
+    expect(finalRes.body.request.status).toBe('FINAL_APPROVED');
+  });
+
+  it('wires stage-filtered queries across frontend referenceCatalogCache, RequestFormPage, and RequestDetailPage', () => {
+    const cacheSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../frontend/src/services/referenceCatalogCache.ts'),
+      'utf8'
+    );
+    const formSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../frontend/src/pages/RequestFormPage.tsx'),
+      'utf8'
+    );
+    const detailSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../frontend/src/pages/RequestDetailPage.tsx'),
+      'utf8'
+    );
+
+    expect(cacheSrc).toContain("params.set('stage', String(options.stage))");
+    expect(cacheSrc).toContain("params.set('requesterDeptId', deptKey)");
+    expect(formSrc).toContain('getCachedEmployees({ stage: 3 })');
+    expect(formSrc).toContain('getCachedEmployees({ stage: 4 })');
+    expect(formSrc).toContain('getCachedEmployees({ stage: 5 })');
+    expect(formSrc).toContain('employees={stageEmployees[item.key]}');
+    expect(detailSrc).toContain('stage: nextApprovalStage.stageNumber');
+  });
+});

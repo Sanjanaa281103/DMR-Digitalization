@@ -328,25 +328,37 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       .send(buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {}));
     expect(missingStage1.status).toBe(400);
 
-    // Same employee (e.g. 00401 Eva GPS DM) can be selected in Stage 2 even if also selected in Stage 4
-    const multiStageSameEmp = await request(app)
+    // Selecting an ineligible cross-department DM (00401 EVA GPS DM) in Stage 2 Dept HOD is rejected by backend
+    const ineligibleStage2 = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
         buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
           '1': '00102',
-          '2': '00401',
-          '4': '00401'
+          '2': '00401'
+        })
+      );
+    expect(ineligibleStage2.status).toBe(400);
+    expect(ineligibleStage2.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // Same eligible employee (e.g. 00201 CAROL HOD in dept 014) can still be selected in both Stage 1 and Stage 2
+    const multiStageSameEmp = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${requesterAuth.token}`)
+      .send(
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
+          '1': '00201',
+          '2': '00201'
         })
       );
     expect(multiStageSameEmp.status).toBe(201);
+    const s1Multi = multiStageSameEmp.body.request.approvalStages.find(
+      (s: { stageNumber: number }) => s.stageNumber === 1
+    );
     const s2Multi = multiStageSameEmp.body.request.approvalStages.find(
       (s: { stageNumber: number }) => s.stageNumber === 2
     );
-    const s4Multi = multiStageSameEmp.body.request.approvalStages.find(
-      (s: { stageNumber: number }) => s.stageNumber === 4
-    );
-    expect(s2Multi.assignedApproverIds).toEqual(s4Multi.assignedApproverIds);
+    expect(s1Multi.assignedApproverIds).toEqual(s2Multi.assignedApproverIds);
   });
 
   it('assigns and notifies ONLY the selected manager in a multi-manager department and completes all 5 stages sequentially with test-mode redirection', async () => {

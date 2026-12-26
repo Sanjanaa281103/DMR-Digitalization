@@ -1,14 +1,18 @@
-import { ApprovalMappingRecord, DepartmentRecord, UserWithDepartment } from '../types/domain';
+import { IntegrationRegistry } from '../integrations/registry';
+import { DepartmentRecord, UserWithDepartment } from '../types/domain';
+import { AppError } from '../utils/errors';
 import {
   formatDesignationDisplay,
-  isEligibleHodCandidate,
-  isEligibleManagerCandidate,
   isGpsDepartmentNameOrCode,
   isPcParentOrgDepartmentNameOrCode,
-  normalizeDeptToken
+  isSameOrPcApprovalOrg,
+  normalizeDeptToken,
+  normalizeDesignation
 } from './designationHierarchy';
 
 export { formatDesignationDisplay };
+
+export type ApprovalStageNumber = 1 | 2 | 3 | 4 | 5;
 
 export interface StageCandidateLike {
   employeeCode: string;
@@ -28,6 +32,7 @@ const NON_APPROVER_DESIGNATION_KEYWORDS = [
   'MULTI SKILLED',
   'ASSISTANT ENGINEER',
   'MEDICAL ASSISTANT',
+  'MEDICAL OFFICER',
   'MALE NURSE',
   'NURSE',
   'SECURITY WORK PERMIT',
@@ -35,7 +40,8 @@ const NON_APPROVER_DESIGNATION_KEYWORDS = [
   'COMPLIANCE ASSISTANT',
   'NETWORK SUPPORT',
   'L1 - SUPPORT',
-  'L1- SUPPORT'
+  'L1- SUPPORT',
+  'ADMINISTRATOR'
 ];
 
 const NON_APPROVER_GRADE_PREFIXES = ['AP', 'DT', 'TD', 'TI', 'WT', 'OGT', 'OP', 'AE'];
@@ -47,11 +53,16 @@ function normalizeCode(value: string | null | undefined): string {
   if (/^\d+$/.test(trimmed)) {
     return trimmed.replace(/^0+/, '') || '0';
   }
+  const ePrefixed = /^E(\d+)$/.exec(trimmed);
+  if (ePrefixed) {
+    return ePrefixed[1].replace(/^0+/, '') || '0';
+  }
   return trimmed;
 }
 
 export function isNonApproverRole(designation: string, empGrade?: string): boolean {
-  const upperDesig = designation.trim().toUpperCase();
+  const upperDesig = normalizeDesignation(designation);
+  if (!upperDesig) return true;
   if (NON_APPROVER_DESIGNATION_KEYWORDS.some((kw) => upperDesig.includes(kw))) {
     return true;
   }
@@ -61,19 +72,107 @@ export function isNonApproverRole(designation: string, empGrade?: string): boole
   return NON_APPROVER_GRADE_PREFIXES.some((prefix) => upperGrade.startsWith(prefix));
 }
 
-function isGpsDepartmentLike(deptCode?: string, deptName?: string): boolean {
-  const nameUpper = (deptName ?? '').trim().toUpperCase();
-  const codeUpper = (deptCode ?? '').trim().toUpperCase();
-  if (!nameUpper && !codeUpper) return false;
-  if (
-    nameUpper.includes('GPS') ||
-    nameUpper.includes('GLOBAL PRODUCTION SYSTEM') ||
-    codeUpper === 'GPS'
-  ) {
-    return true;
+export function isAssistantManagerDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  return (
+    d === 'ASSISTANT MANAGER' ||
+    d === 'ASST MANAGER' ||
+    d === 'ASST. MANAGER' ||
+    d.includes('ASSISTANT MANAGER') ||
+    d.includes('ASST MANAGER') ||
+    d.includes('ASST. MANAGER')
+  );
+}
+
+export function isDeputyManagerDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (!d || isAssistantManagerDesignation(d) || d.includes('DEPUTY GENERAL MANAGER')) {
+    return false;
   }
-  // Parent Production Control departments housing GPS leadership in EMPloy_dump.xlsx (PC - PLANNING, PC AND LOGISTICS)
-  return nameUpper.startsWith('PC -') || nameUpper.startsWith('PC AND');
+  return (
+    d === 'DEPUTY MANAGER' ||
+    d === 'DY MANAGER' ||
+    d === 'DY. MANAGER' ||
+    /\bDEPUTY MANAGER\b/.test(d) ||
+    /\bDY\.?\s*MANAGER\b/.test(d)
+  );
+}
+
+export function isStrictHodDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (!d || isAssistantManagerDesignation(d) || isDeputyManagerDesignation(d)) {
+    return false;
+  }
+  return (
+    d === 'HOD' ||
+    d === 'DEPARTMENT HOD' ||
+    d.includes('DEPARTMENT HOD') ||
+    d.includes('HEAD OF DEPARTMENT') ||
+    d.includes('GPS MANAGER / HOD') ||
+    d.includes('GPS MANAGER/HOD') ||
+    d === 'DEPUTY GENERAL MANAGER' ||
+    d === 'DGM' ||
+    d === 'GENERAL MANAGER' ||
+    d === 'GM' ||
+    d === 'SENIOR GENERAL MANAGER' ||
+    d === 'SGM' ||
+    d === 'VICE PRESIDENT' ||
+    d === 'VP' ||
+    d === 'SENIOR VICE PRESIDENT' ||
+    d === 'SVP' ||
+    d === 'MANAGING DIRECTOR' ||
+    d === 'DEPUTY MANAGING DIRECTOR'
+  );
+}
+
+export function isManagerOrSeniorManagerDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (!d || isAssistantManagerDesignation(d) || isDeputyManagerDesignation(d)) {
+    return false;
+  }
+  return (
+    d === 'MANAGER' ||
+    d === 'SENIOR MANAGER' ||
+    d === 'SR MANAGER' ||
+    d === 'SR. MANAGER' ||
+    d === 'GPS MANAGER' ||
+    d.includes('DEPARTMENT MANAGER') ||
+    d.includes('DEPT MANAGER')
+  );
+}
+
+export function isGpsTlGlDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (
+    !d ||
+    isAssistantManagerDesignation(d) ||
+    isDeputyManagerDesignation(d) ||
+    isManagerOrSeniorManagerDesignation(d) ||
+    isStrictHodDesignation(d) ||
+    d === 'EXECUTIVE'
+  ) {
+    return false;
+  }
+  return (
+    d === 'OFFICER' ||
+    d === 'SENIOR ENGINEER' ||
+    d === 'SR ENGINEER' ||
+    d === 'SR. ENGINEER' ||
+    d === 'GPS DEPT TL / GL' ||
+    d === 'TEAM LEADER' ||
+    d === 'GROUP LEADER' ||
+    d.includes('TL/GL') ||
+    /\bTL\b/.test(d) ||
+    /\bGL\b/.test(d)
+  );
+}
+
+function isExactPcAndLogisticsDepartment(
+  _code: string | null | undefined,
+  name: string | null | undefined
+): boolean {
+  const n = normalizeDeptToken(name);
+  return n === 'PC AND LOGISTICS' || n === 'PC LOGISTICS';
 }
 
 function matchesDepartment(
@@ -87,177 +186,25 @@ function matchesDepartment(
   }
   const empName = normalizeDeptToken(emp.departmentName);
   const deptName = normalizeDeptToken(dept.name);
-  if (empName && deptName && (empName === deptName || empName.includes(deptName) || deptName.includes(empName))) {
-    return true;
-  }
-  return false;
-}
-
-function matchesStageDesignation(
-  stageNumber: 1 | 2 | 3 | 4 | 5,
-  designation: string,
-  empGrade?: string,
-  flags?: {
-    isMappedForStage?: boolean;
-    isReportingManagerOfDept?: boolean;
-    isHodOfDept?: boolean;
-  }
-): boolean {
-  if (flags?.isMappedForStage) {
-    return true;
-  }
-  if (isNonApproverRole(designation, empGrade)) {
-    return false;
-  }
-
-  const d = designation.trim().toUpperCase();
-  const g = (empGrade ?? '').trim().toUpperCase();
-
-  switch (stageNumber) {
-    case 1:
-      // Stage 1: Requester's Department Manager (plus AM/DM/Senior Manager acting as dept manager or reporting manager)
-      if (flags?.isReportingManagerOfDept) return true;
-      return (
-        d.includes('MANAGER') ||
-        d.includes('HOD') ||
-        d.includes('HEAD') ||
-        g === 'Z23' ||
-        g === 'Z31' ||
-        g === 'Z32' ||
-        g === 'Z33' ||
-        g === 'Z41' ||
-        g === 'Z42'
-      );
-
-    case 2:
-      // Stage 2: Requester's Department HOD
-      if (flags?.isHodOfDept) return true;
-      if (d.includes('ASSISTANT MANAGER') || d.includes('DEPUTY MANAGER')) {
-        return false;
-      }
-      return (
-        d.includes('HOD') ||
-        d.includes('HEAD') ||
-        d.includes('SENIOR MANAGER') ||
-        d.includes('GENERAL MANAGER') ||
-        d === 'MANAGER' ||
-        d.includes('DEPT MANAGER') ||
-        d.includes('VICE PRESIDENT') ||
-        d.includes('DIRECTOR') ||
-        g === 'Z32' ||
-        g === 'Z33' ||
-        g === 'Z41' ||
-        g === 'Z42' ||
-        g === 'Z51' ||
-        g === 'Z52' ||
-        g === 'Z61' ||
-        g === 'Z62' ||
-        g === 'MD' ||
-        g === 'DMD'
-      );
-
-    case 3:
-      // Stage 3: GPS TL / GL (TL = Engineer [Z10-Z12], GL = Senior Engineer [Z21-Z22], plus Officer/Executive at Z10-Z22 & TL/GL)
-      if (d.includes('MANAGER') || d.includes('HOD') || d.includes('HEAD') || d.includes('DIRECTOR')) {
-        return false;
-      }
-      return (
-        d === 'ENGINEER' ||
-        d.includes('SENIOR ENGINEER') ||
-        d.includes('SR ENGINEER') ||
-        d.includes('SR. ENGINEER') ||
-        d.includes('TEAM LEADER') ||
-        d.includes('GROUP LEADER') ||
-        /\bTL\b/.test(d) ||
-        /\bGL\b/.test(d) ||
-        d.includes('TL/GL') ||
-        d === 'OFFICER' ||
-        d === 'SENIOR OFFICER' ||
-        d === 'EXECUTIVE' ||
-        g === 'Z10' ||
-        g === 'Z11' ||
-        g === 'Z12' ||
-        g === 'Z21' ||
-        g === 'Z22'
-      );
-
-    case 4:
-      // Stage 4: GPS Deputy Manager (Deputy Manager / DM, or Manager/AM in GPS)
-      return (
-        d.includes('DEPUTY MANAGER') ||
-        d.includes('ASSISTANT MANAGER') ||
-        d.includes('SENIOR MANAGER') ||
-        d.includes('MANAGER') ||
-        /\bDM\b/.test(d) ||
-        g === 'Z23' ||
-        g === 'Z31' ||
-        g === 'Z32' ||
-        g === 'Z33'
-      );
-
-    case 5:
-      // Stage 5: GPS Manager / HOD
-      if (d.includes('ASSISTANT MANAGER') || d.includes('DEPUTY MANAGER')) {
-        return false;
-      }
-      return (
-        d.includes('HOD') ||
-        d.includes('HEAD') ||
-        d.includes('SENIOR MANAGER') ||
-        d.includes('GENERAL MANAGER') ||
-        d.includes('MANAGER') ||
-        d.includes('VICE PRESIDENT') ||
-        d.includes('DIRECTOR') ||
-        g === 'Z32' ||
-        g === 'Z33' ||
-        g === 'Z41' ||
-        g === 'Z42' ||
-        g === 'Z51' ||
-        g === 'Z52' ||
-        g === 'Z61' ||
-        g === 'Z62' ||
-        g === 'MD' ||
-        g === 'DMD'
-      );
-  }
+  if (!empName || !deptName) return false;
+  return empName === deptName;
 }
 
 export interface StageEligibilityContext {
-  stageNumber: 1 | 2 | 3 | 4 | 5;
+  stageNumber: ApprovalStageNumber;
   requesterDepartment?: DepartmentRecord | null;
   allEmployees: StageCandidateLike[];
-  allUsers: UserWithDepartment[];
   gpsDepartments: DepartmentRecord[];
-  requesterMapping?: ApprovalMappingRecord | null;
-  gpsMapping?: ApprovalMappingRecord | null;
 }
 
+/**
+ * Builds a purely dynamic, data-driven stage eligibility predicate using only
+ * Employee Master API department, normalized designation, and reporting/HOD hierarchy.
+ * Never checks employee IDs, employee names, or raw salary grades as overrides.
+ */
 export function buildStageEligibilityFilter(
   ctx: StageEligibilityContext
 ): (candidate: StageCandidateLike) => boolean {
-  const userIdToNormCode = new Map<string, string>(
-    ctx.allUsers.map((u) => [u.id, normalizeCode(u.employeeCode)])
-  );
-
-  const mappedNormCodesForStage = new Set<string>();
-  const addMappedUserId = (userId: string | null | undefined) => {
-    if (!userId) return;
-    const code = userIdToNormCode.get(userId);
-    if (code) mappedNormCodesForStage.add(code);
-  };
-
-  if (ctx.stageNumber === 1) addMappedUserId(ctx.requesterMapping?.deptManagerId);
-  if (ctx.stageNumber === 2) addMappedUserId(ctx.requesterMapping?.deptHodId);
-  if (ctx.stageNumber === 3) {
-    for (const id of ctx.gpsMapping?.gpsTlGlIds ?? []) addMappedUserId(id);
-    addMappedUserId(ctx.gpsMapping?.gpsTlGlId);
-  }
-  if (ctx.stageNumber === 4) addMappedUserId(ctx.gpsMapping?.gpsDmId);
-  if (ctx.stageNumber === 5) {
-    for (const id of ctx.gpsMapping?.gpsHodIds ?? []) addMappedUserId(id);
-    addMappedUserId(ctx.gpsMapping?.gpsHodId);
-  }
-
   const deptReportingManagerCodes = new Set<string>();
   const deptHodCodes = new Set<string>();
   if (ctx.requesterDepartment) {
@@ -271,13 +218,21 @@ export function buildStageEligibilityFilter(
     }
   }
 
+  const strictGpsDeptCheck = (deptCode?: string, deptName?: string): boolean => {
+    if (isGpsDepartmentNameOrCode(deptCode, deptName)) {
+      return true;
+    }
+    return ctx.gpsDepartments.some(
+      (d) =>
+        d.isGpsDepartment &&
+        matchesDepartment({ departmentCode: deptCode ?? '', departmentName: deptName ?? '' }, d)
+    );
+  };
+
   const gpsReportingManagerCodes = new Set<string>();
   const gpsHodCodes = new Set<string>();
   for (const emp of ctx.allEmployees) {
-    const inGps =
-      isGpsDepartmentLike(emp.departmentCode, emp.departmentName) ||
-      ctx.gpsDepartments.some((d) => matchesDepartment(emp, d));
-    if (inGps) {
+    if (strictGpsDeptCheck(emp.departmentCode, emp.departmentName)) {
       const rm = normalizeCode(emp.reportingManagerEmpNo);
       const hod = normalizeCode(emp.hodEmpNo);
       if (rm) gpsReportingManagerCodes.add(rm);
@@ -286,68 +241,195 @@ export function buildStageEligibilityFilter(
   }
 
   return (candidate: StageCandidateLike): boolean => {
-    const candCode = normalizeCode(candidate.employeeCode);
-    const isMappedForStage = Boolean(candCode && mappedNormCodesForStage.has(candCode));
-    if (isMappedForStage) {
-      return true;
+    if (isNonApproverRole(candidate.designation, candidate.empGrade)) {
+      return false;
     }
 
-    if (ctx.stageNumber === 1 || ctx.stageNumber === 2) {
+    const candCode = normalizeCode(candidate.employeeCode);
+    const desig = candidate.designation;
+
+    if (ctx.stageNumber === 1) {
+      // Stage 1: Requester's Department Manager (Assistant Managers excluded)
+      if (isAssistantManagerDesignation(desig)) {
+        return false;
+      }
       const inRequesterDept = ctx.requesterDepartment
-        ? matchesDepartment(candidate, ctx.requesterDepartment)
+        ? matchesDepartment(candidate, ctx.requesterDepartment) ||
+          isSameOrPcApprovalOrg(ctx.requesterDepartment, {
+            id: '',
+            code: candidate.departmentCode,
+            name: candidate.departmentName,
+            isGpsDepartment: strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName)
+          })
         : true;
       const isReportingManagerOfDept = Boolean(
         candCode && deptReportingManagerCodes.has(candCode)
       );
-      const isHodOfDept = Boolean(candCode && deptHodCodes.has(candCode));
-
-      const deptOk =
-        inRequesterDept ||
-        (ctx.stageNumber === 1 && isReportingManagerOfDept) ||
-        (ctx.stageNumber === 2 && (isHodOfDept || isReportingManagerOfDept));
-
-      if (!deptOk) return false;
-
-      return matchesStageDesignation(ctx.stageNumber, candidate.designation, candidate.empGrade, {
-        isMappedForStage,
-        isReportingManagerOfDept,
-        isHodOfDept
-      });
+      if (!inRequesterDept && !isReportingManagerOfDept) {
+        return false;
+      }
+      return (
+        isDeputyManagerDesignation(desig) ||
+        isManagerOrSeniorManagerDesignation(desig) ||
+        isStrictHodDesignation(desig)
+      );
     }
 
-    // Stages 3, 4, 5: GPS department (GPS / PC - GPS / parent PC depts or referenced GPS HOD/RM)
-    const inGpsDept =
-      isGpsDepartmentLike(candidate.departmentCode, candidate.departmentName) ||
-      ctx.gpsDepartments.some((d) => matchesDepartment(candidate, d)) ||
-      Boolean(candCode && gpsHodCodes.has(candCode)) ||
-      Boolean(candCode && gpsReportingManagerCodes.has(candCode));
+    if (ctx.stageNumber === 2) {
+      // Stage 2: Requester's Department HOD (Assistant & Deputy Managers excluded)
+      if (isAssistantManagerDesignation(desig) || isDeputyManagerDesignation(desig)) {
+        return false;
+      }
+      const inRequesterDept = ctx.requesterDepartment
+        ? matchesDepartment(candidate, ctx.requesterDepartment) ||
+          isSameOrPcApprovalOrg(ctx.requesterDepartment, {
+            id: '',
+            code: candidate.departmentCode,
+            name: candidate.departmentName,
+            isGpsDepartment: strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName)
+          })
+        : true;
+      const isHodOfDept = Boolean(candCode && deptHodCodes.has(candCode));
+      if (!inRequesterDept && !isHodOfDept) {
+        return false;
+      }
+      if (isStrictHodDesignation(desig)) {
+        return true;
+      }
+      return isHodOfDept && isManagerOrSeniorManagerDesignation(desig);
+    }
 
-    if (!inGpsDept) return false;
+    const inStrictGpsDept = strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName);
 
-    return matchesStageDesignation(ctx.stageNumber, candidate.designation, candidate.empGrade, {
-      isMappedForStage,
-      isHodOfDept: Boolean(candCode && gpsHodCodes.has(candCode)),
-      isReportingManagerOfDept: Boolean(candCode && gpsReportingManagerCodes.has(candCode))
-    });
+    if (ctx.stageNumber === 3) {
+      // Stage 3: Strict GPS department TL / GL (OFFICER -> TL, SENIOR ENGINEER -> GL; EXECUTIVE excluded)
+      if (!inStrictGpsDept) {
+        return false;
+      }
+      return isGpsTlGlDesignation(desig);
+    }
+
+    if (ctx.stageNumber === 4) {
+      // Stage 4: Strict GPS department DEPUTY MANAGER only (excludes AM, Manager, Senior Manager)
+      if (!inStrictGpsDept) {
+        return false;
+      }
+      return isDeputyManagerDesignation(desig);
+    }
+
+    // Stage 5: GPS Manager / HOD
+    // Eligible via:
+    // 1) Manager/Senior Manager/HOD directly inside strict GPS department, OR
+    // 2) Parent PC AND LOGISTICS / PC org HOD-level designation (e.g. DGM is HOD of GPS), OR
+    // 3) Explicitly referenced by a strict GPS employee's REPORTING_MANAGEREMPNO or HOD_EMPNO hierarchy
+    if (isAssistantManagerDesignation(desig) || isDeputyManagerDesignation(desig)) {
+      return false;
+    }
+
+    const isGpsReportingMgr = Boolean(candCode && gpsReportingManagerCodes.has(candCode));
+    const isGpsHodRef = Boolean(candCode && gpsHodCodes.has(candCode));
+    const inParentPcLogistics =
+      isExactPcAndLogisticsDepartment(candidate.departmentCode, candidate.departmentName) ||
+      isPcParentOrgDepartmentNameOrCode(candidate.departmentCode, candidate.departmentName);
+
+    if (inStrictGpsDept) {
+      return isManagerOrSeniorManagerDesignation(desig) || isStrictHodDesignation(desig);
+    }
+
+    if (isGpsHodRef && (isStrictHodDesignation(desig) || isManagerOrSeniorManagerDesignation(desig))) {
+      return true;
+    }
+
+    if (
+      inParentPcLogistics &&
+      isGpsReportingMgr &&
+      (isManagerOrSeniorManagerDesignation(desig) || isStrictHodDesignation(desig))
+    ) {
+      return true;
+    }
+
+    if (
+      isExactPcAndLogisticsDepartment(candidate.departmentCode, candidate.departmentName) &&
+      isStrictHodDesignation(desig)
+    ) {
+      return true;
+    }
+
+    return false;
   };
 }
 
-export function isUserEligibleForStage(
+export function candidateFromUser(
   user: UserWithDepartment,
-  ctx: StageEligibilityContext
-): boolean {
+  allEmployees: StageCandidateLike[]
+): StageCandidateLike {
+  const userNorm = normalizeCode(user.employeeCode);
+  const matched = allEmployees.find((e) => normalizeCode(e.employeeCode) === userNorm);
+  return {
+    employeeCode: matched?.employeeCode ?? user.employeeCode,
+    displayName: matched?.displayName ?? user.displayName,
+    designation: matched?.designation || user.roleTitle,
+    departmentCode: matched?.departmentCode || user.department?.code || '',
+    departmentName: matched?.departmentName || user.department?.name || '',
+    empGrade: matched?.empGrade,
+    reportingManagerEmpNo: matched?.reportingManagerEmpNo,
+    hodEmpNo: matched?.hodEmpNo
+  };
+}
+
+export async function resolveStageEligibilityContext(
+  stageNumber: ApprovalStageNumber,
+  integrations: Pick<IntegrationRegistry, 'directory'>,
+  requesterDeptId?: string | null
+): Promise<StageEligibilityContext> {
+  const [allEmployees, allDepartments, requesterDepartment] = await Promise.all([
+    integrations.directory.searchEmployees(),
+    integrations.directory.listDepartments(),
+    requesterDeptId?.trim()
+      ? integrations.directory.getDepartmentById(requesterDeptId.trim())
+      : Promise.resolve(null)
+  ]);
+
+  return {
+    stageNumber,
+    requesterDepartment,
+    allEmployees,
+    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+  };
+}
+
+export async function assertUserEligibleForStage(params: {
+  user: UserWithDepartment;
+  stageNumber: ApprovalStageNumber;
+  integrations: Pick<IntegrationRegistry, 'directory'>;
+  requesterDepartment?: DepartmentRecord | null;
+  allEmployees?: StageCandidateLike[];
+  allDepartments?: DepartmentRecord[];
+  fieldName: string;
+}): Promise<void> {
+  const [allEmployees, allDepartments] = await Promise.all([
+    params.allEmployees ?? params.integrations.directory.searchEmployees(),
+    params.allDepartments ?? params.integrations.directory.listDepartments()
+  ]);
+
+  const ctx: StageEligibilityContext = {
+    stageNumber: params.stageNumber,
+    requesterDepartment: params.requesterDepartment ?? null,
+    allEmployees,
+    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+  };
+
   const predicate = buildStageEligibilityFilter(ctx);
-  const matchingEmp = ctx.allEmployees.find(
-    (e) => normalizeCode(e.employeeCode) === normalizeCode(user.employeeCode)
-  );
-  return predicate({
-    employeeCode: user.employeeCode,
-    displayName: user.displayName,
-    designation: matchingEmp?.designation || user.roleTitle,
-    departmentCode: matchingEmp?.departmentCode || user.department?.code || '',
-    departmentName: matchingEmp?.departmentName || user.department?.name || '',
-    empGrade: matchingEmp?.empGrade,
-    reportingManagerEmpNo: matchingEmp?.reportingManagerEmpNo,
-    hodEmpNo: matchingEmp?.hodEmpNo
-  });
+  const candidate = candidateFromUser(params.user, allEmployees);
+
+  if (!predicate(candidate)) {
+    throw new AppError(
+      400,
+      `Selected employee "${params.user.displayName}" (${params.user.employeeCode}, ${candidate.designation}) is not eligible for Stage ${params.stageNumber}.`,
+      'INELIGIBLE_STAGE_APPROVER',
+      {
+        [params.fieldName]: `Select an eligible approver for Stage ${params.stageNumber}.`
+      }
+    );
+  }
 }

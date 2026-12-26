@@ -550,6 +550,19 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         REPORTING_MANAGER: '',
         HOD_NO: '',
         HOD: ''
+      },
+      {
+        EMP_NO: '23799',
+        EMP_NAME: 'IS MANAGER',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.manager@company.invalid',
+        REPORTING_MANAGERNO: '',
+        REPORTING_MANAGER: '',
+        HOD_NO: '',
+        HOD: ''
       }
     ];
 
@@ -596,9 +609,9 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     );
     expect(unrelatedMapping).toBeNull();
 
-    // Unrelated dept submits request to a non-PC manager -> PC AND LOGISTICS DGM (25564) cannot view it (403)
-    await activateAndLogin(app, '25007', 'SafetyMgr#1');
-    const unrelatedSubmit = await request(app)
+    // Unrelated dept cannot pick another unrelated dept manager (25007) -> 400; submits to own IS manager (23799) -> PC DGM (25564) cannot view it (403)
+    await activateAndLogin(app, '23799', 'IsMgrPass#1');
+    const crossDeptBlocked = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${unrelatedLogin.token}`)
       .send({
@@ -611,6 +624,30 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         requesterDeptId: unrelatedLogin.user.departmentId,
         requesterPicEmail: unrelatedLogin.user.email,
         stageApprovers: { '1': '25007' },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE PART',
+            presentValue: '1',
+            proposedValue: '2'
+          }
+        ]
+      });
+    expect(crossDeptBlocked.status).toBe(400);
+
+    const unrelatedSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${unrelatedLogin.token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-IS',
+        purpose: 'New project requirement',
+        changingPoint: 'Standard stock need to revise',
+        requesterDeptId: unrelatedLogin.user.departmentId,
+        requesterPicEmail: unrelatedLogin.user.email,
+        stageApprovers: { '1': '23799' },
         items: [
           {
             gpsPartNumber: 'MOCK-GPS-001',

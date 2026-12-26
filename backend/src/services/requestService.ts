@@ -20,6 +20,7 @@ import {
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
 import { resolveAccessibleDepartmentIdsForApprover } from './designationHierarchy';
+import { ApprovalStageNumber, assertUserEligibleForStage } from './stageEligibility';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
@@ -898,6 +899,29 @@ export class RequestService {
         resolveSelectedEmployee('4'),
         resolveSelectedEmployee('5')
       ]);
+
+      const selectedStages: Array<{ stage: ApprovalStageNumber; user: UserWithDepartment | null }> = [
+        { stage: 1, user: selectedS1 },
+        { stage: 2, user: selectedS2 },
+        { stage: 3, user: selectedS3 },
+        { stage: 4, user: selectedS4 },
+        { stage: 5, user: selectedS5 }
+      ];
+      if (selectedStages.some((entry) => entry.user !== null)) {
+        const allEmployees = await this.integrations.directory.searchEmployees();
+        for (const entry of selectedStages) {
+          if (!entry.user) continue;
+          await assertUserEligibleForStage({
+            user: entry.user,
+            stageNumber: entry.stage,
+            integrations: this.integrations,
+            requesterDepartment: dept,
+            allEmployees,
+            allDepartments: allDepts,
+            fieldName: `stageApprovers.${entry.stage}`
+          });
+        }
+      }
 
       if (hasExplicitStageApprovers && !selectedS1) {
         throw new AppError(
