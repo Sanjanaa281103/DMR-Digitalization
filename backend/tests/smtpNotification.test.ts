@@ -2,6 +2,8 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { env } from '../src/config/env';
+import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
+import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import {
   CompanyEmailNotificationService,
@@ -813,5 +815,338 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       if (prevVitest !== undefined) process.env.VITEST = prevVitest;
       if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
     }
+  });
+
+  it('delivers to each selected approver actual MAILID from Employee Master API in live mode (SMTP_TEST_MODE=false), rejects missing emails safely even in test mode, and blocks emails on failed/unauthorized actions', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<live-msg@office365>' }));
+
+    const apiEmployees = [
+      {
+        EMP_NO: '10101',
+        EMP_NAME: 'ANITA RAO',
+        EMP_GRADE: 'Z12',
+        DESIGNATION: 'OFFICER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'anita.rao@company.example',
+        REPORTING_MANAGERNO: '10201',
+        REPORTING_MANAGER: 'MGR ONE',
+        HOD_NO: '10301',
+        HOD: 'HOD ONE'
+      },
+      // Multiple managers in same dept — ONLY the selected one (10201) should receive notification
+      {
+        EMP_NO: '10201',
+        EMP_NAME: 'MGR ONE',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'mgr.one@company.example',
+        REPORTING_MANAGERNO: '10301',
+        REPORTING_MANAGER: 'HOD ONE',
+        HOD_NO: '10301',
+        HOD: 'HOD ONE'
+      },
+      {
+        EMP_NO: '10202',
+        EMP_NAME: 'MGR TWO',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'mgr.two@company.example',
+        REPORTING_MANAGERNO: '10301',
+        REPORTING_MANAGER: 'HOD ONE',
+        HOD_NO: '10301',
+        HOD: 'HOD ONE'
+      },
+      {
+        EMP_NO: '10301',
+        EMP_NAME: 'HOD ONE',
+        EMP_GRADE: 'Z41',
+        DESIGNATION: 'DEPUTY GENERAL MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'hod.one@company.example',
+        REPORTING_MANAGERNO: '',
+        REPORTING_MANAGER: '',
+        HOD_NO: '10301',
+        HOD: 'HOD ONE'
+      },
+      {
+        EMP_NO: '10401',
+        EMP_NAME: 'GPS TL SELECTED',
+        EMP_GRADE: 'Z12',
+        DESIGNATION: 'OFFICER',
+        DEPARTMENT: '137',
+        DEPARTMENTNAME: 'PC - GPS',
+        MAILID: 'gps.tl@company.example',
+        REPORTING_MANAGERNO: '10501',
+        REPORTING_MANAGER: 'GPS DM SELECTED',
+        HOD_NO: '10601',
+        HOD: 'GPS HOD SELECTED'
+      },
+      {
+        EMP_NO: '10501',
+        EMP_NAME: 'GPS DM SELECTED',
+        EMP_GRADE: 'Z31',
+        DESIGNATION: 'DEPUTY MANAGER',
+        DEPARTMENT: '137',
+        DEPARTMENTNAME: 'PC - GPS',
+        MAILID: 'gps.dm@company.example',
+        REPORTING_MANAGERNO: '10601',
+        REPORTING_MANAGER: 'GPS HOD SELECTED',
+        HOD_NO: '10601',
+        HOD: 'GPS HOD SELECTED'
+      },
+      {
+        EMP_NO: '10601',
+        EMP_NAME: 'GPS HOD SELECTED',
+        EMP_GRADE: 'Z41',
+        DESIGNATION: 'DEPUTY GENERAL MANAGER',
+        DEPARTMENT: '130',
+        DEPARTMENTNAME: 'PC AND LOGISTICS',
+        MAILID: 'gps.hod@company.example',
+        REPORTING_MANAGERNO: '',
+        REPORTING_MANAGER: '',
+        HOD_NO: '10601',
+        HOD: 'GPS HOD SELECTED'
+      },
+      {
+        EMP_NO: '10999',
+        EMP_NAME: 'NO EMAIL EMP',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: '',
+        REPORTING_MANAGERNO: '',
+        REPORTING_MANAGER: '',
+        HOD_NO: '',
+        HOD: ''
+      }
+    ];
+
+    const fetchMock = vi.fn(async (url: string) => {
+      const page = new URL(url).searchParams.get('page');
+      return new Response(
+        JSON.stringify({ data: page === '1' ? apiEmployees : [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const directory = new ApiEmployeeDirectoryService(repo, {
+      apiUrl: 'http://directory.example.invalid/api/employees?page=1',
+      cacheTtlMs: 60_000,
+      fetchFn: fetchMock as unknown as typeof fetch
+    });
+
+    // Live mode SMTP (SMTP_TEST_MODE=false)
+    const liveConfig = buildSmtpConfig({
+      NODE_ENV: 'development',
+      SMTP_HOST: 'smtp.office365.com',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_REQUIRE_TLS: 'true',
+      SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+      SMTP_AUTH_METHOD: 'login',
+      SMTP_USER: 'dmr-sender@company.example',
+      SMTP_PASS: 'smtp-app-pass-placeholder',
+      SMTP_TEST_MODE: 'false',
+      SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+    });
+    const liveSmtp = new CompanyEmailNotificationService(repo, {
+      config: liveConfig,
+      transporter: { sendMail }
+    });
+
+    const integrations = createIntegrationRegistry(repo);
+    integrations.directory = directory;
+    integrations.notifications = liveSmtp;
+    integrations.auth = new MockDevAuthService(repo, directory, liveSmtp);
+    const app = createApp(repo, integrations);
+
+    const reqToken = await activateAndGetToken(app, '10101', 'LiveFlow#1');
+    const mgr1Token = await activateAndGetToken(app, '10201', 'LiveFlow#1');
+    const mgr2Token = await activateAndGetToken(app, '10202', 'LiveFlow#1');
+    const hodToken = await activateAndGetToken(app, '10301', 'LiveFlow#1');
+    const tlToken = await activateAndGetToken(app, '10401', 'LiveFlow#1');
+    const dmToken = await activateAndGetToken(app, '10501', 'LiveFlow#1');
+    const gpsHodToken = await activateAndGetToken(app, '10601', 'LiveFlow#1');
+
+    // 1. Failed submit (invalid missing Stage 1 approver / missing MAILID employee 10999) triggers ZERO emails
+    const badSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-FAIL',
+        purpose: 'Invalid approver test',
+        changingPoint: 'Missing email',
+        stageApprovers: { '1': '10999' },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE PART',
+            presentValue: '1',
+            proposedValue: '2'
+          }
+        ]
+      });
+    expect(badSubmit.status).toBe(502);
+    expect(sendMail).not.toHaveBeenCalled();
+
+    // 2. Valid submit selecting MGR ONE (10201) -> delivers ONLY to anita.rao (confirmation) and mgr.one (Stage 1)
+    const submitRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'Common',
+        line: 'Common',
+        operation: 'OP-10',
+        purpose: 'Live SMTP test',
+        changingPoint: 'Spec change',
+        stageApprovers: { '1': '10201' },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE PART',
+            presentValue: '10 Nos',
+            proposedValue: '20 Nos'
+          }
+        ]
+      });
+    expect(submitRes.status).toBe(201);
+    const reqId = submitRes.body.request.id as string;
+
+    const approvalRecipientsFor = (stageNameMarker?: string) =>
+      sendMail.mock.calls
+        .map((c) => c[0])
+        .filter((m) =>
+          stageNameMarker
+            ? m.subject === 'DMR Approval Required' && m.text.includes(stageNameMarker)
+            : m.subject === 'DMR Approval Required'
+        );
+
+    expect(approvalRecipientsFor('Hello MGR ONE,').map((m) => m.to)).toEqual([
+      'mgr.one@company.example'
+    ]);
+    expect(sendMail.mock.calls.some((c) => c[0].to === 'mgr.two@company.example')).toBe(false);
+    expect(sendMail.mock.calls.some((c) => c[0].to === AUTHORIZED_TEST_RECIPIENT)).toBe(false);
+    expect(approvalRecipientsFor('Hello MGR ONE,')[0].text).toContain(
+      `/login?redirect=${encodeURIComponent(`/requests/${reqId}`)}`
+    );
+
+    // 3. Unauthorized approver (MGR TWO 10202) -> 403 and sends zero emails; missing next approver -> 400 and sends zero emails
+    const beforeDeniedCount = sendMail.mock.calls.length;
+    const unauthApprove = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${mgr2Token}`)
+      .send({ expectedStage: 1, nextApproverEmployeeCode: '10301' });
+    expect(unauthApprove.status).toBe(403);
+    expect(sendMail.mock.calls.length).toBe(beforeDeniedCount);
+
+    const missingNext = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${mgr1Token}`)
+      .send({ expectedStage: 1 });
+    expect(missingNext.status).toBe(400);
+    expect(sendMail.mock.calls.length).toBe(beforeDeniedCount);
+
+    // 4. Advance Stages 1 -> 2 -> 3 -> 4 -> 5, notifying each assigned approver's actual MAILID
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${mgr1Token}`)
+          .send({ expectedStage: 1, nextApproverEmployeeCode: '10301' })
+      ).status
+    ).toBe(200);
+    expect(approvalRecipientsFor('Hello HOD ONE,').map((m) => m.to)).toEqual([
+      'hod.one@company.example'
+    ]);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${hodToken}`)
+          .send({ expectedStage: 2, nextApproverEmployeeCode: '10401' })
+      ).status
+    ).toBe(200);
+    expect(approvalRecipientsFor('Hello GPS TL SELECTED,').map((m) => m.to)).toEqual([
+      'gps.tl@company.example'
+    ]);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${tlToken}`)
+          .send({ expectedStage: 3, nextApproverEmployeeCode: '10501' })
+      ).status
+    ).toBe(200);
+    expect(approvalRecipientsFor('Hello GPS DM SELECTED,').map((m) => m.to)).toEqual([
+      'gps.dm@company.example'
+    ]);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${dmToken}`)
+          .send({ expectedStage: 4, nextApproverEmployeeCode: '10601' })
+      ).status
+    ).toBe(200);
+    expect(approvalRecipientsFor('Hello GPS HOD SELECTED,').map((m) => m.to)).toEqual([
+      'gps.hod@company.example'
+    ]);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsHodToken}`)
+          .send({ expectedStage: 5 })
+      ).status
+    ).toBe(200);
+    const finalMail = sendMail.mock.calls.find((c) => c[0].subject === 'DMR Final Approved');
+    expect(finalMail?.[0].to).toBe('anita.rao@company.example');
+    expect(sendMail.mock.calls.some((c) => c[0].to === AUTHORIZED_TEST_RECIPIENT)).toBe(false);
+
+    // 5. Missing/invalid intended recipient email fails safely even when SMTP_TEST_MODE=true
+    const testSendMail = vi.fn(async (_opts: any) => ({ messageId: '<should-not-send>' }));
+    const testSmtp = new CompanyEmailNotificationService(repo, {
+      config: buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_SECURE: 'false',
+        SMTP_REQUIRE_TLS: 'true',
+        SMTP_FROM_ADDRESS: 'dmr-sender@company.example',
+        SMTP_AUTH_METHOD: 'relay',
+        SMTP_TEST_MODE: 'true',
+        SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+      }),
+      transporter: { sendMail: testSendMail }
+    });
+    const badTestLog = await testSmtp.send({
+      requestId: 'req-bad-email',
+      changeNo: 'Pending',
+      stageNumber: 1,
+      eventType: 'APPROVAL_REQUEST',
+      recipientEmail: 'not-an-email',
+      recipientName: 'Broken Approver',
+      subject: 'DMR Approval Required',
+      messageBody: 'Hello Broken Approver'
+    });
+    expect(badTestLog.status).toBe('FAILED');
+    expect(badTestLog.messageBody).toContain('Missing or invalid intended recipient email address');
+    expect(testSendMail).not.toHaveBeenCalled();
   });
 });

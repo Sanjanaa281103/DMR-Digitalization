@@ -208,6 +208,30 @@ export class CompanyEmailNotificationService implements INotificationService {
       ? `${payload.recipientName} [SMTP Test -> ${effectiveRecipientEmail}]`
       : payload.recipientName;
 
+    // Always validate the intended recipient email first (even in test mode) so missing/malformed
+    // approver MAILIDs never silently succeed or masquerade as healthy delivery.
+    if (!intendedEmail || !emailSchema.safeParse(intendedEmail).success) {
+      const invalidIntendedReason = `Missing or invalid intended recipient email address "${intendedEmail}".`;
+      console.error('[SMTP Notification Failed]', {
+        requestId: payload.requestId,
+        eventType: payload.eventType,
+        stageNumber: payload.stageNumber,
+        reason: invalidIntendedReason
+      });
+      return this.repo.createNotification({
+        requestId: payload.requestId,
+        changeNo: payload.changeNo,
+        stageNumber: payload.stageNumber,
+        eventType: payload.eventType,
+        recipientEmail: intendedEmail || '(missing)',
+        recipientName: recipientLabel,
+        subject: rendered.subject,
+        messageBody: `${rendered.loggedMessageBody}\n\n[SMTP DELIVERY FAILED] ${invalidIntendedReason}`,
+        deliveryChannel: 'SMTP',
+        status: 'FAILED'
+      });
+    }
+
     // Never send real SMTP emails to fictional .invalid addresses (requires test mode override)
     if (!this.config.testMode && isFictionalDemoEmail(effectiveRecipientEmail)) {
       const blockedReason = `Blocked SMTP delivery to fictional demo address "${effectiveRecipientEmail}". Enable SMTP_TEST_MODE with SMTP_TEST_RECIPIENT to test seeded accounts.`;

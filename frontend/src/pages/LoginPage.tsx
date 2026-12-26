@@ -76,7 +76,12 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
-  const hasExplicitRedirect = Boolean(new URLSearchParams(location.search).get('redirect'));
+  const rawRedirect = new URLSearchParams(location.search).get('redirect');
+  const safeRedirectTarget =
+    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+      ? rawRedirect
+      : '/dashboard';
+  const hasExplicitRedirect = Boolean(rawRedirect);
   const clearedForLocationRef = useRef<string | null>(null);
 
   const [view, setView] = useState<LoginView>('signin');
@@ -225,7 +230,7 @@ export const LoginPage: React.FC = () => {
         setView('activate-challenge');
         return;
       }
-      navigate('/dashboard', { replace: true });
+      navigate(safeRedirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
@@ -251,7 +256,7 @@ export const LoginPage: React.FC = () => {
             confirmPassword
           }
       );
-      navigate('/dashboard', { replace: true });
+      navigate(safeRedirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
