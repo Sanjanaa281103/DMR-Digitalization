@@ -1,3 +1,4 @@
+import { env, getDevStage12TestApproverCode } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { DepartmentRecord, UserWithDepartment } from '../types/domain';
 import { AppError } from '../utils/errors';
@@ -201,6 +202,7 @@ export interface StageEligibilityContext {
   requesterDepartment?: DepartmentRecord | null;
   allEmployees: StageCandidateLike[];
   gpsDepartments: DepartmentRecord[];
+  devStage12ApproverCode?: string | null;
 }
 
 /**
@@ -312,7 +314,16 @@ export function buildStageEligibilityFilter(
   const stage5MinHodTier =
     ctx.stageNumber === 5 ? computeMinHodTier(ctx.allEmployees.filter(inStage5Scope)) : null;
 
+  const devOverrideNormCode = normalizeCode(ctx.devStage12ApproverCode);
+  const isDevStage12TestApprover = (candidate: StageCandidateLike): boolean =>
+    Boolean(devOverrideNormCode) &&
+    normalizeCode(candidate.employeeCode) === devOverrideNormCode;
+
   return (candidate: StageCandidateLike): boolean => {
+    if ((ctx.stageNumber === 1 || ctx.stageNumber === 2) && isDevStage12TestApprover(candidate)) {
+      return true;
+    }
+
     if (isNonApproverRole(candidate.designation, candidate.empGrade)) {
       return false;
     }
@@ -426,7 +437,8 @@ export async function resolveStageEligibilityContext(
     stageNumber,
     requesterDepartment,
     allEmployees,
-    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
+    devStage12ApproverCode: getDevStage12TestApproverCode(env)
   };
 }
 
@@ -448,7 +460,8 @@ export async function assertUserEligibleForStage(params: {
     stageNumber: params.stageNumber,
     requesterDepartment: params.requesterDepartment ?? null,
     allEmployees,
-    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+    gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
+    devStage12ApproverCode: getDevStage12TestApproverCode(env)
   };
 
   const predicate = buildStageEligibilityFilter(ctx);

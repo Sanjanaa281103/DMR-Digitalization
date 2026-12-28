@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { env } from '../config/env';
+import { env, getDevStage12TestApproverCode } from '../config/env';
 import { IntegrationRegistry } from '../integrations/registry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
@@ -58,7 +58,8 @@ export class SupportController {
         stageNumber: stageNum as ApprovalStageNumber,
         requesterDepartment,
         allEmployees,
-        gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
+        gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
+        devStage12ApproverCode: getDevStage12TestApproverCode(env)
       });
 
       const baseList = queryMatched ?? allEmployees;

@@ -11,3 +11,5 @@ process.env.APPROVAL_MAPPING_ADAPTER = 'mock';
 process.env.NOTIFICATION_ADAPTER = 'mock';
 process.env.SMTP_TEST_MODE = 'false';
 process.env.SMTP_TEST_RECIPIENT = '';
+process.env.DEV_STAGE12_TEST_APPROVER_ENABLED = 'false';
+process.env.DEV_STAGE12_TEST_APPROVER_CODE = '';

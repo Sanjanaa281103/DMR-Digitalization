@@ -48,6 +48,11 @@ const envSchema = z
     SMTP_OAUTH_REFRESH_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_URL: z.string().optional(),
+    // Temporary development-only feature flag allowing one explicitly configured developer
+    // employee code to be selected/approved for Stages 1 & 2 during local testing.
+    // Strictly disabled in NODE_ENV=production and AUTH_MODE=sso-oidc.
+    DEV_STAGE12_TEST_APPROVER_ENABLED: z.string().optional(),
+    DEV_STAGE12_TEST_APPROVER_CODE: z.string().optional(),
     SMTP_TEST_MODE: z.string().optional(),
     SMTP_TEST_RECIPIENT: z.string().optional()
   })
@@ -92,4 +97,24 @@ export function getRequiredDevTempPassword(currentEnv: AppEnv = env): string {
     );
   }
   return value;
+}
+
+/**
+ * Returns the temporary developer employee code allowed to test Stages 1 & 2 ONLY when:
+ * - NODE_ENV !== 'production'
+ * - AUTH_MODE === 'mock-dev'
+ * - DEV_STAGE12_TEST_APPROVER_ENABLED === 'true'
+ * - DEV_STAGE12_TEST_APPROVER_CODE is non-empty
+ * Returns null in all other cases (including production), ignoring any client input.
+ */
+export function getDevStage12TestApproverCode(currentEnv: AppEnv = env): string | null {
+  if (currentEnv.NODE_ENV === 'production' || currentEnv.AUTH_MODE !== 'mock-dev') {
+    return null;
+  }
+  const flag = currentEnv.DEV_STAGE12_TEST_APPROVER_ENABLED?.trim().toLowerCase();
+  if (flag !== 'true') {
+    return null;
+  }
+  const code = currentEnv.DEV_STAGE12_TEST_APPROVER_CODE?.trim();
+  return code ? code : null;
 }
