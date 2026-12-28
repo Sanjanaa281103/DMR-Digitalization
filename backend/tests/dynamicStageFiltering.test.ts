@@ -319,14 +319,14 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       '13004'
     ]);
 
-    // 4. Stage 1 & 2 for IS dept: Assistant Manager (11002) excluded automatically
+    // 4. Stage 1 & 2 for IS dept: Stage 1 returns ONLY IS Manager (11003) â€” AM (11002) & DGM (11004) excluded from Stage 1
     const s1Res = await request(app)
       .get(`/api/employees?stage=1&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
       .set('Authorization', `Bearer ${reqUser.token}`);
     expect(s1Res.status).toBe(200);
-    expect(
-      s1Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
-    ).toEqual(['11003', '11004']);
+    expect(s1Res.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+      '11003'
+    ]);
 
     const s2Res = await request(app)
       .get(`/api/employees?stage=2&requesterDeptId=${encodeURIComponent(requesterDeptId)}`)
@@ -621,5 +621,176 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     expect(formSrc).toContain('getCachedEmployees({ stage: 5 })');
     expect(formSrc).toContain('employees={stageEmployees[item.key]}');
     expect(detailSrc).toContain('stage: nextApprovalStage.stageNumber');
+  });
+
+  it('Stage 1 Manager dropdown for Information Systems shows only IS Managers, excludes Finance & Accounts Managers/SVP, AM, DM, and shared-prefix depts', async () => {
+    let isDataset: MockDirRow[] = [
+      {
+        EMP_NO: '23790',
+        EMP_NAME: 'IS TRAINEE REQ',
+        EMP_GRADE: 'AP3',
+        DESIGNATION: 'APPRENTICE',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.req@company.invalid',
+        REPORTING_MANAGEREMPNO: '25568',
+        REPORTING_MANAGER: 'IS MGR ONE',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      {
+        EMP_NO: '25568',
+        EMP_NAME: 'IS MGR ONE',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.mgr1@company.invalid',
+        REPORTING_MANAGEREMPNO: '25524',
+        REPORTING_MANAGER: 'FINANCE SVP',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      {
+        EMP_NO: '00721',
+        EMP_NAME: 'IS MGR TWO',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.mgr2@company.invalid',
+        REPORTING_MANAGEREMPNO: '25832',
+        REPORTING_MANAGER: 'FINANCE MGR',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      {
+        EMP_NO: '00250',
+        EMP_NAME: 'IS ASST MGR EXCLUDED',
+        EMP_GRADE: 'Z23',
+        DESIGNATION: 'ASSISTANT MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.am@company.invalid',
+        REPORTING_MANAGEREMPNO: '00721',
+        REPORTING_MANAGER: 'IS MGR TWO',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      {
+        EMP_NO: '25901',
+        EMP_NAME: 'IS DEPUTY MGR EXCLUDED',
+        EMP_GRADE: 'Z31',
+        DESIGNATION: 'DEPUTY MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.dm@company.invalid',
+        REPORTING_MANAGEREMPNO: '00721',
+        REPORTING_MANAGER: 'IS MGR TWO',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      // Finance & Accounts Manager and SVP (even referenced as REPORTING_MANAGEREMPNO by IS employees!)
+      {
+        EMP_NO: '25832',
+        EMP_NAME: 'FINANCE MGR',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '004',
+        DEPARTMENTNAME: 'FINANCE & ACCOUNTS',
+        MAILID: 'fin.mgr@company.invalid',
+        REPORTING_MANAGEREMPNO: '25524',
+        REPORTING_MANAGER: 'FINANCE SVP',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      {
+        EMP_NO: '25524',
+        EMP_NAME: 'FINANCE SVP',
+        EMP_GRADE: 'Z62',
+        DESIGNATION: 'SENIOR VICE PRESIDENT',
+        DEPARTMENT: '004',
+        DEPARTMENTNAME: 'FINANCE & ACCOUNTS',
+        MAILID: 'fin.svp@company.invalid',
+        REPORTING_MANAGEREMPNO: '',
+        REPORTING_MANAGER: '',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      },
+      // Shared-prefix department must NEVER match INFORMATION SYSTEMS
+      {
+        EMP_NO: '25990',
+        EMP_NAME: 'IS SECURITY MGR',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '098',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS SECURITY',
+        MAILID: 'isec.mgr@company.invalid',
+        REPORTING_MANAGEREMPNO: '',
+        REPORTING_MANAGER: '',
+        HOD_EMPNO: '25524',
+        HOD: 'FINANCE SVP'
+      }
+    ];
+
+    const { app } = createDynamicTestApp(() => isDataset);
+    const isReq = await activateUser(app, '23790');
+    const isMgrOne = await activateUser(app, '25568');
+
+    // Stage 1 query (even omitting ?requesterDeptId -> uses authenticated requester's department)
+    const stage1List = await request(app)
+      .get('/api/employees?stage=1')
+      .set('Authorization', `Bearer ${isReq.token}`);
+    expect(stage1List.status).toBe(200);
+    expect(
+      stage1List.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['00721', '25568']);
+
+    // Server-side submission validation rejects Finance Mgr, Finance SVP, IS AM, IS DM, and prefix-sharing 098 Mgr
+    const reqBase = {
+      requestType: 'Change',
+      locationDivision: 'Common',
+      line: 'Common',
+      operation: 'OP-IS-1',
+      purpose: 'New project requirement',
+      changingPoint: 'Standard stock need to revise',
+      requesterDeptId: isReq.user.departmentId,
+      requesterPicEmail: isReq.user.email,
+      items: [
+        {
+          gpsPartNumber: 'MOCK-GPS-001',
+          itemDescriptionSpec: 'SAMPLE PART',
+          presentValue: '1',
+          proposedValue: '2'
+        }
+      ]
+    };
+
+    for (const blockedEmpNo of ['25832', '25524', '00250', '25901', '25990']) {
+      const badRes = await request(app)
+        .post('/api/requests/submit')
+        .set('Authorization', `Bearer ${isReq.token}`)
+        .send({ ...reqBase, stageApprovers: { '1': blockedEmpNo } });
+      expect(badRes.status).toBe(400);
+      expect(badRes.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+    }
+
+    // Valid IS Manager succeeds
+    const validRes = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${isReq.token}`)
+      .send({ ...reqBase, stageApprovers: { '1': isMgrOne.user.employeeCode } });
+    expect(validRes.status).toBe(201);
+
+    // Dynamic update: promoting 00250 from ASSISTANT MANAGER -> MANAGER adds them without code changes
+    isDataset = isDataset.map((row) =>
+      row.EMP_NO === '00250' ? { ...row, DESIGNATION: 'MANAGER' } : row
+    );
+    const updatedStage1 = await request(app)
+      .get('/api/employees?stage=1')
+      .set('Authorization', `Bearer ${isReq.token}`);
+    expect(
+      updatedStage1.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()
+    ).toEqual(['00250', '00721', '25568']);
   });
 });

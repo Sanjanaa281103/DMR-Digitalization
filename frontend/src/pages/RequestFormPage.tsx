@@ -142,10 +142,11 @@ export const RequestFormPage: React.FC = () => {
     let active = true;
     setLoadingEmployees(true);
     const effectiveDeptId = requesterDeptId || currentUser?.departmentId?.trim() || '';
+    const emptyList = Promise.resolve({ adapter: '', employees: [] as DirectoryEmployeeOption[] });
 
     Promise.all([
-      getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId || undefined }),
-      getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId || undefined }),
+      effectiveDeptId ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId }) : emptyList,
+      effectiveDeptId ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId }) : emptyList,
       getCachedEmployees({ stage: 3 }),
       getCachedEmployees({ stage: 4 }),
       getCachedEmployees({ stage: 5 })

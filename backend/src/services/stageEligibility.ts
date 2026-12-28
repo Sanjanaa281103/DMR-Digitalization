@@ -185,11 +185,13 @@ function matchesDepartment(
 ): boolean {
   const empCode = normalizeCode(emp.departmentCode);
   const deptCode = normalizeCode(dept.code);
-  if (empCode && deptCode && empCode === deptCode) {
-    return true;
-  }
   const empName = normalizeDeptToken(emp.departmentName);
   const deptName = normalizeDeptToken(dept.name);
+
+  if (empCode && deptCode) {
+    if (empCode !== deptCode) return false;
+    return !empName || !deptName || empName === deptName;
+  }
   if (!empName || !deptName) return false;
   return empName === deptName;
 }
@@ -209,14 +211,11 @@ export interface StageEligibilityContext {
 export function buildStageEligibilityFilter(
   ctx: StageEligibilityContext
 ): (candidate: StageCandidateLike) => boolean {
-  const deptReportingManagerCodes = new Set<string>();
   const deptHodCodes = new Set<string>();
   if (ctx.requesterDepartment) {
     for (const emp of ctx.allEmployees) {
       if (matchesDepartment(emp, ctx.requesterDepartment)) {
-        const rm = normalizeCode(emp.reportingManagerEmpNo);
         const hod = normalizeCode(emp.hodEmpNo);
-        if (rm) deptReportingManagerCodes.add(rm);
         if (hod) deptHodCodes.add(hod);
       }
     }
@@ -322,30 +321,24 @@ export function buildStageEligibilityFilter(
     const desig = candidate.designation;
 
     if (ctx.stageNumber === 1) {
-      // Stage 1: Requester's Department Manager (Assistant Managers excluded)
-      if (isAssistantManagerDesignation(desig)) {
+      // Stage 1: Authenticated requester's Department Manager only
+      // Matches requester's exact department (or exact PC AND LOGISTICS parent for PC - GPS)
+      // and strictly Manager / Senior Manager designations (excludes AM, DM, DGM, GM, VP, SVP, HOD).
+      if (!ctx.requesterDepartment) {
         return false;
       }
-      const inRequesterDept = ctx.requesterDepartment
-        ? matchesDepartment(candidate, ctx.requesterDepartment) ||
-          isSameOrPcApprovalOrg(ctx.requesterDepartment, {
-            id: '',
-            code: candidate.departmentCode,
-            name: candidate.departmentName,
-            isGpsDepartment: strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName)
-          })
-        : true;
-      const isReportingManagerOfDept = Boolean(
-        candCode && deptReportingManagerCodes.has(candCode)
+      const requesterIsGps = isGpsDepartmentNameOrCode(
+        ctx.requesterDepartment.code,
+        ctx.requesterDepartment.name
       );
-      if (!inRequesterDept && !isReportingManagerOfDept) {
+      const inRequesterDept =
+        matchesDepartment(candidate, ctx.requesterDepartment) ||
+        (requesterIsGps &&
+          isExactPcAndLogisticsDepartment(candidate.departmentCode, candidate.departmentName));
+      if (!inRequesterDept) {
         return false;
       }
-      return (
-        isDeputyManagerDesignation(desig) ||
-        isManagerOrSeniorManagerDesignation(desig) ||
-        isStrictHodDesignation(desig)
-      );
+      return isManagerOrSeniorManagerDesignation(desig);
     }
 
     if (ctx.stageNumber === 2) {

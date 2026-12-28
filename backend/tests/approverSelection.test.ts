@@ -45,8 +45,8 @@ const MULTI_MANAGER_API_RECORDS = [
   {
     EMP_NO: '00102',
     EMP_NAME: 'BOB MANAGER',
-    EMP_GRADE: 'Z24',
-    DESIGNATION: 'DEPUTY MANAGER',
+    EMP_GRADE: 'Z32',
+    DESIGNATION: 'MANAGER',
     DEPARTMENT: '014',
     DEPARTMENTNAME: 'SAFETY & ENVIRONMENT',
     MAILID: 'bob.mgr@company.example',
@@ -261,7 +261,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     expect(byName.body.employees[0]).toMatchObject({
       employeeCode: '00102',
       displayName: 'BOB MANAGER',
-      designation: 'DEPUTY MANAGER',
+      designation: 'MANAGER',
       departmentName: 'SAFETY & ENVIRONMENT',
       email: 'bob.mgr@company.example'
     });
@@ -341,24 +341,37 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     expect(ineligibleStage2.status).toBe(400);
     expect(ineligibleStage2.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
 
-    // Same eligible employee (e.g. 00201 CAROL HOD in dept 014) can still be selected in both Stage 1 and Stage 2
-    const multiStageSameEmp = await request(app)
+    // Selecting HOD (00201) or cross-dept DM (00401) as Stage 1 Dept Manager is rejected by backend
+    const ineligibleHodS1 = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${requesterAuth.token}`)
       .send(
         buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
-          '1': '00201',
+          '1': '00201'
+        })
+      );
+    expect(ineligibleHodS1.status).toBe(400);
+    expect(ineligibleHodS1.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // Selecting eligible Stage 1 Manager (00102) and Stage 2 HOD (00201) succeeds cleanly
+    const multiStageValid = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${requesterAuth.token}`)
+      .send(
+        buildValidRequestBody(requesterDeptId, 'ravi.requester@company.example', {
+          '1': '00102',
           '2': '00201'
         })
       );
-    expect(multiStageSameEmp.status).toBe(201);
-    const s1Multi = multiStageSameEmp.body.request.approvalStages.find(
+    expect(multiStageValid.status).toBe(201);
+    const s1Assigned = multiStageValid.body.request.approvalStages.find(
       (s: { stageNumber: number }) => s.stageNumber === 1
     );
-    const s2Multi = multiStageSameEmp.body.request.approvalStages.find(
+    const s2Assigned = multiStageValid.body.request.approvalStages.find(
       (s: { stageNumber: number }) => s.stageNumber === 2
     );
-    expect(s1Multi.assignedApproverIds).toEqual(s2Multi.assignedApproverIds);
+    expect(s1Assigned.assignedApproverIds).toHaveLength(1);
+    expect(s2Assigned.assignedApproverIds).toHaveLength(1);
   });
 
   it('assigns and notifies ONLY the selected manager in a multi-manager department and completes all 5 stages sequentially with test-mode redirection', async () => {

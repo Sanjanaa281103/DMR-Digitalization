@@ -702,8 +702,21 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         DEPARTMENT: '099',
         DEPARTMENTNAME: 'INFORMATION SYSTEMS',
         MAILID: 'is.trainee.b@company.invalid',
-        REPORTING_MANAGERNO: '25007',
-        REPORTING_MANAGER: 'BHARAT GOWDA',
+        REPORTING_MANAGERNO: '23799',
+        REPORTING_MANAGER: 'IS MANAGER',
+        HOD_NO: '25062',
+        HOD: 'CHETAN H'
+      },
+      {
+        EMP_NO: '23799',
+        EMP_NAME: 'IS MANAGER',
+        EMP_GRADE: 'Z32',
+        DESIGNATION: 'MANAGER',
+        DEPARTMENT: '099',
+        DEPARTMENTNAME: 'INFORMATION SYSTEMS',
+        MAILID: 'is.manager@company.invalid',
+        REPORTING_MANAGERNO: '',
+        REPORTING_MANAGER: '',
         HOD_NO: '25062',
         HOD: 'CHETAN H'
       }
@@ -715,7 +728,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     const isTraineeB = await activateAndLogin(app, '23793', 'IsTeam#1');
     const otherDeptUser = await activateAndLogin(app, '00751', 'OtherDept#1'); // 014 SAFETY & ENVIRONMENT
     const gpsUser = await activateAndLogin(app, '25259', 'GpsPass#1'); // 137 PC - GPS
-    await activateAndLogin(app, '25007', 'SafetyMgr#1');
+    await activateAndLogin(app, '23799', 'IsMgrPass#1');
 
     // 1. Trainee A creates a draft -> must remain private ONLY to Trainee A
     const traineeADraft = await request(app)
@@ -755,7 +768,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         changingPoint: 'Standard stock need to revise',
         requesterDeptId: isTl.user.departmentId,
         requesterPicEmail: isTl.user.email,
-        stageApprovers: { '1': '25007' },
+        stageApprovers: { '1': '23799' },
         items: [
           {
             gpsPartNumber: 'MOCK-GPS-001',

@@ -22,7 +22,7 @@ export class SupportController {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q : undefined;
       const rawStage = typeof req.query.stage === 'string' ? req.query.stage.trim() : '';
-      const rawDeptId =
+      const rawDeptParam =
         typeof req.query.requesterDeptId === 'string' ? req.query.requesterDeptId.trim() : '';
 
       if (!rawStage) {
@@ -41,11 +41,17 @@ export class SupportController {
         });
       }
 
+      const authDeptId = (req as AuthenticatedRequest).currentUser?.departmentId?.trim() ?? '';
+      const effectiveDeptId =
+        rawDeptParam || (stageNum === 1 || stageNum === 2 ? authDeptId : '');
+
       const [allEmployees, queryMatched, allDepartments, requesterDepartment] = await Promise.all([
         this.integrations.directory.searchEmployees(),
         q?.trim() ? this.integrations.directory.searchEmployees(q) : Promise.resolve(null),
         this.integrations.directory.listDepartments(),
-        rawDeptId ? this.integrations.directory.getDepartmentById(rawDeptId) : Promise.resolve(null)
+        effectiveDeptId
+          ? this.integrations.directory.getDepartmentById(effectiveDeptId)
+          : Promise.resolve(null)
       ]);
 
       const predicate = buildStageEligibilityFilter({
