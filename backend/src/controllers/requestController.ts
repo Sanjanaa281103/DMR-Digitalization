@@ -28,6 +28,29 @@ function withAuthenticatedRequesterProfile(
   };
 }
 
+function parsePaginationParams(query: { limit?: unknown; offset?: unknown }): {
+  limit?: number;
+  offset?: number;
+} {
+  let limit: number | undefined;
+  let offset: number | undefined;
+  if (typeof query.limit === 'string' && query.limit.trim() !== '') {
+    const parsedLimit = Number.parseInt(query.limit, 10);
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 500) {
+      throw new AppError(400, 'Query parameter "limit" must be an integer between 1 and 500.', 'VALIDATION_ERROR');
+    }
+    limit = parsedLimit;
+  }
+  if (typeof query.offset === 'string' && query.offset.trim() !== '') {
+    const parsedOffset = Number.parseInt(query.offset, 10);
+    if (!Number.isFinite(parsedOffset) || parsedOffset < 0) {
+      throw new AppError(400, 'Query parameter "offset" must be a non-negative integer.', 'VALIDATION_ERROR');
+    }
+    offset = parsedOffset;
+  }
+  return { limit, offset };
+}
+
 export class RequestController {
   constructor(private readonly requestService: RequestService) {}
 
@@ -44,6 +67,10 @@ export class RequestController {
         toDate: req.query.toDate,
         tzOffset: req.query.tzOffset
       });
+      const { limit, offset } = parsePaginationParams({
+        limit: req.query.limit,
+        offset: req.query.offset
+      });
 
       const filter: {
         requesterId?: string;
@@ -54,7 +81,9 @@ export class RequestController {
         fromDate?: Date;
         toDate?: Date;
         excludeDrafts?: boolean;
-      } = { status, search, fromDate, toDate };
+        limit?: number;
+        offset?: number;
+      } = { status, search, fromDate, toDate, limit, offset };
 
       const isGpsUser = isGpsPrivilegedUser(actor);
       if (isGpsUser) {
@@ -88,7 +117,9 @@ export class RequestController {
           status,
           search,
           fromDate,
-          toDate
+          toDate,
+          limit,
+          offset
         });
         res.json({ requests });
         return;

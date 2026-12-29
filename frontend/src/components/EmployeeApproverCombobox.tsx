@@ -23,6 +23,15 @@ function stripLeadingZeros(val: string): string {
   return val.replace(/^0+/, '') || '0';
 }
 
+function normalizeCodeForMatch(val: string | null | undefined): string {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (!upper) return '';
+  if (/^\d+$/.test(upper)) return stripLeadingZeros(upper);
+  const eMatch = /^E(\d+)$/.exec(upper);
+  if (eMatch) return stripLeadingZeros(eMatch[1]);
+  return upper;
+}
+
 export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> = ({
   id,
   ariaLabel,
@@ -35,11 +44,14 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   placeholder = 'Search by name or employee ID...',
   onSelect
 }) => {
-  const selectedEmployee = useMemo(
-    () =>
-      employees.find((e) => e.employeeCode.trim().toUpperCase() === value.trim().toUpperCase()),
-    [employees, value]
-  );
+  const selectedEmployee = useMemo(() => {
+    const rawValue = value.trim().toUpperCase();
+    if (!rawValue) return undefined;
+    const exact = employees.find((e) => e.employeeCode.trim().toUpperCase() === rawValue);
+    if (exact) return exact;
+    const normValue = normalizeCodeForMatch(rawValue);
+    return employees.find((e) => normalizeCodeForMatch(e.employeeCode) === normValue);
+  }, [employees, value]);
 
   const formatDisplay = useCallback(
     (emp?: DirectoryEmployeeOption, fallbackCode?: string) =>
@@ -81,6 +93,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
         (emp.designationDisplay ?? '').toLowerCase().includes(trimmed) ||
         emp.departmentName.toLowerCase().includes(trimmed) ||
         emp.departmentCode.toLowerCase().includes(trimmed) ||
+        (emp.email ?? '').toLowerCase().includes(trimmed) ||
         formatDisplay(emp).toLowerCase() === trimmed
       ) {
         return true;
@@ -225,7 +238,10 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
         <>
           {visibleEmployees.map((emp, idx) => {
             const isHighlighted = idx === activeIndex;
-            const isSelected = emp.employeeCode.trim().toUpperCase() === value.trim().toUpperCase();
+            const isSelected = Boolean(
+              value.trim() &&
+                normalizeCodeForMatch(emp.employeeCode) === normalizeCodeForMatch(value)
+            );
             return (
               <li key={emp.employeeCode} role="option" aria-selected={isSelected}>
                 <button
@@ -253,6 +269,9 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
                     {emp.designationDisplay ?? formatDesignationDisplay(emp.designation)} &bull;{' '}
                     {emp.departmentName || emp.departmentCode}
                   </div>
+                  {emp.email && (
+                    <div className="text-[10.5px] text-slate-500 truncate mt-0.5">{emp.email}</div>
+                  )}
                 </button>
               </li>
             );

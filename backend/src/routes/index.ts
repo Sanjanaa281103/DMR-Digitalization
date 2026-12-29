@@ -45,12 +45,29 @@ export function createApiRouter(
   const supportController = new SupportController(integrations, auditService, adminService, repo);
 
   // Health & auth status (unauthenticated)
-  router.get('/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      dataStore: repo.kind,
-      authMode: integrations.auth.mode
-    });
+  router.get('/health', async (_req, res) => {
+    try {
+      if (repo.ping) {
+        await repo.ping();
+      }
+      res.json({
+        status: 'ok',
+        database: 'ok',
+        dataStore: repo.kind,
+        authMode: integrations.auth.mode
+      });
+    } catch (err) {
+      console.error('[Health Check Failed]', {
+        dataStore: repo.kind,
+        error: err instanceof Error ? err.message : String(err)
+      });
+      res.status(503).json({
+        status: 'degraded',
+        database: 'unavailable',
+        dataStore: repo.kind,
+        authMode: integrations.auth.mode
+      });
+    }
   });
 
   // Employee Authentication, Self-Service SMTP Activation, Password Reset & Session Endpoints

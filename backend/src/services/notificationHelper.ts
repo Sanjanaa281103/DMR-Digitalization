@@ -102,6 +102,29 @@ export async function sendApprovalRequestPreview(
   });
 }
 
+const inFlightNotificationBatches = new Set<Promise<void>>();
+
+/**
+ * Waits for currently queued background notification batches to settle (up to timeoutMs).
+ * Used during graceful server shutdown so in-flight SMTP sends are not abruptly aborted.
+ */
+export async function flushPendingNotifications(timeoutMs = 5000): Promise<void> {
+  if (inFlightNotificationBatches.size === 0) return;
+  const pending = Array.from(inFlightNotificationBatches);
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Runs workflow notification tasks synchronously during automated tests so test assertions
  * observe all logs deterministically, and dispatches them asynchronously in live server
@@ -127,6 +150,10 @@ export async function runNotificationTasks(tasks: Array<() => Promise<unknown>>)
   if (isAutomatedTest) {
     await executeSequentially();
   } else {
-    void executeSequentially();
+    const batch = executeSequentially();
+    inFlightNotificationBatches.add(batch);
+    void batch.finally(() => {
+      inFlightNotificationBatches.delete(batch);
+    });
   }
 }

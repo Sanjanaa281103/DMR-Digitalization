@@ -91,7 +91,7 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
     this.apiKey = (options?.apiKey ?? env.PART_MASTER_API_KEY ?? '').trim();
     this.timeoutMs = options?.timeoutMs ?? env.PART_MASTER_API_TIMEOUT_MS;
     this.cacheTtlMs = options?.cacheTtlMs ?? env.PART_MASTER_CACHE_TTL_MS;
-    this.maxPages = options?.maxPages ?? 100;
+    this.maxPages = options?.maxPages ?? env.PART_MASTER_API_MAX_PAGES ?? 100;
     this.fetchFn = options?.fetchFn ?? fetch;
 
     if (!this.apiUrl) {
@@ -352,6 +352,25 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
           totalAccumulatedRawRows
         });
         pageIndex += 1;
+      }
+
+      if (nextUrl && !visitedUrls.has(nextUrl) && visitedUrls.size >= this.maxPages) {
+        const truncatedNextUrl = nextUrl;
+        const safeNextUrl = (() => {
+          try {
+            const parsed = new URL(truncatedNextUrl);
+            const page = parsed.searchParams.get('page');
+            return `${parsed.origin}${parsed.pathname}${page ? `?page=${page}` : ''}`;
+          } catch {
+            return 'invalid-url';
+          }
+        })();
+        console.error('[GPS Part Master API Pagination Truncated]', {
+          maxPages: this.maxPages,
+          pagesFetched: visitedUrls.size,
+          partsLoaded: items.length,
+          nextUrl: safeNextUrl
+        });
       }
 
       if (this.cacheTtlMs > 0) {

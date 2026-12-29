@@ -72,10 +72,22 @@ export interface RequestListFilter {
   fromDate?: Date;
   toDate?: Date;
   excludeDrafts?: boolean;
+  limit?: number;
+  offset?: number;
   visibleTo?: {
     userId: string;
     accessibleDeptIds: string[];
   };
+}
+
+export interface UpdateRequestOptions {
+  expectedStatuses?: ChangeRequestRecord['status'][];
+}
+
+export interface AuthRecordPruneResult {
+  sessionsDeleted: number;
+  tokensDeleted: number;
+  rateLimitsDeleted: number;
 }
 
 export type ApprovalStagePatch = Partial<
@@ -131,6 +143,11 @@ export type ApproverEditableRequestInput = Pick<
 
 export interface IDataRepository {
   readonly kind: 'prisma' | 'local-json';
+
+  // Lifecycle & health (optional for lightweight test doubles)
+  ping?(): Promise<void>;
+  close?(): Promise<void>;
+  pruneExpiredAuthRecords?(now?: Date): Promise<AuthRecordPruneResult>;
 
   // Users & Departments (Directory — no password fields)
   listDepartments(): Promise<DepartmentRecord[]>;
@@ -227,7 +244,11 @@ export interface IDataRepository {
   getRequestById(id: string): Promise<ChangeRequestRecord | null>;
   getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;
   createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord>;
-  updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord>;
+  updateRequest(
+    id: string,
+    input: UpdateRequestInput,
+    options?: UpdateRequestOptions
+  ): Promise<ChangeRequestRecord>;
   updateRequestDetailsAtStage(
     id: string,
     expectedStage: 1 | 2,

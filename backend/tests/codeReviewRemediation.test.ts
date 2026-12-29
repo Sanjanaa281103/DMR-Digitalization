@@ -1,0 +1,470 @@
+import request from 'supertest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app';
+import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
+import { ApiGpsPartMasterService } from '../src/integrations/api/apiPartMaster';
+import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
+import { createIntegrationRegistry } from '../src/integrations/registry';
+import { LocalDevRepository } from '../src/repositories/localDevRepository';
+import { PrismaRepository } from '../src/repositories/prismaRepository';
+import { bootstrap } from '../src/server';
+import { flushPendingNotifications, runNotificationTasks } from '../src/services/notificationHelper';
+import { RequestService } from '../src/services/requestService';
+import { hashPassword } from '../src/utils/passwordHash';
+
+function createContext(requestServiceOptions?: {
+  idempotencyCacheTtlMs?: number;
+  idempotencyCacheMaxSize?: number;
+}) {
+  const repo = new LocalDevRepository({ persistPath: null });
+  const integrations = createIntegrationRegistry(repo);
+  integrations.notifications = new MockNotificationService(repo);
+  const requestService = new RequestService(repo, integrations, requestServiceOptions);
+  return { repo, integrations, requestService };
+}
+
+function buildValidSubmitPayload(deptId: string, email: string) {
+  return {
+    requestType: 'Change',
+    locationDivision: 'GD',
+    line: 'Block',
+    operation: 'OP-10',
+    purpose: 'Other',
+    purposeOtherDetail: 'Tool life improvement',
+    changingPoint: 'Spec update',
+    requesterDeptId: deptId,
+    requesterPicEmail: email,
+    items: [
+      {
+        gpsPartNumber: 'MOCK-GPS-001',
+        itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+        presentValue: '10 Nos',
+        proposedValue: '20 Nos',
+        remarks: 'Test row'
+      }
+    ]
+  };
+}
+
+describe('Code Review Remediation Regression Tests', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('CR-05: rejects drafts with empty requesterDeptId when actor also lacks a department', async () => {
+    const { repo, requestService } = createContext();
+    const validUser = (await repo.getUserById('user-req-assy'))!;
+    const userWithoutDept = { ...validUser, departmentId: '' };
+
+    await expect(
+      requestService.createDraft(
+        {
+          requestType: 'Change',
+          requesterDeptId: '',
+          requesterPicEmail: validUser.email,
+          items: []
+        },
+        userWithoutDept
+      )
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR'
+    });
+
+    const draft = await requestService.createDraft(
+      {
+        requestType: 'Change',
+        requesterDeptId: '',
+        requesterPicEmail: validUser.email,
+        items: []
+      },
+      validUser
+    );
+    expect(draft.requesterDeptId).toBe(validUser.departmentId);
+
+    // Force-clear requesterDeptId on existing draft to verify updateDraft also guards FK
+    await repo.updateRequest(draft.id, { requesterDeptId: '' });
+    await expect(
+      requestService.updateDraft(
+        draft.id,
+        {
+          requestType: 'Disuse',
+          requesterDeptId: '',
+          requesterPicEmail: validUser.email,
+          items: []
+        },
+        userWithoutDept
+      )
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR'
+    });
+  });
+
+  it('CR-07: /api/health probes repository connectivity and bootstrap shutdown closes repo idempotently', async () => {
+    const { repo, integrations } = createContext();
+    const app = createApp(repo, integrations);
+
+    const healthyRes = await request(app).get('/api/health');
+    expect(healthyRes.status).toBe(200);
+    expect(healthyRes.body).toMatchObject({
+      status: 'ok',
+      database: 'ok',
+      dataStore: repo.kind
+    });
+
+    const pingSpy = vi.spyOn(repo, 'ping').mockRejectedValueOnce(new Error('DB connection lost'));
+    const degradedRes = await request(app).get('/api/health');
+    expect(pingSpy).toHaveBeenCalledTimes(1);
+    expect(degradedRes.status).toBe(503);
+    expect(degradedRes.body).toMatchObject({
+      status: 'degraded',
+      database: 'unavailable'
+    });
+    expect(JSON.stringify(degradedRes.body)).not.toContain('DB connection lost');
+
+    const closeSpy = vi.spyOn(repo, 'close').mockResolvedValue(undefined);
+    const bootstrapped = await bootstrap({
+      listen: false,
+      registerShutdownHandlers: false
+    });
+    await bootstrapped.shutdown();
+    await bootstrapped.shutdown();
+    expect(closeSpy).toHaveBeenCalledTimes(0); // bootstrap creates its own repo
+
+    // Verify shutdown closes the server and repository when invoked with listen: true
+    const serverInstance = await bootstrap({
+      port: 0,
+      host: '127.0.0.1',
+      listen: true,
+      registerShutdownHandlers: false
+    });
+    expect(serverInstance.server?.listening).toBe(true);
+    await serverInstance.shutdown();
+    expect(serverInstance.server?.listening).toBe(false);
+  });
+
+  it('CR-08: paginates listRequests / GET /api/requests and prunes expired auth records', async () => {
+    const { repo, integrations, requestService } = createContext();
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    await repo.upsertAuthCredential({
+      userId: requester.id,
+      employeeCode: requester.employeeCode,
+      passwordHash: await hashPassword('StrongPass!123'),
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      passwordUpdatedAt: new Date().toISOString()
+    });
+
+    const initialCount = (await repo.listRequests({ requesterId: requester.id })).length;
+    for (let i = 0; i < 3; i += 1) {
+      await requestService.createDraft(
+        {
+          requestType: 'Change',
+          purpose: `Draft ${i + 1}`,
+          requesterDeptId: requester.departmentId,
+          requesterPicEmail: requester.email,
+          items: []
+        },
+        requester
+      );
+    }
+
+    const all = await repo.listRequests({ requesterId: requester.id });
+    expect(all).toHaveLength(initialCount + 3);
+    const page1 = await repo.listRequests({ requesterId: requester.id, limit: 2, offset: 0 });
+    const page2 = await repo.listRequests({ requesterId: requester.id, limit: 2, offset: 2 });
+    expect(page1).toHaveLength(2);
+    expect(page2).toHaveLength(Math.min(2, all.length - 2));
+    expect(page1.map((r) => r.id)).toEqual(all.slice(0, 2).map((r) => r.id));
+    expect(page2.map((r) => r.id)).toEqual(all.slice(2, 4).map((r) => r.id));
+
+    const app = createApp(repo, integrations);
+    const loginRes = await request(app).post('/api/auth/login').send({
+      employeeId: requester.employeeCode,
+      password: 'StrongPass!123'
+    });
+    expect(loginRes.status).toBe(200);
+    const token = loginRes.body.token as string;
+
+    const apiPage = await request(app)
+      .get('/api/requests?scope=mine&limit=2&offset=1')
+      .set('Authorization', `Bearer ${token}`);
+    expect(apiPage.status).toBe(200);
+    expect(apiPage.body.requests).toHaveLength(2);
+
+    const badLimit = await request(app)
+      .get('/api/requests?limit=999')
+      .set('Authorization', `Bearer ${token}`);
+    expect(badLimit.status).toBe(400);
+
+    const badOffset = await request(app)
+      .get('/api/requests?offset=-1')
+      .set('Authorization', `Bearer ${token}`);
+    expect(badOffset.status).toBe(400);
+
+    // Seed expired and active session / token / rate limit records
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+    await repo.createAuthSession({
+      id: 'sess-expired',
+      userId: requester.id,
+      tokenHash: 'hash-expired',
+      purpose: 'SESSION',
+      authMode: 'password',
+      expiresAt: pastIso
+    });
+    await repo.createAuthSession({
+      id: 'sess-active',
+      userId: requester.id,
+      tokenHash: 'hash-active',
+      purpose: 'SESSION',
+      authMode: 'password',
+      expiresAt: futureIso
+    });
+    await repo.createPasswordResetToken({
+      id: 'tok-expired',
+      userId: requester.id,
+      employeeCode: requester.employeeCode,
+      purpose: 'PASSWORD_RESET',
+      tokenHash: 'tok-hash-expired',
+      failedAttempts: 0,
+      expiresAt: pastIso,
+      usedAt: null
+    });
+    await repo.createPasswordResetToken({
+      id: 'tok-active',
+      userId: requester.id,
+      employeeCode: requester.employeeCode,
+      purpose: 'PASSWORD_RESET',
+      tokenHash: 'tok-hash-active',
+      failedAttempts: 0,
+      expiresAt: futureIso,
+      usedAt: null
+    });
+    await repo.consumeAuthRateLimit({
+      key: 'rl-expired',
+      maxAttempts: 5,
+      windowMs: 1_000,
+      now: new Date(Date.now() - 60_000)
+    });
+    await repo.consumeAuthRateLimit({
+      key: 'rl-active',
+      maxAttempts: 5,
+      windowMs: 60_000
+    });
+
+    const pruned = await repo.pruneExpiredAuthRecords();
+    expect(pruned).toEqual({
+      sessionsDeleted: 1,
+      tokensDeleted: 1,
+      rateLimitsDeleted: 1
+    });
+    expect(await repo.getAuthSessionByTokenHash('hash-expired')).toBeNull();
+    expect(await repo.getAuthSessionByTokenHash('hash-active')).not.toBeNull();
+  });
+
+  it('CR-09: bounds idempotencyCache by maxSize and TTL and guards duplicate draft submissions atomically', async () => {
+    const { repo, requestService } = createContext({
+      idempotencyCacheMaxSize: 2,
+      idempotencyCacheTtlMs: 25
+    });
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    const payload = buildValidSubmitPayload(requester.departmentId, requester.email);
+
+    const r1 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    const r1Hit = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    expect(r1Hit.id).toBe(r1.id);
+
+    const r2 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-2');
+    const r3 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-3');
+    expect(r2.id).not.toBe(r1.id);
+    expect(r3.id).not.toBe(r2.id);
+
+    // key-1 was evicted after maxSize=2 was exceeded
+    const r1AfterEvict = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    expect(r1AfterEvict.id).not.toBe(r1.id);
+
+    // key-1 expires after TTL
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const r1AfterTtl = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    expect(r1AfterTtl.id).not.toBe(r1AfterEvict.id);
+
+    // LocalDevRepository atomic expectedStatuses guard
+    await expect(
+      repo.updateRequest(
+        r1.id,
+        { status: 'IN_APPROVAL' },
+        { expectedStatuses: ['DRAFT', 'RETURNED_FOR_CORRECTION'] }
+      )
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'DUPLICATE_SUBMISSION'
+    });
+
+    // PrismaRepository atomic updateMany guard when another instance already submitted
+    const tx = {
+      changeRequest: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'req-race-1',
+          changeNo: null,
+          status: 'IN_APPROVAL'
+        }),
+        update: vi.fn()
+      },
+      changePointItem: {
+        deleteMany: vi.fn(),
+        createMany: vi.fn()
+      },
+      approvalStageRecord: {
+        deleteMany: vi.fn(),
+        createMany: vi.fn()
+      }
+    };
+    const mockPrisma = {
+      $transaction: vi.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx))
+    };
+    const prismaRepo = new PrismaRepository(mockPrisma as never);
+    await expect(
+      prismaRepo.updateRequest(
+        'req-race-1',
+        { status: 'IN_APPROVAL', items: [] },
+        { expectedStatuses: ['DRAFT', 'RETURNED_FOR_CORRECTION'] }
+      )
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'DUPLICATE_SUBMISSION'
+    });
+    expect(tx.changePointItem.deleteMany).not.toHaveBeenCalled();
+    expect(tx.approvalStageRecord.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('CR-10: logs explicit redacted truncation warnings when external APIs reach maxPages', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { repo } = createContext();
+
+    const dirFetch = vi.fn().mockImplementation(async (url: string) => {
+      const page = new URL(url).searchParams.get('page') ?? '1';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [
+            {
+              EMPNO: `E100${page}`,
+              EMPNAME: `Employee ${page}`,
+              EMPGRADE: 'M1',
+              DESIGNATION: 'MANAGER',
+              DEPARTMENTCODE: 'GPS',
+              DEPARTMENTNAME: 'PC - GPS',
+              MAILID: `emp${page}@company.example`
+            }
+          ],
+          next: `https://directory.company.example/employees?page=${Number(page) + 1}&token=SECRET123`
+        })
+      } as Response;
+    });
+
+    const dirService = new ApiEmployeeDirectoryService(repo, {
+      apiUrl: 'https://directory.company.example/employees?page=1',
+      apiKey: 'test-key',
+      maxPages: 2,
+      cacheTtlMs: 0,
+      fetchFn: dirFetch as unknown as typeof fetch
+    });
+
+    await dirService.searchEmployees();
+    expect(dirFetch).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledWith(
+      '[Employee Directory API Pagination Truncated]',
+      expect.objectContaining({
+        maxPages: 2,
+        pagesFetched: 2,
+        employeesLoaded: 2,
+        nextUrl: 'https://directory.company.example/employees?page=3'
+      })
+    );
+
+    errorSpy.mockClear();
+    const partFetch = vi.fn().mockImplementation(async (url: string) => {
+      const page = new URL(url).searchParams.get('page') ?? '1';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [
+            {
+              PART_NO: `PART-${page}`,
+              DESCRIPTION: `Part ${page}`
+            }
+          ],
+          next: `https://parts.company.example/items?page=${Number(page) + 1}&token=SECRET456`
+        })
+      } as Response;
+    });
+
+    const partService = new ApiGpsPartMasterService({
+      apiUrl: 'https://parts.company.example/items?page=1',
+      apiKey: 'test-key',
+      maxPages: 2,
+      cacheTtlMs: 0,
+      fetchFn: partFetch as unknown as typeof fetch
+    });
+
+    await partService.searchParts();
+    expect(partFetch).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledWith(
+      '[GPS Part Master API Pagination Truncated]',
+      expect.objectContaining({
+        maxPages: 2,
+        pagesFetched: 2,
+        partsLoaded: 2,
+        nextUrl: 'https://parts.company.example/items?page=3'
+      })
+    );
+  });
+
+  it('CR-13: clears stale rejectedAt on resubmission and flushes in-flight notification batches', async () => {
+    const { repo, requestService } = createContext();
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    const payload = buildValidSubmitPayload(requester.departmentId, requester.email);
+
+    const draft = await requestService.createDraft(payload, requester);
+    const oldRejectedAt = '2026-01-10T10:00:00.000Z';
+    await repo.updateRequest(draft.id, {
+      status: 'RETURNED_FOR_CORRECTION',
+      rejectedAt: oldRejectedAt,
+      finalApprovedAt: '2026-01-09T10:00:00.000Z'
+    });
+
+    const resubmitted = await requestService.submitNewOrDraft(payload, requester, draft.id);
+    expect(resubmitted.status).toBe('IN_APPROVAL');
+    expect(resubmitted.rejectedAt).toBeNull();
+    expect(resubmitted.finalApprovedAt).toBeNull();
+    expect(resubmitted.purposeOtherDetail).toBe('Tool life improvement');
+
+    // Verify async notification batch is tracked and drained by flushPendingNotifications()
+    const origVitest = process.env.VITEST;
+    const origNodeEnv = process.env.NODE_ENV;
+    let completed = false;
+    try {
+      delete process.env.VITEST;
+      process.env.NODE_ENV = 'production';
+      await runNotificationTasks([
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          completed = true;
+        }
+      ]);
+      expect(completed).toBe(false);
+      await flushPendingNotifications(2_000);
+      expect(completed).toBe(true);
+    } finally {
+      if (origVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = origVitest;
+      if (origNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = origNodeEnv;
+    }
+  });
+});

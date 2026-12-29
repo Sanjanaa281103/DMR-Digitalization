@@ -571,6 +571,33 @@ export const SpecificationChangeFields: React.FC<SpecificationChangeFieldsProps>
           {fieldErrors['purpose'] && (
             <p className="text-xs text-red-700 mt-1">{fieldErrors['purpose']}</p>
           )}
+          {values.purpose.trim() === 'Other' && (
+            <div className="mt-2.5">
+              <label
+                htmlFor="field-purpose-other-detail"
+                className="block text-[11px] font-semibold text-[#0f2b5c] mb-1"
+              >
+                Specify Other Purpose
+              </label>
+              <input
+                id="field-purpose-other-detail"
+                type="text"
+                autoComplete="off"
+                maxLength={300}
+                value={values.purposeOtherDetail ?? ''}
+                onChange={(e) => onChange({ purposeOtherDetail: e.target.value })}
+                placeholder="Enter details for Other purpose"
+                className={`${inputBaseClasses} ${
+                  fieldErrors['purposeOtherDetail']
+                    ? 'border-red-500 bg-red-50'
+                    : 'border-slate-300 bg-white'
+                }`}
+              />
+              {fieldErrors['purposeOtherDetail'] && (
+                <p className="text-xs text-red-700 mt-1">{fieldErrors['purposeOtherDetail']}</p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 4. Changing Point * */}

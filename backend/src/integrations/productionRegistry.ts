@@ -70,7 +70,8 @@ export function createProductionIntegrationRegistry(
     apiUrl: currentEnv.DIRECTORY_API_URL,
     apiKey: currentEnv.DIRECTORY_API_KEY,
     timeoutMs: currentEnv.DIRECTORY_API_TIMEOUT_MS,
-    cacheTtlMs: currentEnv.DIRECTORY_CACHE_TTL_MS
+    cacheTtlMs: currentEnv.DIRECTORY_CACHE_TTL_MS,
+    maxPages: currentEnv.DIRECTORY_API_MAX_PAGES
   });
 
   if (currentEnv.NOTIFICATION_ADAPTER !== 'smtp') {
@@ -90,7 +91,8 @@ export function createProductionIntegrationRegistry(
     apiUrl: currentEnv.PART_MASTER_API_URL,
     apiKey: currentEnv.PART_MASTER_API_KEY,
     timeoutMs: currentEnv.PART_MASTER_API_TIMEOUT_MS,
-    cacheTtlMs: currentEnv.PART_MASTER_CACHE_TTL_MS
+    cacheTtlMs: currentEnv.PART_MASTER_CACHE_TTL_MS,
+    maxPages: currentEnv.PART_MASTER_API_MAX_PAGES
   });
 
   return {

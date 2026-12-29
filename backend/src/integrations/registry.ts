@@ -44,7 +44,8 @@ export function createIntegrationRegistry(
           apiUrl: currentEnv.DIRECTORY_API_URL,
           apiKey: currentEnv.DIRECTORY_API_KEY,
           timeoutMs: currentEnv.DIRECTORY_API_TIMEOUT_MS,
-          cacheTtlMs: currentEnv.DIRECTORY_CACHE_TTL_MS
+          cacheTtlMs: currentEnv.DIRECTORY_CACHE_TTL_MS,
+          maxPages: currentEnv.DIRECTORY_API_MAX_PAGES
         })
       : new MockEmployeeDirectoryService(repo);
 
@@ -71,7 +72,8 @@ export function createIntegrationRegistry(
       apiUrl: currentEnv.PART_MASTER_API_URL,
       apiKey: currentEnv.PART_MASTER_API_KEY,
       timeoutMs: currentEnv.PART_MASTER_API_TIMEOUT_MS,
-      cacheTtlMs: currentEnv.PART_MASTER_CACHE_TTL_MS
+      cacheTtlMs: currentEnv.PART_MASTER_CACHE_TTL_MS,
+      maxPages: currentEnv.PART_MASTER_API_MAX_PAGES
     });
   } else {
     const candidate = repo as unknown as Partial<IMockPartStore>;

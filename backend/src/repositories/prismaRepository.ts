@@ -36,12 +36,14 @@ import { AppError } from '../utils/errors';
 import {
   ApprovalStagePatch,
   ApproverEditableRequestInput,
+  AuthRecordPruneResult,
   CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
   RecordPartialStageApprovalInput,
   RequestListFilter,
-  UpdateRequestInput
+  UpdateRequestInput,
+  UpdateRequestOptions
 } from './types';
 
 function mapApprovalMapping(m: any): ApprovalMappingRecord {
@@ -1019,6 +1021,33 @@ export class PrismaRepository implements IDataRepository {
     return Boolean(found);
   }
 
+  async ping(): Promise<void> {
+    await this.prisma.$queryRaw(Prisma.sql`SELECT 1`);
+  }
+
+  async close(): Promise<void> {
+    await this.prisma.$disconnect();
+  }
+
+  async pruneExpiredAuthRecords(now: Date = new Date()): Promise<AuthRecordPruneResult> {
+    const [sessions, tokens, rateLimits] = await Promise.all([
+      this.prisma.authSession.deleteMany({
+        where: { expiresAt: { lte: now } }
+      }),
+      this.prisma.passwordResetToken.deleteMany({
+        where: { expiresAt: { lte: now } }
+      }),
+      this.prisma.authRateLimit.deleteMany({
+        where: { expiresAt: { lte: now } }
+      })
+    ]);
+    return {
+      sessionsDeleted: sessions.count,
+      tokensDeleted: tokens.count,
+      rateLimitsDeleted: rateLimits.count
+    };
+  }
+
   async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
     const andClauses: any[] = [];
     const where: any = {};
@@ -1104,17 +1133,23 @@ export class PrismaRepository implements IDataRepository {
       where.AND = andClauses;
     }
 
+    const useDbPagination =
+      !filter?.assignedApproverId &&
+      (filter?.limit !== undefined || filter?.offset !== undefined);
+
     const rows = await this.prisma.changeRequest.findMany({
       where,
       include: REQUEST_INCLUDE,
-      orderBy: { updatedAt: 'desc' }
+      orderBy: { updatedAt: 'desc' },
+      ...(useDbPagination && filter?.offset !== undefined ? { skip: filter.offset } : {}),
+      ...(useDbPagination && filter?.limit !== undefined ? { take: filter.limit } : {})
     });
 
     const directory = await this.loadApproverDirectory(rows);
     const mapped = rows.map((r) => mapRequest(r, directory));
     if (filter?.assignedApproverId) {
       const targetApproverId = filter.assignedApproverId;
-      return mapped.filter(
+      const inbox = mapped.filter(
         (r) =>
           r.status === 'IN_APPROVAL' &&
           r.approvalStages.some((s) => {
@@ -1129,6 +1164,12 @@ export class PrismaRepository implements IDataRepository {
             return true;
           })
       );
+      if (filter.offset !== undefined || filter.limit !== undefined) {
+        const start = filter.offset ?? 0;
+        const end = filter.limit !== undefined ? start + filter.limit : undefined;
+        return inbox.slice(start, end);
+      }
+      return inbox;
     }
     return mapped;
   }
@@ -1202,8 +1243,111 @@ export class PrismaRepository implements IDataRepository {
     return mapRequest(row, directory);
   }
 
-  async updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord> {
+  async updateRequest(
+    id: string,
+    input: UpdateRequestInput,
+    options?: UpdateRequestOptions
+  ): Promise<ChangeRequestRecord> {
+    const scalarData = {
+      ...(input.changeNo !== undefined ? { changeNo: input.changeNo } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.currentStage !== undefined ? { currentStage: input.currentStage } : {}),
+      ...(input.requestType !== undefined ? { requestType: input.requestType } : {}),
+      ...(input.locationDivision !== undefined ? { locationDivision: input.locationDivision } : {}),
+      ...(input.line !== undefined ? { line: input.line } : {}),
+      ...(input.operation !== undefined ? { operation: input.operation } : {}),
+      ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+      ...(input.purposeOtherDetail !== undefined
+        ? { purposeOtherDetail: input.purposeOtherDetail }
+        : {}),
+      ...(input.changingPoint !== undefined ? { changingPoint: input.changingPoint } : {}),
+      ...(input.requesterDeptId !== undefined ? { requesterDeptId: input.requesterDeptId } : {}),
+      ...(input.requesterDepartmentName !== undefined
+        ? { requesterDepartmentName: input.requesterDepartmentName }
+        : {}),
+      ...(input.requesterPicEmail !== undefined
+        ? { requesterPicEmail: input.requesterPicEmail }
+        : {}),
+      ...(input.rejectionBehavior !== undefined
+        ? { rejectionBehavior: input.rejectionBehavior }
+        : {}),
+      ...(input.submittedAt !== undefined
+        ? { submittedAt: input.submittedAt ? new Date(input.submittedAt) : null }
+        : {}),
+      ...(input.finalApprovedAt !== undefined
+        ? { finalApprovedAt: input.finalApprovedAt ? new Date(input.finalApprovedAt) : null }
+        : {}),
+      ...(input.rejectedAt !== undefined
+        ? { rejectedAt: input.rejectedAt ? new Date(input.rejectedAt) : null }
+        : {})
+    };
+
     const row = await this.prisma.$transaction(async (tx) => {
+      if (options?.expectedStatuses && options.expectedStatuses.length > 0) {
+        const guard = await tx.changeRequest.updateMany({
+          where: {
+            id,
+            status: { in: options.expectedStatuses }
+          },
+          data: scalarData
+        });
+        if (guard.count !== 1) {
+          const existing = await tx.changeRequest.findUnique({
+            where: { id },
+            select: { id: true, changeNo: true, status: true }
+          });
+          if (!existing) {
+            throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+          }
+          throw new AppError(
+            409,
+            `Duplicate submission prevented: request ${existing.changeNo ?? existing.id} is already in status "${existing.status}".`,
+            'DUPLICATE_SUBMISSION'
+          );
+        }
+        if (input.items) {
+          await tx.changePointItem.deleteMany({ where: { requestId: id } });
+          if (input.items.length > 0) {
+            await tx.changePointItem.createMany({
+              data: input.items.map((item) => ({
+                ...item,
+                requestId: id
+              }))
+            });
+          }
+        }
+        if (input.approvalStages) {
+          await tx.approvalStageRecord.deleteMany({ where: { requestId: id } });
+          if (input.approvalStages.length > 0) {
+            await tx.approvalStageRecord.createMany({
+              data: input.approvalStages.map((s) => ({
+                requestId: id,
+                stageNumber: s.stageNumber,
+                stageName: s.stageName,
+                expectedRoleLabel: s.expectedRoleLabel,
+                assignedApproverId: s.assignedApproverId,
+                assignedApproverIds: resolveStageApproverIds(s),
+                approvalPolicy: s.approvalPolicy ?? null,
+                ...(s.stageApprovals !== undefined
+                  ? { stageApprovals: s.stageApprovals as unknown as Prisma.InputJsonValue }
+                  : {}),
+                status: s.status,
+                actedById: s.actedById,
+                actedByEmployeeCode: s.actedByEmployeeCode ?? null,
+                actedByRole: s.actedByRole ?? null,
+                decision: s.decision,
+                comments: s.comments,
+                actedAt: s.actedAt ? new Date(s.actedAt) : null
+              }))
+            });
+          }
+        }
+        return tx.changeRequest.findUniqueOrThrow({
+          where: { id },
+          include: REQUEST_INCLUDE
+        });
+      }
+
       if (input.items) {
         await tx.changePointItem.deleteMany({ where: { requestId: id } });
       }
@@ -1213,37 +1357,7 @@ export class PrismaRepository implements IDataRepository {
       return tx.changeRequest.update({
         where: { id },
         data: {
-          ...(input.changeNo !== undefined ? { changeNo: input.changeNo } : {}),
-          ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(input.currentStage !== undefined ? { currentStage: input.currentStage } : {}),
-          ...(input.requestType !== undefined ? { requestType: input.requestType } : {}),
-          ...(input.locationDivision !== undefined ? { locationDivision: input.locationDivision } : {}),
-          ...(input.line !== undefined ? { line: input.line } : {}),
-          ...(input.operation !== undefined ? { operation: input.operation } : {}),
-          ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
-          ...(input.purposeOtherDetail !== undefined
-            ? { purposeOtherDetail: input.purposeOtherDetail }
-            : {}),
-          ...(input.changingPoint !== undefined ? { changingPoint: input.changingPoint } : {}),
-          ...(input.requesterDeptId !== undefined ? { requesterDeptId: input.requesterDeptId } : {}),
-          ...(input.requesterDepartmentName !== undefined
-            ? { requesterDepartmentName: input.requesterDepartmentName }
-            : {}),
-          ...(input.requesterPicEmail !== undefined
-            ? { requesterPicEmail: input.requesterPicEmail }
-            : {}),
-          ...(input.rejectionBehavior !== undefined
-            ? { rejectionBehavior: input.rejectionBehavior }
-            : {}),
-          ...(input.submittedAt !== undefined
-            ? { submittedAt: input.submittedAt ? new Date(input.submittedAt) : null }
-            : {}),
-          ...(input.finalApprovedAt !== undefined
-            ? { finalApprovedAt: input.finalApprovedAt ? new Date(input.finalApprovedAt) : null }
-            : {}),
-          ...(input.rejectedAt !== undefined
-            ? { rejectedAt: input.rejectedAt ? new Date(input.rejectedAt) : null }
-            : {}),
+          ...scalarData,
           ...(input.items ? { items: { create: input.items } } : {}),
           ...(input.approvalStages
             ? {

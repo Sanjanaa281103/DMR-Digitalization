@@ -42,12 +42,14 @@ import {
 import {
   ApprovalStagePatch,
   ApproverEditableRequestInput,
+  AuthRecordPruneResult,
   CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
   RecordPartialStageApprovalInput,
   RequestListFilter,
-  UpdateRequestInput
+  UpdateRequestInput,
+  UpdateRequestOptions
 } from './types';
 
 interface LocalDbState {
@@ -1266,6 +1268,45 @@ export class LocalDevRepository implements IDataRepository {
       });
   }
 
+  async ping(): Promise<void> {
+    return;
+  }
+
+  async close(): Promise<void> {
+    return;
+  }
+
+  async pruneExpiredAuthRecords(now: Date = new Date()): Promise<AuthRecordPruneResult> {
+    const nowMs = now.getTime();
+    const beforeSessions = this.state.authSessions.length;
+    this.state.authSessions = this.state.authSessions.filter(
+      (s) => new Date(s.expiresAt).getTime() > nowMs
+    );
+    const sessionsDeleted = beforeSessions - this.state.authSessions.length;
+
+    const beforeTokens = this.state.passwordResetTokens.length;
+    this.state.passwordResetTokens = this.state.passwordResetTokens.filter(
+      (t) => new Date(t.expiresAt).getTime() > nowMs
+    );
+    const tokensDeleted = beforeTokens - this.state.passwordResetTokens.length;
+
+    let rateLimitsDeleted = 0;
+    if (this.state.rateLimits) {
+      for (const [key, entry] of Object.entries(this.state.rateLimits)) {
+        if (new Date(entry.expiresAt).getTime() <= nowMs) {
+          delete this.state.rateLimits[key];
+          rateLimitsDeleted += 1;
+        }
+      }
+    }
+
+    if (sessionsDeleted > 0 || tokensDeleted > 0 || rateLimitsDeleted > 0) {
+      this.flush();
+    }
+
+    return { sessionsDeleted, tokensDeleted, rateLimitsDeleted };
+  }
+
   async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
     let list = this.state.requests.slice();
     if (filter?.requesterId) {
@@ -1337,9 +1378,15 @@ export class LocalDevRepository implements IDataRepository {
         return true;
       });
     }
-    return list
+    const sorted = list
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((r) => this.hydrateRequest(r));
+    if (filter?.offset !== undefined || filter?.limit !== undefined) {
+      const start = filter.offset ?? 0;
+      const end = filter.limit !== undefined ? start + filter.limit : undefined;
+      return sorted.slice(start, end);
+    }
+    return sorted;
   }
 
   async getRequestById(id: string): Promise<ChangeRequestRecord | null> {
@@ -1397,10 +1444,25 @@ export class LocalDevRepository implements IDataRepository {
     return this.hydrateRequest(created);
   }
 
-  async updateRequest(id: string, input: UpdateRequestInput): Promise<ChangeRequestRecord> {
+  async updateRequest(
+    id: string,
+    input: UpdateRequestInput,
+    options?: UpdateRequestOptions
+  ): Promise<ChangeRequestRecord> {
     const existing = this.state.requests.find((r) => r.id === id);
     if (!existing) {
-      throw new Error(`Request not found: ${id}`);
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    if (
+      options?.expectedStatuses &&
+      options.expectedStatuses.length > 0 &&
+      !options.expectedStatuses.includes(existing.status)
+    ) {
+      throw new AppError(
+        409,
+        `Duplicate submission prevented: request ${existing.changeNo ?? existing.id} is already in status "${existing.status}".`,
+        'DUPLICATE_SUBMISSION'
+      );
     }
     const now = new Date().toISOString();
     if (input.changeNo !== undefined) existing.changeNo = input.changeNo;

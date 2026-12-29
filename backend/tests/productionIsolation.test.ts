@@ -406,6 +406,7 @@ describe('Phase 3 Production Isolation & Fail-Closed Configuration', () => {
         expect(healthRes.statusCode).toBe(200);
         expect(healthRes.body).toEqual({
           status: 'ok',
+          database: 'ok',
           dataStore: 'prisma',
           authMode: 'password'
         });

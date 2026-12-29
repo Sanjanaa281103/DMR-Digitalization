@@ -293,6 +293,7 @@ export const RequestDetailPage: React.FC = () => {
       line: request.line ?? '',
       operation: request.operation ?? '',
       purpose: request.purpose ?? '',
+      purposeOtherDetail: request.purposeOtherDetail ?? '',
       changingPoint: request.changingPoint ?? ''
     });
     setEditRows(
@@ -341,7 +342,9 @@ export const RequestDetailPage: React.FC = () => {
           operation: editFields.operation,
           purpose: editFields.purpose,
           purposeOtherDetail:
-            editFields.purpose === 'Other' ? request.purposeOtherDetail ?? null : null,
+            editFields.purpose.trim() === 'Other'
+              ? editFields.purposeOtherDetail?.trim() || null
+              : null,
           changingPoint: editFields.changingPoint,
           items: editRows.map((r) => ({
             gpsPartNumber: r.gpsPartNumber,

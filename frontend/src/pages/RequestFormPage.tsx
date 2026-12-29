@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -36,7 +36,13 @@ import {
   normalizeDropdownKey
 } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
-import { withTestStageApprover } from '../utils/testStageApprover';
+import {
+  ENABLE_TEST_STAGE_APPROVER_23790,
+  findRealTestStageApprover,
+  normalizeEmployeeIdForMatch,
+  TEST_STAGE_APPROVER_EMPLOYEE_ID,
+  withResolvedTestStageApprover
+} from '../utils/testStageApprover';
 
 type StageApproverSlotKey = '1' | '2' | '3_TL' | '3_GL' | '4' | '5';
 
@@ -55,8 +61,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-1-approver',
     key: '1',
     stageLabel: 'Stage 1',
-    roleTitle: "Requester's Department Manager",
-    ariaLabel: "Stage 1 – Requester's Department Manager approver",
+    roleTitle: 'User Manager Approval',
+    ariaLabel: 'Stage 1 – User Manager Approval',
     placeholder: 'Search name or ID...',
     required: true,
     badgeText: 'Required'
@@ -65,8 +71,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-2-approver',
     key: '2',
     stageLabel: 'Stage 2',
-    roleTitle: "Requester's Department HOD",
-    ariaLabel: "Stage 2 – Requester's Department HOD approver",
+    roleTitle: 'User HOD Approval',
+    ariaLabel: 'Stage 2 – User HOD Approval',
     placeholder: 'Search name or ID...',
     required: false
   },
@@ -74,8 +80,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-3-tl-approver',
     key: '3_TL',
     stageLabel: 'Stage 3A',
-    roleTitle: 'GPS TL',
-    ariaLabel: 'Stage 3A – GPS TL approver',
+    roleTitle: 'GPS TL Approval',
+    ariaLabel: 'Stage 3A – GPS TL Approval',
     placeholder: 'Search GPS TL or ID...',
     required: false,
     badgeText: 'Dual'
@@ -84,8 +90,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-3-gl-approver',
     key: '3_GL',
     stageLabel: 'Stage 3B',
-    roleTitle: 'GPS GL',
-    ariaLabel: 'Stage 3B – GPS GL approver',
+    roleTitle: 'GPS GL Approval',
+    ariaLabel: 'Stage 3B – GPS GL Approval',
     placeholder: 'Search GPS GL or ID...',
     required: false,
     badgeText: 'Dual'
@@ -94,8 +100,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-4-approver',
     key: '4',
     stageLabel: 'Stage 4',
-    roleTitle: 'GPS Deputy Manager (DM)',
-    ariaLabel: 'Stage 4 – GPS Deputy Manager (DM) approver',
+    roleTitle: 'GPS Deputy Manager (DM) Approval',
+    ariaLabel: 'Stage 4 – GPS Deputy Manager (DM) Approval',
     placeholder: 'Search name or ID...',
     required: false
   },
@@ -103,8 +109,8 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
     id: 'stage-5-approver',
     key: '5',
     stageLabel: 'Stage 5',
-    roleTitle: 'GPS Manager/HOD',
-    ariaLabel: 'Stage 5 – GPS Manager/HOD approver',
+    roleTitle: 'GPS Manager/HOD Approval',
+    ariaLabel: 'Stage 5 – GPS Manager/HOD Approval',
     placeholder: 'Search name or ID...',
     required: false,
     badgeText: 'Final',
@@ -159,7 +165,16 @@ export const RequestFormPage: React.FC = () => {
     '4': [],
     '5': []
   });
-  const [loadingEmployees, setLoadingEmployees] = useState(false);
+  const [loadingDeptEmployees, setLoadingDeptEmployees] = useState(false);
+  const [loadingGlobalEmployees, setLoadingGlobalEmployees] = useState(false);
+  const [resolvedTestApprover, setResolvedTestApprover] =
+    useState<DirectoryEmployeeOption | null>(null);
+  const [testApproverAdapter, setTestApproverAdapter] = useState<string>('');
+  const [testApproverStatus, setTestApproverStatus] = useState<
+    'idle' | 'loading' | 'found' | 'not_found' | 'error'
+  >(ENABLE_TEST_STAGE_APPROVER_23790 ? 'loading' : 'idle');
+  const loadingEmployees =
+    loadingDeptEmployees || loadingGlobalEmployees || testApproverStatus === 'loading';
   const [stageApprovers, setStageApprovers] = useState<
     Record<'1' | '2' | '3_TL' | '3_GL' | '4' | '5', string>
   >({
@@ -177,6 +192,7 @@ export const RequestFormPage: React.FC = () => {
   const [line, setLine] = useState<string>('');
   const [operation, setOperation] = useState<string>('');
   const [purpose, setPurpose] = useState<string>('');
+  const [purposeOtherDetail, setPurposeOtherDetail] = useState<string>('');
   const [changingPoint, setChangingPoint] = useState<string>('');
 
   // Final Section: Automatically populated from authenticated employee profile
@@ -225,6 +241,7 @@ export const RequestFormPage: React.FC = () => {
       setLine('');
       setOperation('');
       setPurpose('');
+      setPurposeOtherDetail('');
       setChangingPoint('');
       setRequesterDeptId(deptId);
       setRequesterPicEmail(email);
@@ -245,52 +262,127 @@ export const RequestFormPage: React.FC = () => {
     loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
   );
 
+  // Temporary testing lookup: fetch real employee record for 23790 from configured Employee Directory API
+  useEffect(() => {
+    if (!ENABLE_TEST_STAGE_APPROVER_23790) {
+      setResolvedTestApprover(null);
+      setTestApproverStatus('idle');
+      return;
+    }
+    let active = true;
+    setTestApproverStatus('loading');
+    getCachedEmployees({ query: TEST_STAGE_APPROVER_EMPLOYEE_ID })
+      .then((res) => {
+        if (!active) return;
+        setTestApproverAdapter(res.adapter || '');
+        const matched = findRealTestStageApprover(res.employees);
+        setResolvedTestApprover(matched);
+        setTestApproverStatus(matched ? 'found' : 'not_found');
+      })
+      .catch(() => {
+        if (!active) return;
+        setResolvedTestApprover(null);
+        setTestApproverStatus('error');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Department-scoped approver options (Stages 1 & 2 refresh when requesterDeptId changes)
   useEffect(() => {
     let active = true;
-    setLoadingEmployees(true);
+    setLoadingDeptEmployees(true);
     const effectiveDeptId = requesterDeptId || currentUser?.departmentId?.trim() || '';
     const emptyList = Promise.resolve({ adapter: '', employees: [] as DirectoryEmployeeOption[] });
 
     Promise.all([
       effectiveDeptId ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId }) : emptyList,
-      effectiveDeptId ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId }) : emptyList,
-      getCachedEmployees({ stage: 3, role: 'TL' }),
-      getCachedEmployees({ stage: 3, role: 'GL' }),
-      getCachedEmployees({ stage: 4 }),
-      getCachedEmployees({ stage: 5 })
+      effectiveDeptId ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId }) : emptyList
     ])
-      .then(([s1, s2, s3Tl, s3Gl, s4, s5]) => {
+      .then(([s1, s2]) => {
         if (active) {
-          setStageEmployees({
-            '1': withTestStageApprover(s1.employees),
-            '2': withTestStageApprover(s2.employees),
-            '3_TL': withTestStageApprover(s3Tl.employees),
-            '3_GL': withTestStageApprover(s3Gl.employees),
-            '4': withTestStageApprover(s4.employees),
-            '5': withTestStageApprover(s5.employees)
-          });
+          setStageEmployees((prev) => ({
+            ...prev,
+            '1': s1.employees,
+            '2': s2.employees
+          }));
         }
       })
       .catch(() => {
         if (active) {
-          setStageEmployees({
-            '1': withTestStageApprover([]),
-            '2': withTestStageApprover([]),
-            '3_TL': withTestStageApprover([]),
-            '3_GL': withTestStageApprover([]),
-            '4': withTestStageApprover([]),
-            '5': withTestStageApprover([])
-          });
+          setStageEmployees((prev) => ({
+            ...prev,
+            '1': [],
+            '2': []
+          }));
         }
       })
       .finally(() => {
-        if (active) setLoadingEmployees(false);
+        if (active) setLoadingDeptEmployees(false);
       });
 
     return () => {
       active = false;
     };
   }, [requesterDeptId, currentUser?.departmentId]);
+
+  // Department-independent GPS approver options (Stages 3A, 3B, 4, and 5 load once)
+  useEffect(() => {
+    let active = true;
+    setLoadingGlobalEmployees(true);
+
+    Promise.all([
+      getCachedEmployees({ stage: 3, role: 'TL' }),
+      getCachedEmployees({ stage: 3, role: 'GL' }),
+      getCachedEmployees({ stage: 4 }),
+      getCachedEmployees({ stage: 5 })
+    ])
+      .then(([s3Tl, s3Gl, s4, s5]) => {
+        if (active) {
+          setStageEmployees((prev) => ({
+            ...prev,
+            '3_TL': s3Tl.employees,
+            '3_GL': s3Gl.employees,
+            '4': s4.employees,
+            '5': s5.employees
+          }));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setStageEmployees((prev) => ({
+            ...prev,
+            '3_TL': [],
+            '3_GL': [],
+            '4': [],
+            '5': []
+          }));
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingGlobalEmployees(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveStageEmployees = useMemo<
+    Record<StageApproverSlotKey, DirectoryEmployeeOption[]>
+  >(
+    () => ({
+      '1': withResolvedTestStageApprover(stageEmployees['1'], resolvedTestApprover),
+      '2': withResolvedTestStageApprover(stageEmployees['2'], resolvedTestApprover),
+      '3_TL': withResolvedTestStageApprover(stageEmployees['3_TL'], resolvedTestApprover),
+      '3_GL': withResolvedTestStageApprover(stageEmployees['3_GL'], resolvedTestApprover),
+      '4': withResolvedTestStageApprover(stageEmployees['4'], resolvedTestApprover),
+      '5': withResolvedTestStageApprover(stageEmployees['5'], resolvedTestApprover)
+    }),
+    [stageEmployees, resolvedTestApprover]
+  );
 
   useEffect(() => {
     let active = true;
@@ -327,6 +419,7 @@ export const RequestFormPage: React.FC = () => {
           setLine(r.line ?? '');
           setOperation(r.operation ?? '');
           setPurpose(r.purpose ?? '');
+          setPurposeOtherDetail(r.purposeOtherDetail ?? '');
           setChangingPoint(r.changingPoint ?? '');
           setRequesterDeptId(authDeptId);
           setRequesterPicEmail(authEmail);
@@ -411,7 +504,8 @@ export const RequestFormPage: React.FC = () => {
       line: line || null,
       operation: operation || null,
       purpose: purpose || null,
-      purposeOtherDetail: null,
+      purposeOtherDetail:
+        purpose.trim() === 'Other' ? purposeOtherDetail.trim() || null : null,
       changingPoint: changingPoint || null,
       requesterDeptId,
       requesterPicEmail,
@@ -763,6 +857,7 @@ export const RequestFormPage: React.FC = () => {
               line,
               operation,
               purpose,
+              purposeOtherDetail,
               changingPoint
             }}
             onChange={(patch) => {
@@ -773,7 +868,15 @@ export const RequestFormPage: React.FC = () => {
               }
               if (patch.line !== undefined) setLine(patch.line);
               if (patch.operation !== undefined) setOperation(patch.operation);
-              if (patch.purpose !== undefined) setPurpose(patch.purpose);
+              if (patch.purpose !== undefined) {
+                setPurpose(patch.purpose);
+                if (patch.purpose.trim() !== 'Other') {
+                  setPurposeOtherDetail('');
+                }
+              }
+              if (patch.purposeOtherDetail !== undefined) {
+                setPurposeOtherDetail(patch.purposeOtherDetail);
+              }
               if (patch.changingPoint !== undefined) setChangingPoint(patch.changingPoint);
               setDirty(true);
             }}
@@ -936,20 +1039,45 @@ export const RequestFormPage: React.FC = () => {
                     Search by Employee Name or ID (Stage 1 required; both Stage 3A GPS TL and Stage 3B GPS GL must approve before Stage 4).
                   </span>
                 </div>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-stretch">
+                {import.meta.env.DEV &&
+                  ENABLE_TEST_STAGE_APPROVER_23790 &&
+                  (testApproverStatus === 'not_found' || testApproverStatus === 'error') && (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        {testApproverStatus === 'error'
+                          ? `Unable to look up test employee ${TEST_STAGE_APPROVER_EMPLOYEE_ID} from the configured Employee Directory API. No dummy employee details are shown.`
+                          : `Employee ${TEST_STAGE_APPROVER_EMPLOYEE_ID} was not returned by the configured Employee Directory source${
+                              testApproverAdapter ? ` (${testApproverAdapter})` : ''
+                            }. No dummy employee details are shown.`}
+                      </span>
+                    </div>
+                  )}
+                <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 lg:flex lg:flex-nowrap lg:overflow-x-auto lg:gap-2.5 lg:pb-1.5 items-stretch">
                   {APPROVAL_STAGE_CARDS.map((item) => {
                     const errMsg = fieldErrors[`stageApprovers.${item.key}`];
+                    const optionsForStage = effectiveStageEmployees[item.key];
+                    const selectedCode = stageApprovers[item.key];
+                    const selectedOption = selectedCode.trim()
+                      ? optionsForStage.find(
+                          (emp) =>
+                            normalizeEmployeeIdForMatch(emp.employeeCode) ===
+                            normalizeEmployeeIdForMatch(selectedCode)
+                        )
+                      : undefined;
                     return (
                       <li
                         key={item.key}
-                        className={`h-full bg-white rounded-xl border border-blue-200/90 border-t-2 p-3.5 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-2.5 ${
+                        className={`h-full min-w-0 lg:flex-1 lg:min-w-[180px] bg-white rounded-xl border border-blue-200/90 border-t-2 p-3 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-2 ${
                           errMsg ? 'border-red-300 border-t-red-500' : 'border-t-[#185fa8]'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2 min-h-[2.25rem]">
-                          <div className="text-xs font-bold leading-snug text-[#0b1f44]">
-                            <span className="text-[#185fa8]">{item.stageLabel}</span>{' '}
-                            <span className="text-slate-400 font-normal">&ndash;</span>{' '}
+                        <div className="flex items-start justify-between gap-1.5 min-h-[2.45rem]">
+                          <div className="text-[11px] font-bold leading-snug text-[#0b1f44]">
+                            <span className="text-[#185fa8] block">{item.stageLabel}</span>
                             <span>{item.roleTitle}</span>
                             {item.required && (
                               <span className="text-red-600 font-bold ml-0.5">*</span>
@@ -957,7 +1085,7 @@ export const RequestFormPage: React.FC = () => {
                           </div>
                           {item.badgeText && (
                             <span
-                              className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                              className={`shrink-0 text-[9.5px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
                                 item.required || item.isFinal
                                   ? 'bg-blue-50 text-[#185fa8] border-blue-200'
                                   : 'bg-slate-50 text-slate-600 border-slate-200'
@@ -971,8 +1099,8 @@ export const RequestFormPage: React.FC = () => {
                           <EmployeeApproverCombobox
                             id={item.id}
                             ariaLabel={item.ariaLabel}
-                            value={stageApprovers[item.key]}
-                            employees={stageEmployees[item.key]}
+                            value={selectedCode}
+                            employees={optionsForStage}
                             loadingEmployees={loadingEmployees}
                             disabled={isReadOnlyLocked}
                             allowClear={!item.required}
@@ -999,6 +1127,12 @@ export const RequestFormPage: React.FC = () => {
                               }
                             }}
                           />
+                          <div
+                            className="min-h-[0.95rem] text-[10px] text-slate-500 truncate"
+                            title={selectedOption?.email ?? ''}
+                          >
+                            {selectedOption?.email ?? ''}
+                          </div>
                           {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                         </div>
                       </li>

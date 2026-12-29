@@ -229,19 +229,75 @@ export function canUserViewRequest(
   return false;
 }
 
+const DEFAULT_IDEMPOTENCY_CACHE_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_IDEMPOTENCY_CACHE_MAX_SIZE = 500;
+
+export interface RequestServiceOptions {
+  idempotencyCacheTtlMs?: number;
+  idempotencyCacheMaxSize?: number;
+}
+
+interface CachedIdempotencyEntry {
+  value: ChangeRequestRecord;
+  expiresAt: number;
+}
+
 export class RequestService {
   private readonly changeNoService: ChangeNoService;
   private readonly auditService: AuditService;
   private readonly inFlightDraftSubmits = new Set<string>();
   private readonly inFlightIdempotencySubmissions = new Map<string, Promise<ChangeRequestRecord>>();
-  private readonly idempotencyCache = new Map<string, ChangeRequestRecord>();
+  private readonly idempotencyCache = new Map<string, CachedIdempotencyEntry>();
+  private readonly idempotencyCacheTtlMs: number;
+  private readonly idempotencyCacheMaxSize: number;
 
   constructor(
     private readonly repo: IDataRepository,
-    private readonly integrations: IntegrationRegistry
+    private readonly integrations: IntegrationRegistry,
+    options?: RequestServiceOptions
   ) {
     this.changeNoService = new ChangeNoService(repo);
     this.auditService = new AuditService(repo);
+    this.idempotencyCacheTtlMs =
+      options?.idempotencyCacheTtlMs ?? DEFAULT_IDEMPOTENCY_CACHE_TTL_MS;
+    this.idempotencyCacheMaxSize = Math.max(
+      1,
+      options?.idempotencyCacheMaxSize ?? DEFAULT_IDEMPOTENCY_CACHE_MAX_SIZE
+    );
+  }
+
+  private getCachedIdempotencyResult(key: string): ChangeRequestRecord | null {
+    const entry = this.idempotencyCache.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.idempotencyCache.delete(key);
+      return null;
+    }
+    // Refresh insertion order for LRU-like eviction
+    this.idempotencyCache.delete(key);
+    this.idempotencyCache.set(key, entry);
+    return entry.value;
+  }
+
+  private setCachedIdempotencyResult(key: string, value: ChangeRequestRecord): void {
+    const now = Date.now();
+    for (const [k, entry] of this.idempotencyCache) {
+      if (entry.expiresAt <= now) {
+        this.idempotencyCache.delete(k);
+      }
+    }
+    if (this.idempotencyCache.has(key)) {
+      this.idempotencyCache.delete(key);
+    }
+    while (this.idempotencyCache.size >= this.idempotencyCacheMaxSize) {
+      const oldestKey = this.idempotencyCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.idempotencyCache.delete(oldestKey);
+    }
+    this.idempotencyCache.set(key, {
+      value,
+      expiresAt: now + this.idempotencyCacheTtlMs
+    });
   }
 
   async listRequests(filter?: {
@@ -253,6 +309,8 @@ export class RequestService {
     fromDate?: Date;
     toDate?: Date;
     excludeDrafts?: boolean;
+    limit?: number;
+    offset?: number;
     visibleTo?: {
       userId: string;
       accessibleDeptIds: string[];
@@ -299,6 +357,8 @@ export class RequestService {
       search?: string;
       fromDate?: Date;
       toDate?: Date;
+      limit?: number;
+      offset?: number;
     }
   ): Promise<ChangeRequestRecord[]> {
     const accessibleDeptIds = await this.getAccessibleDepartmentIdsForUser(actor);
@@ -307,6 +367,8 @@ export class RequestService {
       search: filter?.search,
       fromDate: filter?.fromDate,
       toDate: filter?.toDate,
+      limit: filter?.limit,
+      offset: filter?.offset,
       visibleTo: {
         userId: actor.id,
         accessibleDeptIds: Array.from(accessibleDeptIds)
@@ -523,18 +585,23 @@ export class RequestService {
       line: data.line,
       requireSelected: false
     });
-    let deptId = '';
-    let deptName = 'Unassigned (Draft)';
-    if (data.requesterDeptId) {
-      const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
-      if (!dept) {
-        throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
-          requesterDeptId: 'Selected department does not exist.'
-        });
-      }
-      deptId = dept.id;
-      deptName = dept.name;
+    const requestedDeptId = data.requesterDeptId?.trim() || actor.departmentId?.trim() || '';
+    if (!requestedDeptId) {
+      throw new AppError(
+        400,
+        "Requester's Department is required to save a draft.",
+        'VALIDATION_ERROR',
+        { requesterDeptId: "Requester's Department is required." }
+      );
     }
+    const dept = await this.integrations.directory.getDepartmentById(requestedDeptId);
+    if (!dept) {
+      throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
+        requesterDeptId: 'Selected department does not exist.'
+      });
+    }
+    const deptId = dept.id;
+    const deptName = dept.name;
 
     const normalizedItems = data.items.map((item, idx) => ({
       slNo: idx + 1,
@@ -633,18 +700,27 @@ export class RequestService {
       existingDivision: existing.locationDivision,
       existingLine: existing.line
     });
-    let deptName = 'Unassigned (Draft)';
-    let deptId = '';
-    if (data.requesterDeptId) {
-      const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
-      if (!dept) {
-        throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
-          requesterDeptId: 'Selected department does not exist.'
-        });
-      }
-      deptId = dept.id;
-      deptName = dept.name;
+    const requestedDeptId =
+      data.requesterDeptId?.trim() ||
+      existing.requesterDeptId?.trim() ||
+      actor.departmentId?.trim() ||
+      '';
+    if (!requestedDeptId) {
+      throw new AppError(
+        400,
+        "Requester's Department is required to save a draft.",
+        'VALIDATION_ERROR',
+        { requesterDeptId: "Requester's Department is required." }
+      );
     }
+    const dept = await this.integrations.directory.getDepartmentById(requestedDeptId);
+    if (!dept) {
+      throw new AppError(400, 'Invalid requester department.', 'VALIDATION_ERROR', {
+        requesterDeptId: 'Selected department does not exist.'
+      });
+    }
+    const deptId = dept.id;
+    const deptName = dept.name;
 
     const normalizedItems = data.items.map((item, idx) => ({
       slNo: idx + 1,
@@ -894,8 +970,11 @@ export class RequestService {
     const cacheKey = idempotencyKey?.trim()
       ? `${actor.id}:${existingRequestId ?? 'new'}:${idempotencyKey.trim()}`
       : null;
-    if (cacheKey && this.idempotencyCache.has(cacheKey)) {
-      return this.idempotencyCache.get(cacheKey)!;
+    if (cacheKey) {
+      const cached = this.getCachedIdempotencyResult(cacheKey);
+      if (cached) {
+        return cached;
+      }
     }
     if (cacheKey && this.inFlightIdempotencySubmissions.has(cacheKey)) {
       return this.inFlightIdempotencySubmissions.get(cacheKey)!;
@@ -1298,25 +1377,31 @@ export class RequestService {
         }
 
         // Final Change No. is generated only after Stage 3 (GPS Department TL/GL) approval.
-        submitted = await this.repo.updateRequest(existing.id, {
-          changeNo: existing.changeNo ?? null,
-          status: 'IN_APPROVAL',
-          currentStage: 1,
-          requestType: data.requestType ?? null,
-          locationDivision: resolvedDivision,
-          line: resolvedLine,
-          operation: data.operation ?? null,
-          purpose: data.purpose ?? null,
-          purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
-          changingPoint: data.changingPoint,
-          requesterDeptId: dept.id,
-          requesterDepartmentName: dept.name,
-          requesterPicEmail: data.requesterPicEmail,
-          rejectionBehavior: env.REJECTION_BEHAVIOR,
-          submittedAt: nowIso,
-          items: normalizedItems,
-          approvalStages
-        });
+        submitted = await this.repo.updateRequest(
+          existing.id,
+          {
+            changeNo: existing.changeNo ?? null,
+            status: 'IN_APPROVAL',
+            currentStage: 1,
+            requestType: data.requestType ?? null,
+            locationDivision: resolvedDivision,
+            line: resolvedLine,
+            operation: data.operation ?? null,
+            purpose: data.purpose ?? null,
+            purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
+            changingPoint: data.changingPoint,
+            requesterDeptId: dept.id,
+            requesterDepartmentName: dept.name,
+            requesterPicEmail: data.requesterPicEmail,
+            rejectionBehavior: env.REJECTION_BEHAVIOR,
+            submittedAt: nowIso,
+            finalApprovedAt: null,
+            rejectedAt: null,
+            items: normalizedItems,
+            approvalStages
+          },
+          { expectedStatuses: ['DRAFT', 'RETURNED_FOR_CORRECTION'] }
+        );
       } else {
         // Final Change No. is generated only after Stage 3 (GPS Department TL/GL) approval.
         submitted = await this.repo.createRequest({
@@ -1342,7 +1427,7 @@ export class RequestService {
       }
 
       if (cacheKey) {
-        this.idempotencyCache.set(cacheKey, submitted);
+        this.setCachedIdempotencyResult(cacheKey, submitted);
       }
 
       const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;
