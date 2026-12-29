@@ -643,6 +643,72 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     expect(detailSrc).toContain('stage: nextApprovalStage.stageNumber');
   });
 
+  it('wires 6 consistent approval routing cards and testing employee E23790 across all stages without altering backend rules', async () => {
+    const formSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../frontend/src/pages/RequestFormPage.tsx'),
+      'utf8'
+    );
+    const helper = await import('../../frontend/src/utils/testStageApprover');
+
+    // All 6 stage cards appear in exact order with Stage 3A & Stage 3B separated
+    const expectedHeadings = [
+      "stageLabel: 'Stage 1'",
+      'roleTitle: "Requester\'s Department Manager"',
+      "stageLabel: 'Stage 2'",
+      "roleTitle: \"Requester's Department HOD\"",
+      "stageLabel: 'Stage 3A'",
+      "roleTitle: 'GPS TL'",
+      "stageLabel: 'Stage 3B'",
+      "roleTitle: 'GPS GL'",
+      "stageLabel: 'Stage 4'",
+      "roleTitle: 'GPS Deputy Manager (DM)'",
+      "stageLabel: 'Stage 5'",
+      "roleTitle: 'GPS Manager/HOD'"
+    ];
+    let lastPos = -1;
+    for (const marker of expectedHeadings) {
+      const pos = formSrc.indexOf(marker, lastPos + 1);
+      expect(pos, `Missing or out-of-order UI card marker: ${marker}`).toBeGreaterThan(lastPos);
+      lastPos = pos;
+    }
+
+    // All 6 dropdown lists pass through withTestStageApprover
+    expect(formSrc).toContain("'1': withTestStageApprover(s1.employees)");
+    expect(formSrc).toContain("'2': withTestStageApprover(s2.employees)");
+    expect(formSrc).toContain("'3_TL': withTestStageApprover(s3Tl.employees)");
+    expect(formSrc).toContain("'3_GL': withTestStageApprover(s3Gl.employees)");
+    expect(formSrc).toContain("'4': withTestStageApprover(s4.employees)");
+    expect(formSrc).toContain("'5': withTestStageApprover(s5.employees)");
+
+    // Helper preserves existing employees, makes E23790 available across all stages, and avoids duplicates
+    const existing = [
+      {
+        employeeCode: '00101',
+        displayName: 'Bob Dept Mgr',
+        designation: 'MANAGER',
+        departmentCode: '010',
+        departmentName: 'ENGINE ASSEMBLY',
+        email: 'bob@company.example'
+      }
+    ];
+    const enriched = helper.withTestStageApprover(existing);
+    expect(enriched).toHaveLength(2);
+    expect(enriched[0].employeeCode).toBe('00101');
+    expect(enriched[1].employeeCode).toBe('E23790');
+
+    // No duplicate if directory already returned E23790 or 23790
+    expect(helper.withTestStageApprover(enriched)).toHaveLength(2);
+    expect(
+      helper.withTestStageApprover([
+        {
+          ...existing[0],
+          employeeCode: '23790',
+          displayName: 'DEV TESTER'
+        }
+      ])
+    ).toHaveLength(1);
+  });
+
   it('Stage 1 Manager dropdown for Information Systems shows only IS Managers, excludes Finance & Accounts Managers/SVP, AM, DM, and shared-prefix depts', async () => {
     let isDataset: MockDirRow[] = [
       {

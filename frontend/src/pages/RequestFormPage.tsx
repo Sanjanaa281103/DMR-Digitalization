@@ -36,6 +36,89 @@ import {
   normalizeDropdownKey
 } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
+import { withTestStageApprover } from '../utils/testStageApprover';
+
+type StageApproverSlotKey = '1' | '2' | '3_TL' | '3_GL' | '4' | '5';
+
+const APPROVAL_STAGE_CARDS: ReadonlyArray<{
+  id: string;
+  key: StageApproverSlotKey;
+  stageLabel: string;
+  roleTitle: string;
+  ariaLabel: string;
+  placeholder: string;
+  required: boolean;
+  badgeText?: string;
+  isFinal?: boolean;
+}> = [
+  {
+    id: 'stage-1-approver',
+    key: '1',
+    stageLabel: 'Stage 1',
+    roleTitle: "Requester's Department Manager",
+    ariaLabel: "Stage 1 – Requester's Department Manager approver",
+    placeholder: 'Search name or ID...',
+    required: true,
+    badgeText: 'Required'
+  },
+  {
+    id: 'stage-2-approver',
+    key: '2',
+    stageLabel: 'Stage 2',
+    roleTitle: "Requester's Department HOD",
+    ariaLabel: "Stage 2 – Requester's Department HOD approver",
+    placeholder: 'Search name or ID...',
+    required: false
+  },
+  {
+    id: 'stage-3-tl-approver',
+    key: '3_TL',
+    stageLabel: 'Stage 3A',
+    roleTitle: 'GPS TL',
+    ariaLabel: 'Stage 3A – GPS TL approver',
+    placeholder: 'Search GPS TL or ID...',
+    required: false,
+    badgeText: 'Dual'
+  },
+  {
+    id: 'stage-3-gl-approver',
+    key: '3_GL',
+    stageLabel: 'Stage 3B',
+    roleTitle: 'GPS GL',
+    ariaLabel: 'Stage 3B – GPS GL approver',
+    placeholder: 'Search GPS GL or ID...',
+    required: false,
+    badgeText: 'Dual'
+  },
+  {
+    id: 'stage-4-approver',
+    key: '4',
+    stageLabel: 'Stage 4',
+    roleTitle: 'GPS Deputy Manager (DM)',
+    ariaLabel: 'Stage 4 – GPS Deputy Manager (DM) approver',
+    placeholder: 'Search name or ID...',
+    required: false
+  },
+  {
+    id: 'stage-5-approver',
+    key: '5',
+    stageLabel: 'Stage 5',
+    roleTitle: 'GPS Manager/HOD',
+    ariaLabel: 'Stage 5 – GPS Manager/HOD approver',
+    placeholder: 'Search name or ID...',
+    required: false,
+    badgeText: 'Final',
+    isFinal: true
+  }
+];
+
+function normalizeApproverCompareCode(value: string): string {
+  const upper = value.trim().toUpperCase();
+  if (!upper) return '';
+  if (/^\d+$/.test(upper)) return upper.replace(/^0+/, '') || '0';
+  const eMatch = /^E(\d+)$/.exec(upper);
+  return eMatch ? eMatch[1].replace(/^0+/, '') || '0' : upper;
+}
 
 function createEmptyRow(): ChangePointRow {
   return {
@@ -179,18 +262,25 @@ export const RequestFormPage: React.FC = () => {
       .then(([s1, s2, s3Tl, s3Gl, s4, s5]) => {
         if (active) {
           setStageEmployees({
-            '1': s1.employees,
-            '2': s2.employees,
-            '3_TL': s3Tl.employees,
-            '3_GL': s3Gl.employees,
-            '4': s4.employees,
-            '5': s5.employees
+            '1': withTestStageApprover(s1.employees),
+            '2': withTestStageApprover(s2.employees),
+            '3_TL': withTestStageApprover(s3Tl.employees),
+            '3_GL': withTestStageApprover(s3Gl.employees),
+            '4': withTestStageApprover(s4.employees),
+            '5': withTestStageApprover(s5.employees)
           });
         }
       })
       .catch(() => {
         if (active) {
-          setStageEmployees({ '1': [], '2': [], '3_TL': [], '3_GL': [], '4': [], '5': [] });
+          setStageEmployees({
+            '1': withTestStageApprover([]),
+            '2': withTestStageApprover([]),
+            '3_TL': withTestStageApprover([]),
+            '3_GL': withTestStageApprover([]),
+            '4': withTestStageApprover([]),
+            '5': withTestStageApprover([])
+          });
         }
       })
       .finally(() => {
@@ -360,11 +450,16 @@ export const RequestFormPage: React.FC = () => {
     const hasTl = Boolean(stageApprovers['3_TL'].trim());
     const hasGl = Boolean(stageApprovers['3_GL'].trim());
     if (hasTl && !hasGl) {
-      errs['stageApprovers.3_GL'] = 'Select an eligible GPS GL for Stage 3.';
+      errs['stageApprovers.3_GL'] = 'Select an eligible GPS GL for Stage 3B.';
     } else if (!hasTl && hasGl) {
-      errs['stageApprovers.3_TL'] = 'Select an eligible GPS TL for Stage 3.';
-    } else if (hasTl && hasGl && stageApprovers['3_TL'].trim() === stageApprovers['3_GL'].trim()) {
-      errs['stageApprovers.3_GL'] = 'GPS TL and GPS GL must be two different employees.';
+      errs['stageApprovers.3_TL'] = 'Select an eligible GPS TL for Stage 3A.';
+    } else if (
+      hasTl &&
+      hasGl &&
+      normalizeApproverCompareCode(stageApprovers['3_TL']) ===
+        normalizeApproverCompareCode(stageApprovers['3_GL'])
+    ) {
+      errs['stageApprovers.3_GL'] = 'GPS TL (Stage 3A) and GPS GL (Stage 3B) must be two different employees.';
     }
     return errs;
   };
@@ -831,148 +926,93 @@ export const RequestFormPage: React.FC = () => {
             </div>
 
             {selectedDept ? (
-              <div className="p-4 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-3">
+              <div className="p-4 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold flex items-center gap-1.5 text-[#0f2b5c]">
                     <GitBranch className="w-4 h-4 text-[#0d9488]" />
                     Sequential Approval Chain for {selectedDept.name}
                   </div>
                   <span className="text-[11px] text-slate-600">
-                    Search by Employee Name or ID (Stage 1 required; Stage 3 requires both GPS TL &amp; GL).
+                    Search by Employee Name or ID (Stage 1 required; both Stage 3A GPS TL and Stage 3B GPS GL must approve before Stage 4).
                   </span>
                 </div>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-                  {(
-                    [
-                      { step: 1, key: '1' as const, role: "Requester's Dept Manager", required: true },
-                      { step: 2, key: '2' as const, role: "Requester's Dept HOD", required: false },
-                      { step: 3, key: '3_TL' as const, role: 'GPS Dept TL & GL', required: false },
-                      { step: 4, key: '4' as const, role: 'GPS Dept DM', required: false },
-                      { step: 5, key: '5' as const, role: 'GPS Manager/HOD', required: false }
-                    ] as const
-                  ).map((item) => {
-                    if (item.step === 3) {
-                      const errTl = fieldErrors['stageApprovers.3_TL'];
-                      const errGl = fieldErrors['stageApprovers.3_GL'];
-                      return (
-                        <li
-                          key={item.step}
-                          className="bg-white rounded-lg border border-blue-200/80 border-t-2 border-t-[#185fa8] p-2.5 shadow-sm hover:border-blue-300 transition-colors flex flex-col gap-1.5"
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#185fa8]">
-                              Stage 3 (Dual)
-                            </span>
-                          </div>
-                          <div className="text-[11px] font-medium text-slate-600 truncate">
-                            {item.role}
-                          </div>
-                          <div className="space-y-1.5">
-                            <div>
-                              <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                GPS TL
-                              </span>
-                              <EmployeeApproverCombobox
-                                id="stage-3-tl-approver"
-                                ariaLabel="Stage 3 GPS TL approver"
-                                value={stageApprovers['3_TL']}
-                                employees={stageEmployees['3_TL']}
-                                loadingEmployees={loadingEmployees}
-                                disabled={isReadOnlyLocked}
-                                allowClear
-                                hasError={Boolean(errTl)}
-                                placeholder="Search GPS TL..."
-                                onSelect={(code) => {
-                                  setStageApprovers((prev) => ({ ...prev, '3_TL': code }));
-                                  setDirty(true);
-                                  if (fieldErrors['stageApprovers.3_TL']) {
-                                    setFieldErrors((prev) => {
-                                      const next = { ...prev };
-                                      delete next['stageApprovers.3_TL'];
-                                      return next;
-                                    });
-                                  }
-                                }}
-                              />
-                              {errTl && <p className="text-[11px] text-red-700 mt-0.5">{errTl}</p>}
-                            </div>
-                            <div>
-                              <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                                GPS GL
-                              </span>
-                              <EmployeeApproverCombobox
-                                id="stage-3-gl-approver"
-                                ariaLabel="Stage 3 GPS GL approver"
-                                value={stageApprovers['3_GL']}
-                                employees={stageEmployees['3_GL']}
-                                loadingEmployees={loadingEmployees}
-                                disabled={isReadOnlyLocked}
-                                allowClear
-                                hasError={Boolean(errGl)}
-                                placeholder="Search GPS GL..."
-                                onSelect={(code) => {
-                                  setStageApprovers((prev) => ({ ...prev, '3_GL': code }));
-                                  setDirty(true);
-                                  if (fieldErrors['stageApprovers.3_GL']) {
-                                    setFieldErrors((prev) => {
-                                      const next = { ...prev };
-                                      delete next['stageApprovers.3_GL'];
-                                      return next;
-                                    });
-                                  }
-                                }}
-                              />
-                              {errGl && <p className="text-[11px] text-red-700 mt-0.5">{errGl}</p>}
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    }
-
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-stretch">
+                  {APPROVAL_STAGE_CARDS.map((item) => {
                     const errMsg = fieldErrors[`stageApprovers.${item.key}`];
                     return (
                       <li
-                        key={item.step}
-                        className={`bg-white rounded-lg border border-blue-200/80 border-t-2 p-2.5 shadow-sm hover:border-blue-300 transition-colors flex flex-col gap-1.5 ${
-                          item.step === 5 ? 'border-t-emerald-600' : 'border-t-[#185fa8]'
+                        key={item.key}
+                        className={`h-full bg-white rounded-xl border border-blue-200/90 border-t-2 p-3.5 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-2.5 ${
+                          errMsg
+                            ? 'border-red-300 border-t-red-500'
+                            : item.isFinal
+                            ? 'border-t-[#0d9488]'
+                            : 'border-t-[#185fa8]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span
-                            className={`text-[10px] font-bold uppercase tracking-wider ${
-                              item.step === 5 ? 'text-emerald-700' : 'text-[#185fa8]'
-                            }`}
-                          >
-                            Stage {item.step}
-                            {item.required && <span className="text-red-600 ml-0.5">*</span>}
-                          </span>
+                        <div className="flex items-start justify-between gap-2 min-h-[2.25rem]">
+                          <div className="text-xs font-bold leading-snug text-[#0b1f44]">
+                            <span
+                              className={
+                                item.isFinal ? 'text-[#0f766e]' : 'text-[#185fa8]'
+                              }
+                            >
+                              {item.stageLabel}
+                            </span>{' '}
+                            <span className="text-slate-400 font-normal">&ndash;</span>{' '}
+                            <span>{item.roleTitle}</span>
+                            {item.required && (
+                              <span className="text-red-600 font-bold ml-0.5">*</span>
+                            )}
+                          </div>
+                          {item.badgeText && (
+                            <span
+                              className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                                item.isFinal
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : item.required
+                                  ? 'bg-blue-50 text-[#185fa8] border-blue-200'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {item.badgeText}
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[11px] font-medium text-slate-600 truncate">
-                          {item.role}
+                        <div className="mt-auto space-y-1">
+                          <EmployeeApproverCombobox
+                            id={item.id}
+                            ariaLabel={item.ariaLabel}
+                            value={stageApprovers[item.key]}
+                            employees={stageEmployees[item.key]}
+                            loadingEmployees={loadingEmployees}
+                            disabled={isReadOnlyLocked}
+                            allowClear={!item.required}
+                            hasError={Boolean(errMsg)}
+                            placeholder={item.placeholder}
+                            onSelect={(code) => {
+                              setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
+                              setDirty(true);
+                              if (
+                                fieldErrors[`stageApprovers.${item.key}`] ||
+                                ((item.key === '3_TL' || item.key === '3_GL') &&
+                                  (fieldErrors['stageApprovers.3_TL'] ||
+                                    fieldErrors['stageApprovers.3_GL']))
+                              ) {
+                                setFieldErrors((prev) => {
+                                  const next = { ...prev };
+                                  delete next[`stageApprovers.${item.key}`];
+                                  if (item.key === '3_TL' || item.key === '3_GL') {
+                                    delete next['stageApprovers.3_TL'];
+                                    delete next['stageApprovers.3_GL'];
+                                  }
+                                  return next;
+                                });
+                              }
+                            }}
+                          />
+                          {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                         </div>
-                        <EmployeeApproverCombobox
-                          id={`stage-${item.step}-approver`}
-                          ariaLabel={`Stage ${item.step} (${item.role}) approver`}
-                          value={stageApprovers[item.key]}
-                          employees={stageEmployees[item.key]}
-                          loadingEmployees={loadingEmployees}
-                          disabled={isReadOnlyLocked}
-                          allowClear={!item.required}
-                          hasError={Boolean(errMsg)}
-                          placeholder="Search name or ID..."
-                          onSelect={(code) => {
-                            setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
-                            setDirty(true);
-                            if (fieldErrors[`stageApprovers.${item.key}`]) {
-                              setFieldErrors((prev) => {
-                                const next = { ...prev };
-                                delete next[`stageApprovers.${item.key}`];
-                                return next;
-                              });
-                            }
-                          }}
-                        />
-                        {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                       </li>
                     );
                   })}
