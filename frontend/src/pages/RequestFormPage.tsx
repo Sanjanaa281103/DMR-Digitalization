@@ -943,22 +943,12 @@ export const RequestFormPage: React.FC = () => {
                       <li
                         key={item.key}
                         className={`h-full bg-white rounded-xl border border-blue-200/90 border-t-2 p-3.5 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-2.5 ${
-                          errMsg
-                            ? 'border-red-300 border-t-red-500'
-                            : item.isFinal
-                            ? 'border-t-[#0d9488]'
-                            : 'border-t-[#185fa8]'
+                          errMsg ? 'border-red-300 border-t-red-500' : 'border-t-[#185fa8]'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2 min-h-[2.25rem]">
                           <div className="text-xs font-bold leading-snug text-[#0b1f44]">
-                            <span
-                              className={
-                                item.isFinal ? 'text-[#0f766e]' : 'text-[#185fa8]'
-                              }
-                            >
-                              {item.stageLabel}
-                            </span>{' '}
+                            <span className="text-[#185fa8]">{item.stageLabel}</span>{' '}
                             <span className="text-slate-400 font-normal">&ndash;</span>{' '}
                             <span>{item.roleTitle}</span>
                             {item.required && (
@@ -968,9 +958,7 @@ export const RequestFormPage: React.FC = () => {
                           {item.badgeText && (
                             <span
                               className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
-                                item.isFinal
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : item.required
+                                item.required || item.isFinal
                                   ? 'bg-blue-50 text-[#185fa8] border-blue-200'
                                   : 'bg-slate-50 text-slate-600 border-slate-200'
                               }`}
