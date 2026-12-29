@@ -14,6 +14,7 @@ import {
 export { formatDesignationDisplay };
 
 export type ApprovalStageNumber = 1 | 2 | 3 | 4 | 5;
+export type Stage3SubRole = 'TL' | 'GL';
 
 export interface StageCandidateLike {
   employeeCode: string;
@@ -146,7 +147,7 @@ export function isManagerOrSeniorManagerDesignation(designation: string | null |
   );
 }
 
-export function isGpsTlGlDesignation(designation: string | null | undefined): boolean {
+export function isGpsTlDesignation(designation: string | null | undefined): boolean {
   const d = normalizeDesignation(designation);
   if (
     !d ||
@@ -160,12 +161,50 @@ export function isGpsTlGlDesignation(designation: string | null | undefined): bo
   }
   return (
     d === 'OFFICER' ||
+    d === 'GPS DEPT TL' ||
+    d === 'TEAM LEADER' ||
+    (/\bTL\b/.test(d) && !/\bGL\b/.test(d))
+  );
+}
+
+export function isGpsGlDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (
+    !d ||
+    isAssistantManagerDesignation(d) ||
+    isDeputyManagerDesignation(d) ||
+    isManagerOrSeniorManagerDesignation(d) ||
+    isStrictHodDesignation(d) ||
+    d === 'EXECUTIVE'
+  ) {
+    return false;
+  }
+  return (
     d === 'SENIOR ENGINEER' ||
     d === 'SR ENGINEER' ||
     d === 'SR. ENGINEER' ||
-    d === 'GPS DEPT TL / GL' ||
-    d === 'TEAM LEADER' ||
+    d === 'GPS DEPT GL' ||
     d === 'GROUP LEADER' ||
+    (/\bGL\b/.test(d) && !/\bTL\b/.test(d))
+  );
+}
+
+export function isGpsTlGlDesignation(designation: string | null | undefined): boolean {
+  const d = normalizeDesignation(designation);
+  if (
+    !d ||
+    isAssistantManagerDesignation(d) ||
+    isDeputyManagerDesignation(d) ||
+    isManagerOrSeniorManagerDesignation(d) ||
+    isStrictHodDesignation(d) ||
+    d === 'EXECUTIVE'
+  ) {
+    return false;
+  }
+  return (
+    isGpsTlDesignation(d) ||
+    isGpsGlDesignation(d) ||
+    d === 'GPS DEPT TL / GL' ||
     d.includes('TL/GL') ||
     /\bTL\b/.test(d) ||
     /\bGL\b/.test(d)
@@ -199,6 +238,7 @@ function matchesDepartment(
 
 export interface StageEligibilityContext {
   stageNumber: ApprovalStageNumber;
+  stage3Role?: Stage3SubRole;
   requesterDepartment?: DepartmentRecord | null;
   allEmployees: StageCandidateLike[];
   gpsDepartments: DepartmentRecord[];
@@ -369,9 +409,15 @@ export function buildStageEligibilityFilter(
     const inStrictGpsDept = strictGpsDeptCheck(candidate.departmentCode, candidate.departmentName);
 
     if (ctx.stageNumber === 3) {
-      // Stage 3: Strict GPS department TL / GL (OFFICER -> TL, SENIOR ENGINEER -> GL; EXECUTIVE excluded)
+      // Stage 3: Strict GPS department TL & GL (OFFICER -> TL, SENIOR ENGINEER -> GL; EXECUTIVE excluded)
       if (!inStrictGpsDept) {
         return false;
+      }
+      if (ctx.stage3Role === 'TL') {
+        return isGpsTlDesignation(desig) || normalizeDesignation(desig) === 'GPS DEPT TL / GL';
+      }
+      if (ctx.stage3Role === 'GL') {
+        return isGpsGlDesignation(desig) || normalizeDesignation(desig) === 'GPS DEPT TL / GL';
       }
       return isGpsTlGlDesignation(desig);
     }
@@ -445,6 +491,7 @@ export async function resolveStageEligibilityContext(
 export async function assertUserEligibleForStage(params: {
   user: UserWithDepartment;
   stageNumber: ApprovalStageNumber;
+  stage3Role?: Stage3SubRole;
   integrations: Pick<IntegrationRegistry, 'directory'>;
   requesterDepartment?: DepartmentRecord | null;
   allEmployees?: StageCandidateLike[];
@@ -458,6 +505,7 @@ export async function assertUserEligibleForStage(params: {
 
   const ctx: StageEligibilityContext = {
     stageNumber: params.stageNumber,
+    stage3Role: params.stage3Role,
     requesterDepartment: params.requesterDepartment ?? null,
     allEmployees,
     gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
@@ -468,12 +516,16 @@ export async function assertUserEligibleForStage(params: {
   const candidate = candidateFromUser(params.user, allEmployees);
 
   if (!predicate(candidate)) {
+    const roleLabel =
+      params.stageNumber === 3 && params.stage3Role
+        ? `Stage 3 (${params.stage3Role})`
+        : `Stage ${params.stageNumber}`;
     throw new AppError(
       400,
-      `Selected employee "${params.user.displayName}" (${params.user.employeeCode}, ${candidate.designation}) is not eligible for Stage ${params.stageNumber}.`,
+      `Selected employee "${params.user.displayName}" (${params.user.employeeCode}, ${candidate.designation}) is not eligible for ${roleLabel}.`,
       'INELIGIBLE_STAGE_APPROVER',
       {
-        [params.fieldName]: `Select an eligible approver for Stage ${params.stageNumber}.`
+        [params.fieldName]: `Select an eligible approver for ${roleLabel}.`
       }
     );
   }

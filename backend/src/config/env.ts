@@ -13,13 +13,12 @@ const envSchema = z
     DATA_STORE: z.enum(['prisma', 'local-json']).default('local-json'),
     DATABASE_URL: z.string().optional(),
     AUTH_MODE: z.enum(['mock-dev', 'sso-oidc']).default('mock-dev'),
-    DEV_AUTH_SECRET: z.string().optional(),
-    // Development-only initial temporary password for unactivated local/mock employees.
-    // Explicitly required in local .env when AUTH_MODE=mock-dev; never required in SSO mode.
+    // Initial temporary password for unactivated employee credentials when AUTH_MODE=mock-dev.
+    // Never required in SSO mode.
     DEV_TEMP_PASSWORD: z.string().optional(),
     SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
     REJECTION_BEHAVIOR: z.enum(['stop', 'return-for-correction']).default('stop'),
-    STAGE3_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ANY_ONE'),
+    STAGE3_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ALL_REQUIRED'),
     STAGE5_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ANY_ONE'),
     PART_MASTER_ADAPTER: z.enum(['mock', 'api']).default('mock'),
     PART_MASTER_API_URL: z.string().optional(),
@@ -31,7 +30,6 @@ const envSchema = z
     DIRECTORY_API_KEY: z.string().optional(),
     DIRECTORY_API_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
     DIRECTORY_CACHE_TTL_MS: z.coerce.number().int().nonnegative().default(300000),
-    APPROVAL_MAPPING_ADAPTER: z.enum(['mock', 'api']).default('mock'),
     NOTIFICATION_ADAPTER: z.enum(['mock', 'smtp', 'api']).default('mock'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.string().optional(),
@@ -57,23 +55,13 @@ const envSchema = z
     SMTP_TEST_RECIPIENT: z.string().optional()
   })
   .superRefine((data, ctx) => {
-    if (data.AUTH_MODE === 'mock-dev') {
-      if (!data.DEV_AUTH_SECRET?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['DEV_AUTH_SECRET'],
-          message:
-            'DEV_AUTH_SECRET must be explicitly configured in your local .env file when AUTH_MODE=mock-dev (see .env.example).'
-        });
-      }
-      if (!data.DEV_TEMP_PASSWORD?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['DEV_TEMP_PASSWORD'],
-          message:
-            'DEV_TEMP_PASSWORD must be explicitly configured in your local .env file when AUTH_MODE=mock-dev (see .env.example).'
-        });
-      }
+    if (data.AUTH_MODE === 'mock-dev' && !data.DEV_TEMP_PASSWORD?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['DEV_TEMP_PASSWORD'],
+        message:
+          'DEV_TEMP_PASSWORD must be explicitly configured in your local .env file when AUTH_MODE=mock-dev (see .env.example).'
+      });
     }
   });
 

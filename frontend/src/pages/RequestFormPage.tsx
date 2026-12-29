@@ -18,8 +18,23 @@ import { EmployeeApproverCombobox } from '../components/EmployeeApproverCombobox
 import { SpecificationChangeFields } from '../components/SpecificationChangeFields';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../services/apiClient';
-import { getCachedEmployees } from '../services/referenceCatalogCache';
-import { ChangePointRow, ChangeRequest, Department, DirectoryEmployeeOption } from '../types';
+import {
+  createManagedDropdownOption,
+  deleteManagedDropdownOption,
+  getCachedDropdownOptions,
+  getCachedEmployees
+} from '../services/referenceCatalogCache';
+import {
+  ChangePointRow,
+  ChangeRequest,
+  Department,
+  DirectoryEmployeeOption,
+  DropdownOption,
+  LINE_OPTIONS,
+  LOCATION_DIVISIONS,
+  ManagedDropdownFieldKey,
+  normalizeDropdownKey
+} from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
 
 function createEmptyRow(): ChangePointRow {
@@ -44,23 +59,31 @@ export const RequestFormPage: React.FC = () => {
   const isEditingDraft = Boolean(id);
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentUser } = useAuth();
+  const { currentUser, canCreateRequest } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [divisionOptions, setDivisionOptions] = useState<string[]>([...LOCATION_DIVISIONS]);
+  const [lineOptions, setLineOptions] = useState<string[]>([...LINE_OPTIONS]);
+  const [divisionOptionRecords, setDivisionOptionRecords] = useState<DropdownOption[]>([]);
+  const [lineOptionRecords, setLineOptionRecords] = useState<DropdownOption[]>([]);
   const [stageEmployees, setStageEmployees] = useState<
-    Record<'1' | '2' | '3' | '4' | '5', DirectoryEmployeeOption[]>
+    Record<'1' | '2' | '3_TL' | '3_GL' | '4' | '5', DirectoryEmployeeOption[]>
   >({
     '1': [],
     '2': [],
-    '3': [],
+    '3_TL': [],
+    '3_GL': [],
     '4': [],
     '5': []
   });
   const [loadingEmployees, setLoadingEmployees] = useState(false);
-  const [stageApprovers, setStageApprovers] = useState<Record<'1' | '2' | '3' | '4' | '5', string>>({
+  const [stageApprovers, setStageApprovers] = useState<
+    Record<'1' | '2' | '3_TL' | '3_GL' | '4' | '5', string>
+  >({
     '1': '',
     '2': '',
-    '3': '',
+    '3_TL': '',
+    '3_GL': '',
     '4': '',
     '5': ''
   });
@@ -102,10 +125,11 @@ export const RequestFormPage: React.FC = () => {
     });
   }, []);
 
-  const emptyStageApprovers = (): Record<'1' | '2' | '3' | '4' | '5', string> => ({
+  const emptyStageApprovers = (): Record<'1' | '2' | '3_TL' | '3_GL' | '4' | '5', string> => ({
     '1': '',
     '2': '',
-    '3': '',
+    '3_TL': '',
+    '3_GL': '',
     '4': '',
     '5': ''
   });
@@ -147,16 +171,18 @@ export const RequestFormPage: React.FC = () => {
     Promise.all([
       effectiveDeptId ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId }) : emptyList,
       effectiveDeptId ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId }) : emptyList,
-      getCachedEmployees({ stage: 3 }),
+      getCachedEmployees({ stage: 3, role: 'TL' }),
+      getCachedEmployees({ stage: 3, role: 'GL' }),
       getCachedEmployees({ stage: 4 }),
       getCachedEmployees({ stage: 5 })
     ])
-      .then(([s1, s2, s3, s4, s5]) => {
+      .then(([s1, s2, s3Tl, s3Gl, s4, s5]) => {
         if (active) {
           setStageEmployees({
             '1': s1.employees,
             '2': s2.employees,
-            '3': s3.employees,
+            '3_TL': s3Tl.employees,
+            '3_GL': s3Gl.employees,
             '4': s4.employees,
             '5': s5.employees
           });
@@ -164,7 +190,7 @@ export const RequestFormPage: React.FC = () => {
       })
       .catch(() => {
         if (active) {
-          setStageEmployees({ '1': [], '2': [], '3': [], '4': [], '5': [] });
+          setStageEmployees({ '1': [], '2': [], '3_TL': [], '3_GL': [], '4': [], '5': [] });
         }
       })
       .finally(() => {
@@ -185,12 +211,23 @@ export const RequestFormPage: React.FC = () => {
         const authDeptId = currentUser?.departmentId?.trim() ?? '';
         const authEmail = currentUser?.email?.trim() ?? '';
 
-        const [deptRes, reqRes] = await Promise.all([
+        const [deptRes, reqRes, ddRes] = await Promise.all([
           apiFetch<{ departments: Department[] }>('/departments'),
-          id ? apiFetch<{ request: ChangeRequest }>(`/requests/${id}`) : Promise.resolve(null)
+          id ? apiFetch<{ request: ChangeRequest }>(`/requests/${id}`) : Promise.resolve(null),
+          getCachedDropdownOptions().catch(() => null)
         ]);
         if (!active) return;
         setDepartments(deptRes.departments);
+        if (ddRes?.options) {
+          if (ddRes.options.DIVISION.length > 0) {
+            setDivisionOptionRecords(ddRes.options.DIVISION);
+            setDivisionOptions(ddRes.options.DIVISION.map((o) => o.value));
+          }
+          if (ddRes.options.LINE.length > 0) {
+            setLineOptionRecords(ddRes.options.LINE);
+            setLineOptions(ddRes.options.LINE.map((o) => o.value));
+          }
+        }
 
         if (reqRes) {
           const r = reqRes.request;
@@ -205,9 +242,14 @@ export const RequestFormPage: React.FC = () => {
           setRequesterPicEmail(authEmail);
           const initialStages = emptyStageApprovers();
           for (const stage of r.approvalStages ?? []) {
-            const key = String(stage.stageNumber) as '1' | '2' | '3' | '4' | '5';
+            if (stage.stageNumber === 3 && stage.assignedApprovers && stage.assignedApprovers.length >= 2) {
+              initialStages['3_TL'] = stage.assignedApprovers[0].employeeCode;
+              initialStages['3_GL'] = stage.assignedApprovers[1].employeeCode;
+              continue;
+            }
+            const key = String(stage.stageNumber) as '1' | '2' | '4' | '5';
             if (
-              key in initialStages &&
+              (key === '1' || key === '2' || key === '4' || key === '5') &&
               stage.assignedApprovers &&
               stage.assignedApprovers.length === 1
             ) {
@@ -314,6 +356,15 @@ export const RequestFormPage: React.FC = () => {
     }
     if (!stageApprovers['1'].trim()) {
       errs['stageApprovers.1'] = 'Please select a Stage 1 approver before submitting.';
+    }
+    const hasTl = Boolean(stageApprovers['3_TL'].trim());
+    const hasGl = Boolean(stageApprovers['3_GL'].trim());
+    if (hasTl && !hasGl) {
+      errs['stageApprovers.3_GL'] = 'Select an eligible GPS GL for Stage 3.';
+    } else if (!hasTl && hasGl) {
+      errs['stageApprovers.3_TL'] = 'Select an eligible GPS TL for Stage 3.';
+    } else if (hasTl && hasGl && stageApprovers['3_TL'].trim() === stageApprovers['3_GL'].trim()) {
+      errs['stageApprovers.3_GL'] = 'GPS TL and GPS GL must be two different employees.';
     }
     return errs;
   };
@@ -633,6 +684,61 @@ export const RequestFormPage: React.FC = () => {
             }}
             fieldErrors={fieldErrors}
             disabled={isReadOnlyLocked}
+            divisionOptions={divisionOptions}
+            lineOptions={lineOptions}
+            divisionOptionRecords={divisionOptionRecords}
+            lineOptionRecords={lineOptionRecords}
+            currentUserId={currentUser?.id ?? null}
+            isAdmin={currentUser?.systemRole === 'ADMIN'}
+            canAddDropdownOptions={canCreateRequest || currentUser?.systemRole === 'ADMIN'}
+            onAddDropdownOption={async (fieldKey: ManagedDropdownFieldKey, value: string) => {
+              const created = await createManagedDropdownOption(fieldKey, value);
+              if (fieldKey === 'DIVISION') {
+                setDivisionOptionRecords((prev) =>
+                  prev.some((o) => o.id === created.id || o.value.toUpperCase() === created.value.toUpperCase())
+                    ? prev.map((o) => (o.value.toUpperCase() === created.value.toUpperCase() ? created : o))
+                    : [...prev, created]
+                );
+                setDivisionOptions((prev) =>
+                  prev.some((o) => o.toUpperCase() === created.value.toUpperCase())
+                    ? prev
+                    : [...prev, created.value]
+                );
+              } else {
+                setLineOptionRecords((prev) =>
+                  prev.some((o) => o.id === created.id || o.value.toUpperCase() === created.value.toUpperCase())
+                    ? prev.map((o) => (o.value.toUpperCase() === created.value.toUpperCase() ? created : o))
+                    : [...prev, created]
+                );
+                setLineOptions((prev) =>
+                  prev.some((o) => o.toUpperCase() === created.value.toUpperCase())
+                    ? prev
+                    : [...prev, created.value]
+                );
+              }
+              return created.value;
+            }}
+            onDeleteDropdownOption={async (opt) => {
+              await deleteManagedDropdownOption(opt.id);
+              const optKey = normalizeDropdownKey(opt.value);
+              if (opt.fieldKey === 'DIVISION') {
+                setDivisionOptionRecords((prev) => prev.filter((o) => o.id !== opt.id));
+                setDivisionOptions((prev) =>
+                  prev.filter((v) => normalizeDropdownKey(v) !== optKey)
+                );
+                if (normalizeDropdownKey(locationDivision) === optKey) {
+                  setLocationDivision('');
+                }
+              } else {
+                setLineOptionRecords((prev) => prev.filter((o) => o.id !== opt.id));
+                setLineOptions((prev) =>
+                  prev.filter((v) => normalizeDropdownKey(v) !== optKey)
+                );
+                if (normalizeDropdownKey(line) === optKey) {
+                  setLine('');
+                }
+              }
+            }}
           />
         </section>
 
@@ -732,7 +838,7 @@ export const RequestFormPage: React.FC = () => {
                     Sequential Approval Chain for {selectedDept.name}
                   </div>
                   <span className="text-[11px] text-slate-600">
-                    Search by Employee Name or ID to assign one approver per stage (Stage 1 required).
+                    Search by Employee Name or ID (Stage 1 required; Stage 3 requires both GPS TL &amp; GL).
                   </span>
                 </div>
                 <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -740,11 +846,89 @@ export const RequestFormPage: React.FC = () => {
                     [
                       { step: 1, key: '1' as const, role: "Requester's Dept Manager", required: true },
                       { step: 2, key: '2' as const, role: "Requester's Dept HOD", required: false },
-                      { step: 3, key: '3' as const, role: 'GPS Dept TL/GL', required: false },
+                      { step: 3, key: '3_TL' as const, role: 'GPS Dept TL & GL', required: false },
                       { step: 4, key: '4' as const, role: 'GPS Dept DM', required: false },
                       { step: 5, key: '5' as const, role: 'GPS Manager/HOD', required: false }
                     ] as const
                   ).map((item) => {
+                    if (item.step === 3) {
+                      const errTl = fieldErrors['stageApprovers.3_TL'];
+                      const errGl = fieldErrors['stageApprovers.3_GL'];
+                      return (
+                        <li
+                          key={item.step}
+                          className="bg-white rounded-lg border border-blue-200/80 border-t-2 border-t-[#185fa8] p-2.5 shadow-sm hover:border-blue-300 transition-colors flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#185fa8]">
+                              Stage 3 (Dual)
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-medium text-slate-600 truncate">
+                            {item.role}
+                          </div>
+                          <div className="space-y-1.5">
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                GPS TL
+                              </span>
+                              <EmployeeApproverCombobox
+                                id="stage-3-tl-approver"
+                                ariaLabel="Stage 3 GPS TL approver"
+                                value={stageApprovers['3_TL']}
+                                employees={stageEmployees['3_TL']}
+                                loadingEmployees={loadingEmployees}
+                                disabled={isReadOnlyLocked}
+                                allowClear
+                                hasError={Boolean(errTl)}
+                                placeholder="Search GPS TL..."
+                                onSelect={(code) => {
+                                  setStageApprovers((prev) => ({ ...prev, '3_TL': code }));
+                                  setDirty(true);
+                                  if (fieldErrors['stageApprovers.3_TL']) {
+                                    setFieldErrors((prev) => {
+                                      const next = { ...prev };
+                                      delete next['stageApprovers.3_TL'];
+                                      return next;
+                                    });
+                                  }
+                                }}
+                              />
+                              {errTl && <p className="text-[11px] text-red-700 mt-0.5">{errTl}</p>}
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                GPS GL
+                              </span>
+                              <EmployeeApproverCombobox
+                                id="stage-3-gl-approver"
+                                ariaLabel="Stage 3 GPS GL approver"
+                                value={stageApprovers['3_GL']}
+                                employees={stageEmployees['3_GL']}
+                                loadingEmployees={loadingEmployees}
+                                disabled={isReadOnlyLocked}
+                                allowClear
+                                hasError={Boolean(errGl)}
+                                placeholder="Search GPS GL..."
+                                onSelect={(code) => {
+                                  setStageApprovers((prev) => ({ ...prev, '3_GL': code }));
+                                  setDirty(true);
+                                  if (fieldErrors['stageApprovers.3_GL']) {
+                                    setFieldErrors((prev) => {
+                                      const next = { ...prev };
+                                      delete next['stageApprovers.3_GL'];
+                                      return next;
+                                    });
+                                  }
+                                }}
+                              />
+                              {errGl && <p className="text-[11px] text-red-700 mt-0.5">{errGl}</p>}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    }
+
                     const errMsg = fieldErrors[`stageApprovers.${item.key}`];
                     return (
                       <li

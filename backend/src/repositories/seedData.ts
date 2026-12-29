@@ -105,7 +105,7 @@ export const SEED_USERS: UserRecord[] = [
     employeeCode: 'EMP3001',
     displayName: 'Hana Sato',
     email: 'hana.sato@gps-demo.invalid',
-    roleTitle: 'GPS Dept TL / GL',
+    roleTitle: 'GPS Dept TL',
     systemRole: 'GPS_TL_GL',
     departmentId: 'dept-gps',
     isActive: true,
@@ -116,7 +116,7 @@ export const SEED_USERS: UserRecord[] = [
     employeeCode: 'EMP3004',
     displayName: 'Vikram Rao',
     email: 'vikram.rao@gps-demo.invalid',
-    roleTitle: 'GPS Dept TL / GL',
+    roleTitle: 'GPS Dept GL',
     systemRole: 'GPS_TL_GL',
     departmentId: 'dept-gps',
     isActive: true,
@@ -179,7 +179,7 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     gpsDmId: 'user-gps-dm',
     gpsHodId: 'user-gps-hod',
     gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
-    stage3ApprovalPolicy: 'ANY_ONE',
+    stage3ApprovalPolicy: 'ALL_REQUIRED',
     stage5ApprovalPolicy: 'ANY_ONE'
   },
   {
@@ -192,7 +192,7 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     gpsDmId: 'user-gps-dm',
     gpsHodId: 'user-gps-hod',
     gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
-    stage3ApprovalPolicy: 'ANY_ONE',
+    stage3ApprovalPolicy: 'ALL_REQUIRED',
     stage5ApprovalPolicy: 'ANY_ONE'
   },
   {
@@ -205,7 +205,7 @@ export const SEED_APPROVAL_MAPPINGS: Omit<ApprovalMappingRecord, 'updatedAt'>[] 
     gpsDmId: 'user-gps-dm',
     gpsHodId: 'user-gps-hod',
     gpsHodIds: ['user-gps-hod', 'user-gps-mgr'],
-    stage3ApprovalPolicy: 'ANY_ONE',
+    stage3ApprovalPolicy: 'ALL_REQUIRED',
     stage5ApprovalPolicy: 'ANY_ONE'
   }
 ];

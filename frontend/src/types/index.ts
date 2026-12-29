@@ -1,6 +1,51 @@
 export const REQUEST_TYPES = ['Change', 'Disuse'] as const;
+export const REQUEST_TYPE_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  Change: 'Change (Modification)',
+  Disuse: 'Disuse (Obsolete)'
+};
+
+export function formatRequestTypeLabel(value: string | null | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '—';
+  return REQUEST_TYPE_DISPLAY_LABELS[trimmed] ?? trimmed;
+}
+
+export function formatShortRequestTypeLabel(value: string | null | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '—';
+  if (trimmed === 'Change (Modification)' || trimmed === 'Change') return 'Change';
+  if (trimmed === 'Disuse (Obsolete)' || trimmed === 'Disuse') return 'Disuse';
+  return trimmed;
+}
+
 export const LOCATION_DIVISIONS = ['GD', 'TNGA', 'Common'] as const;
 export const LINE_OPTIONS = ['Head', 'Block', 'Crank', 'Common'] as const;
+
+export type ManagedDropdownFieldKey = 'DIVISION' | 'LINE';
+
+export function normalizeDropdownKey(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+export function isDefaultDropdownOption(
+  fieldKey: ManagedDropdownFieldKey,
+  value: string
+): boolean {
+  const norm = normalizeDropdownKey(value);
+  const defaults = fieldKey === 'DIVISION' ? LOCATION_DIVISIONS : LINE_OPTIONS;
+  return defaults.some((d) => normalizeDropdownKey(d) === norm);
+}
+
+export interface DropdownOption {
+  id: string;
+  fieldKey: ManagedDropdownFieldKey;
+  value: string;
+  normalizedValue: string;
+  isActive: boolean;
+  createdById?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export const PURPOSE_OPTIONS = [
   'New project requirement',
@@ -65,6 +110,7 @@ export interface StageApprovalDecision {
   actorEmployeeCode: string;
   actorName: string;
   actorRole: string;
+  stageRoleTag?: 'TL' | 'GL';
   decision: 'APPROVE';
   comments: string | null;
   actedAt: string;

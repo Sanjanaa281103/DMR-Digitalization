@@ -45,10 +45,11 @@ model User {
   gpsTlGlMappings   ApprovalMapping[]     @relation("GpsTlGlMapping")
   gpsDmMappings     ApprovalMapping[]     @relation("GpsDmMapping")
   gpsHodMappings    ApprovalMapping[]     @relation("GpsHodMapping")
-  auditEvents       AuditEvent[]
-  authCredential    AuthCredential?
-  authSessions      AuthSession[]
-  passwordResetTokens PasswordResetToken[]
+  auditEvents            AuditEvent[]
+  authCredential         AuthCredential?
+  authSessions           AuthSession[]
+  passwordResetTokens    PasswordResetToken[]
+  createdDropdownOptions DropdownOption[]      @relation("DropdownOptionCreator")
 }
 
 model ApprovalMapping {
@@ -228,4 +229,19 @@ model PasswordResetToken {
   createdAt    DateTime  @default(now())
 
   @@index([userId, tokenHash])
+}
+
+model DropdownOption {
+  id              String   @id @default(cuid())
+  fieldKey        String   // DIVISION | LINE
+  value           String
+  normalizedValue String
+  isActive        Boolean  @default(true)
+  createdById     String?
+  createdBy       User?    @relation("DropdownOptionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([fieldKey, normalizedValue])
+  @@index([fieldKey, isActive])
 }

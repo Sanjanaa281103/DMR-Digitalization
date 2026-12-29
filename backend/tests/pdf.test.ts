@@ -173,6 +173,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .buffer(true)
       .parse(binaryParser);
     expect(gpsPdf.status).toBe(200);
+    expect(gpsPdf.headers['content-disposition']).toBe('attachment; filename="DMR.pdf"');
 
     const afterRequest = await repo.getRequestById(requestId);
     const afterAudit = await repo.listAuditEvents({ requestId });
@@ -188,6 +189,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     const mgrToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
     const hodToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass1');
     const gpsTlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
+    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlPass1');
     const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass1');
     const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass1');
 
@@ -303,20 +305,24 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(pendingText).not.toContain('stock should be zero from GPS');
     expect(pendingText).not.toContain('TempPass');
 
-    // C) Approve Stage 2 -> Stage 3 (GPS TL/GL) assigns Change No. -> verify PDF before Stage 4 & after Stage 5
+    // C) Approve Stage 2 -> Stage 3 (both GPS TL & GPS GL) assigns Change No. -> verify PDF before Stage 4 & after Stage 5
     await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${hodToken}`)
       .send({ expectedStage: 2, comments: 'HOD concurred' });
-    const approve3 = await request(app)
+    await request(app)
       .post(`/api/requests/${req1Id}/approve`)
       .set('Authorization', `Bearer ${gpsTlToken}`)
-      .send({ expectedStage: 3, comments: 'GPS TL/GL generated Change No.' });
+      .send({ expectedStage: 3, comments: 'GPS TL approved' });
+    const approve3 = await request(app)
+      .post(`/api/requests/${req1Id}/approve`)
+      .set('Authorization', `Bearer ${gpsGlToken}`)
+      .send({ expectedStage: 3, comments: 'GPS GL generated Change No.' });
     expect(approve3.status).toBe(200);
     const assignedChangeNo = approve3.body.request.changeNo as string;
-    expect(assignedChangeNo).toMatch(/^GPS\d{8}$/);
+    expect(assignedChangeNo).toMatch(/^GPS\d{10}$/);
     const expectedSerialFilename = formatPdfDownloadFilename(assignedChangeNo);
-    expect(expectedSerialFilename).toMatch(/^DMR\d{4}\.pdf$/);
+    expect(expectedSerialFilename).toBe(`DMR_${assignedChangeNo}.pdf`);
     expect(expectedSerialFilename).not.toContain('GPS1226');
 
     const postTlPdfRes = await request(app)
@@ -351,6 +357,16 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(approvedPdfRes.headers['content-disposition']).toBe(
       `attachment; filename="${expectedSerialFilename}"`
     );
+    const approvedPdfRes2 = await request(app)
+      .get(`/api/requests/${req1Id}/pdf`)
+      .set('Authorization', `Bearer ${reqToken}`)
+      .buffer(true)
+      .parse(binaryParser);
+    expect(approvedPdfRes2.status).toBe(200);
+    expect(approvedPdfRes2.headers['content-disposition']).toBe(
+      `attachment; filename="${expectedSerialFilename}"`
+    );
+
     const approvedText = extractPdfText(approvedPdfRes.body as Buffer);
     expect(approvedText).toContain(assignedChangeNo);
     expect(approvedText).toContain('FINAL APPROVED');
@@ -697,12 +713,13 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(text).toContain('Action Required');
   });
 
-  it('formats PDF filenames as DMR<serial>.pdf when assigned and DMR.pdf when unassigned', () => {
-    expect(formatPdfDownloadFilename('GPS12260005')).toBe('DMR0005.pdf');
-    expect(formatPdfDownloadFilename('GPS12260012')).toBe('DMR0012.pdf');
-    expect(formatPdfDownloadFilename('GPS01270001')).toBe('DMR0001.pdf');
+  it('formats PDF filenames with DMR_<ChangeNumber>.pdf when assigned and DMR.pdf when unassigned', () => {
+    expect(formatPdfDownloadFilename('GPS12260006')).toBe('DMR_GPS12260006.pdf');
+    expect(formatPdfDownloadFilename('GPS0120260005')).toBe('DMR_GPS0120260005.pdf');
+    expect(formatPdfDownloadFilename('GPS0120270001')).toBe('DMR_GPS0120270001.pdf');
     expect(formatPdfDownloadFilename(null)).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename(undefined)).toBe('DMR.pdf');
+    expect(formatPdfDownloadFilename('')).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename('   ')).toBe('DMR.pdf');
   });
 });

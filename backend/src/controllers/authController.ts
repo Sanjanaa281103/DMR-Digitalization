@@ -165,31 +165,6 @@ export class AuthController {
     }
   };
 
-  /**
-   * Development-only email preview inbox for Forgot Password testing.
-   * Disabled outside mock-dev development mode.
-   */
-  listDevResetEmailPreviews = async (_req: Request, res: Response, next: NextFunction) => {
-    try {
-      if (this.integrations.auth.mode !== 'mock-dev' || env.NODE_ENV === 'production') {
-        throw new AppError(
-          403,
-          'Development email preview mailbox is disabled in production.',
-          'DEV_PREVIEW_DISABLED'
-        );
-      }
-      const logs = await this.integrations.notifications.listLogs({
-        eventType: 'PASSWORD_RESET'
-      });
-      res.json({
-        isDevelopmentPreviewOnly: true,
-        previews: logs.slice(0, 5)
-      });
-    } catch (err) {
-      next(err);
-    }
-  };
-
   logout = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (req.sessionToken) {

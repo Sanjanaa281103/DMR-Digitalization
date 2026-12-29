@@ -5,10 +5,20 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
-import { canUserViewRequest } from '../services/requestService';
-import { ApprovalStageNumber, buildStageEligibilityFilter } from '../services/stageEligibility';
-import { resolveMappingStageApproverIds } from '../types/domain';
+import { canUserCreateRequests, canUserViewRequest } from '../services/requestService';
+import {
+  ApprovalStageNumber,
+  buildStageEligibilityFilter,
+  Stage3SubRole
+} from '../services/stageEligibility';
+import {
+  isDefaultDropdownOption,
+  ManagedDropdownFieldKey,
+  resolveMappingStageApproverIds,
+  UserWithDepartment
+} from '../types/domain';
 import { AppError } from '../utils/errors';
+import { createDropdownOptionSchema, zodErrorsToFieldMap } from '../validators/requestSchemas';
 
 export class SupportController {
   constructor(
@@ -41,6 +51,17 @@ export class SupportController {
         });
       }
 
+      const rawRole = typeof req.query.role === 'string' ? req.query.role.trim().toUpperCase() : '';
+      let stage3Role: Stage3SubRole | undefined;
+      if (rawRole) {
+        if (stageNum !== 3 || (rawRole !== 'TL' && rawRole !== 'GL')) {
+          throw new AppError(400, 'Invalid role filter. Expected TL or GL for stage 3.', 'VALIDATION_ERROR', {
+            role: 'Role filter must be TL or GL for Stage 3.'
+          });
+        }
+        stage3Role = rawRole;
+      }
+
       const authDeptId = (req as AuthenticatedRequest).currentUser?.departmentId?.trim() ?? '';
       const effectiveDeptId =
         rawDeptParam || (stageNum === 1 || stageNum === 2 ? authDeptId : '');
@@ -56,6 +77,7 @@ export class SupportController {
 
       const predicate = buildStageEligibilityFilter({
         stageNumber: stageNum as ApprovalStageNumber,
+        stage3Role,
         requesterDepartment,
         allEmployees,
         gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
@@ -175,6 +197,156 @@ export class SupportController {
     }
   };
 
+  listDropdownOptions = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawFieldKey =
+        typeof req.query.fieldKey === 'string' ? req.query.fieldKey.trim().toUpperCase() : '';
+      let filterField: ManagedDropdownFieldKey | undefined;
+      if (rawFieldKey) {
+        if (rawFieldKey !== 'DIVISION' && rawFieldKey !== 'LINE') {
+          throw new AppError(400, 'Invalid dropdown fieldKey.', 'VALIDATION_ERROR', {
+            fieldKey: 'fieldKey must be DIVISION or LINE.'
+          });
+        }
+        filterField = rawFieldKey;
+      }
+
+      const list = await this.repo.listDropdownOptions(filterField);
+      res.json({
+        options: {
+          DIVISION: list.filter((o) => o.fieldKey === 'DIVISION'),
+          LINE: list.filter((o) => o.fieldKey === 'LINE')
+        },
+        items: list
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  private async assertCanManageDropdowns(actor: UserWithDepartment): Promise<void> {
+    if (!actor.isActive) {
+      throw new AppError(403, 'Forbidden: Inactive users cannot manage dropdown options.', 'FORBIDDEN');
+    }
+
+    const isDeptStageApproverRole =
+      actor.systemRole === 'MANAGER' || actor.systemRole === 'HOD';
+    let isMappedDeptApprover = false;
+    if (!isDeptStageApproverRole && !canUserCreateRequests(actor) && actor.systemRole !== 'ADMIN') {
+      const mappings = await this.integrations.approvalMapping.listMappings();
+      isMappedDeptApprover = mappings.some(
+        (m) => m.deptManagerId === actor.id || m.deptHodId === actor.id
+      );
+    }
+
+    const canManageDropdowns =
+      canUserCreateRequests(actor) ||
+      isDeptStageApproverRole ||
+      isMappedDeptApprover ||
+      actor.systemRole === 'ADMIN';
+
+    if (!canManageDropdowns) {
+      throw new AppError(
+        403,
+        'Forbidden: You are not authorized to manage dropdown options.',
+        'DROPDOWN_MANAGE_FORBIDDEN'
+      );
+    }
+  }
+
+  createDropdownOption = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const actor = req.currentUser!;
+      await this.assertCanManageDropdowns(actor);
+
+      const parsed = createDropdownOptionSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new AppError(
+          400,
+          'Invalid dropdown option.',
+          'VALIDATION_ERROR',
+          zodErrorsToFieldMap(parsed.error)
+        );
+      }
+
+      const option = await this.repo.createDropdownOption({
+        fieldKey: parsed.data.fieldKey,
+        value: parsed.data.value,
+        createdById: actor.id
+      });
+
+      await this.auditService.record({
+        requestId: null,
+        changeNo: null,
+        actor,
+        action: 'DROPDOWN_OPTION_ADDED',
+        summary: `Added user-managed ${option.fieldKey} option "${option.value}".`,
+        metadata: {
+          fieldKey: option.fieldKey,
+          optionId: option.id,
+          value: option.value,
+          normalizedValue: option.normalizedValue
+        }
+      });
+
+      res.status(201).json({ option });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  deleteDropdownOption = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const actor = req.currentUser!;
+      await this.assertCanManageDropdowns(actor);
+
+      const id = String(req.params.id ?? '').trim();
+      if (!id) {
+        throw new AppError(400, 'Dropdown option id is required.', 'VALIDATION_ERROR');
+      }
+
+      const existing = await this.repo.getDropdownOptionById(id);
+      if (!existing || !existing.isActive) {
+        throw new AppError(404, 'Dropdown option not found.', 'DROPDOWN_OPTION_NOT_FOUND');
+      }
+
+      if (isDefaultDropdownOption(existing.fieldKey, existing.normalizedValue)) {
+        throw new AppError(
+          403,
+          'Forbidden: Built-in default dropdown options cannot be deleted.',
+          'DEFAULT_DROPDOWN_PROTECTED'
+        );
+      }
+
+      if (actor.systemRole !== 'ADMIN' && existing.createdById !== actor.id) {
+        throw new AppError(
+          403,
+          'Forbidden: Only an administrator or the user who added this option can delete it.',
+          'DROPDOWN_DELETE_FORBIDDEN'
+        );
+      }
+
+      const removed = await this.repo.deactivateDropdownOption(existing.id);
+      await this.auditService.record({
+        requestId: null,
+        changeNo: null,
+        actor,
+        action: 'DROPDOWN_OPTION_REMOVED',
+        summary: `Removed user-added ${existing.fieldKey} option "${existing.value}".`,
+        metadata: {
+          fieldKey: existing.fieldKey,
+          optionId: existing.id,
+          value: existing.value,
+          normalizedValue: existing.normalizedValue
+        }
+      });
+
+      res.json({ option: removed });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   listNotifications = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const requestId = typeof req.query.requestId === 'string' ? req.query.requestId : undefined;
@@ -271,24 +443,6 @@ export class SupportController {
         req.currentUser!
       );
       res.json({ mapping: updated });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  createMockUser = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const user = await this.adminService.createMockUser(req.body, req.currentUser!);
-      res.status(201).json({ user });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  upsertMockPart = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const part = await this.adminService.upsertMockPart(req.body, req.currentUser!);
-      res.status(201).json({ part });
     } catch (err) {
       next(err);
     }

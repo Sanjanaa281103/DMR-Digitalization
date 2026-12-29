@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { env, getRequiredDevTempPassword } from '../config/env';
+import { formatChangeNoFromPeriod } from '../services/changeNoService';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import { hashPasswordSync } from '../utils/passwordHash';
 import {
@@ -11,8 +12,14 @@ import {
   AuthCredentialRecord,
   AuthSessionRecord,
   ChangeRequestRecord,
+  cleanDropdownOptionLabel,
+  DEFAULT_DROPDOWN_OPTIONS,
   DepartmentRecord,
+  DropdownOptionRecord,
+  MANAGED_DROPDOWN_FIELDS,
+  ManagedDropdownFieldKey,
   MockPartRecord,
+  normalizeDropdownOptionValue,
   NotificationLogRecord,
   PasswordResetTokenRecord,
   RejectionBehavior,
@@ -31,6 +38,7 @@ import {
   CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
+  RecordPartialStageApprovalInput,
   RequestListFilter,
   UpdateRequestInput
 } from './types';
@@ -707,8 +715,126 @@ export class PrismaRepository implements IDataRepository {
     });
   }
 
-  private extractMaxSerial(periodMmYy: string, changeNos: (string | null)[]): number {
-    const pattern = new RegExp(`^GPS${periodMmYy}(\\d+)$`);
+  private mapDropdownOption(row: any): DropdownOptionRecord {
+    return {
+      id: row.id,
+      fieldKey: row.fieldKey as ManagedDropdownFieldKey,
+      value: row.value,
+      normalizedValue: row.normalizedValue,
+      isActive: row.isActive,
+      createdById: row.createdById ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString()
+    };
+  }
+
+  async listDropdownOptions(fieldKey?: ManagedDropdownFieldKey): Promise<DropdownOptionRecord[]> {
+    const targetFields = fieldKey ? [fieldKey] : [...MANAGED_DROPDOWN_FIELDS];
+    const seedRows = targetFields.flatMap((fk) =>
+      DEFAULT_DROPDOWN_OPTIONS[fk].map((value) => ({
+        fieldKey: fk,
+        value,
+        normalizedValue: normalizeDropdownOptionValue(value),
+        isActive: true
+      }))
+    );
+    await this.prisma.dropdownOption.createMany({
+      data: seedRows,
+      skipDuplicates: true
+    });
+    const rows = await this.prisma.dropdownOption.findMany({
+      where: {
+        isActive: true,
+        ...(fieldKey ? { fieldKey } : {})
+      },
+      orderBy: [{ createdAt: 'asc' }, { value: 'asc' }]
+    });
+    return rows.map((r) => this.mapDropdownOption(r));
+  }
+
+  async getDropdownOptionById(id: string): Promise<DropdownOptionRecord | null> {
+    const row = await this.prisma.dropdownOption.findUnique({ where: { id } });
+    return row ? this.mapDropdownOption(row) : null;
+  }
+
+  async createDropdownOption(input: {
+    fieldKey: ManagedDropdownFieldKey;
+    value: string;
+    createdById?: string | null;
+  }): Promise<DropdownOptionRecord> {
+    const cleanValue = cleanDropdownOptionLabel(input.value);
+    const normalizedValue = normalizeDropdownOptionValue(cleanValue);
+
+    const existing = await this.prisma.dropdownOption.findUnique({
+      where: {
+        fieldKey_normalizedValue: {
+          fieldKey: input.fieldKey,
+          normalizedValue
+        }
+      }
+    });
+    if (existing) {
+      if (existing.isActive) {
+        throw new AppError(
+          409,
+          `Option "${existing.value}" already exists for ${input.fieldKey === 'DIVISION' ? 'Division' : 'Line'}.`,
+          'DUPLICATE_DROPDOWN_OPTION',
+          { value: `Option "${existing.value}" already exists.` }
+        );
+      }
+      const reactivated = await this.prisma.dropdownOption.update({
+        where: { id: existing.id },
+        data: {
+          value: cleanValue,
+          isActive: true,
+          createdById: input.createdById ?? null
+        }
+      });
+      return this.mapDropdownOption(reactivated);
+    }
+
+    try {
+      const created = await this.prisma.dropdownOption.create({
+        data: {
+          fieldKey: input.fieldKey,
+          value: cleanValue,
+          normalizedValue,
+          isActive: true,
+          createdById: input.createdById ?? null
+        }
+      });
+      return this.mapDropdownOption(created);
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new AppError(
+          409,
+          `Option "${cleanValue}" already exists for ${input.fieldKey === 'DIVISION' ? 'Division' : 'Line'}.`,
+          'DUPLICATE_DROPDOWN_OPTION',
+          { value: `Option "${cleanValue}" already exists.` }
+        );
+      }
+      throw err;
+    }
+  }
+
+  async deactivateDropdownOption(id: string): Promise<DropdownOptionRecord | null> {
+    const existing = await this.prisma.dropdownOption.findUnique({ where: { id } });
+    if (!existing) return null;
+    const updated = await this.prisma.dropdownOption.update({
+      where: { id },
+      data: { isActive: false }
+    });
+    return this.mapDropdownOption(updated);
+  }
+
+  private isAnnualYearKey(periodKey: string): boolean {
+    return /^(19|20|21)\d{2}$/.test(periodKey);
+  }
+
+  private extractMaxSerial(periodKey: string, changeNos: (string | null)[]): number {
+    const pattern = this.isAnnualYearKey(periodKey)
+      ? new RegExp(`^GPS(?:0[1-9]|1[0-2])${periodKey}(\\d+)$`)
+      : new RegExp(`^GPS${periodKey}(\\d{4})$`);
     let maxExisting = 0;
     for (const cn of changeNos) {
       if (!cn) continue;
@@ -723,39 +849,64 @@ export class PrismaRepository implements IDataRepository {
     return maxExisting;
   }
 
-  async nextChangeNoSerial(periodMmYy: string): Promise<number> {
-    return this.prisma.$transaction(async (tx) => {
-      const [counterRow, existingRequests] = await Promise.all([
-        tx.changeNoCounter.findUnique({ where: { periodMmYy } }),
-        tx.changeRequest.findMany({
-          where: { changeNo: { startsWith: `GPS${periodMmYy}` } },
-          select: { changeNo: true }
-        })
-      ]);
-      const maxExisting = this.extractMaxSerial(
-        periodMmYy,
-        existingRequests.map((r) => r.changeNo)
-      );
-      const next = Math.max(counterRow?.lastSerial ?? 0, maxExisting) + 1;
-      await tx.changeNoCounter.upsert({
-        where: { periodMmYy },
-        update: { lastSerial: next },
-        create: { periodMmYy, lastSerial: next }
-      });
-      return next;
-    });
-  }
-
-  async peekChangeNoSerial(periodMmYy: string): Promise<number> {
-    const [row, existingRequests] = await Promise.all([
-      this.prisma.changeNoCounter.findUnique({ where: { periodMmYy } }),
-      this.prisma.changeRequest.findMany({
-        where: { changeNo: { startsWith: `GPS${periodMmYy}` } },
+  private async allocateNextSerialInTx(
+    tx: Prisma.TransactionClient,
+    periodKey: string
+  ): Promise<number> {
+    const isAnnual = this.isAnnualYearKey(periodKey);
+    const changeNoPrefix = isAnnual ? 'GPS' : `GPS${periodKey}`;
+    const [counterRow, existingRequests] = await Promise.all([
+      tx.changeNoCounter.findUnique({ where: { periodMmYy: periodKey } }),
+      tx.changeRequest.findMany({
+        where: { changeNo: { startsWith: changeNoPrefix } },
         select: { changeNo: true }
       })
     ]);
     const maxExisting = this.extractMaxSerial(
-      periodMmYy,
+      periodKey,
+      existingRequests.map((r) => r.changeNo)
+    );
+    const next = Math.max(counterRow?.lastSerial ?? 0, maxExisting) + 1;
+    await tx.changeNoCounter.upsert({
+      where: { periodMmYy: periodKey },
+      update: { lastSerial: next },
+      create: { periodMmYy: periodKey, lastSerial: next }
+    });
+    return next;
+  }
+
+  async nextChangeNoSerial(periodKey: string): Promise<number> {
+    const maxAttempts = 5;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(
+          (tx) => this.allocateNextSerialInTx(tx, periodKey),
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
+      } catch (err: any) {
+        const isSerializationConflict = err?.code === 'P2034';
+        if (isSerializationConflict && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new AppError(409, 'Failed to allocate unique Change No. due to concurrent contention.', 'CHANGE_NO_CONTENTION');
+  }
+
+  async peekChangeNoSerial(periodKey: string): Promise<number> {
+    const isAnnual = this.isAnnualYearKey(periodKey);
+    const changeNoPrefix = isAnnual ? 'GPS' : `GPS${periodKey}`;
+    const [row, existingRequests] = await Promise.all([
+      this.prisma.changeNoCounter.findUnique({ where: { periodMmYy: periodKey } }),
+      this.prisma.changeRequest.findMany({
+        where: { changeNo: { startsWith: changeNoPrefix } },
+        select: { changeNo: true }
+      })
+    ]);
+    const maxExisting = this.extractMaxSerial(
+      periodKey,
       existingRequests.map((r) => r.changeNo)
     );
     return Math.max(row?.lastSerial ?? 0, maxExisting) + 1;
@@ -1136,9 +1287,55 @@ export class PrismaRepository implements IDataRepository {
   }
 
   async commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord> {
-    const row = await this.prisma.$transaction(async (tx) => {
+    const runTx = async (tx: Prisma.TransactionClient) => {
+      const precheck = await tx.changeRequest.findUnique({
+        where: { id: input.requestId },
+        include: { approvalStages: true }
+      });
+      if (!precheck) {
+        throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+      }
+      if (precheck.status !== 'IN_APPROVAL' || precheck.currentStage !== input.expectedStage) {
+        throw new AppError(
+          409,
+          'Workflow state changed concurrently. Please refresh and try again.',
+          'OUT_OF_ORDER_APPROVAL'
+        );
+      }
+      const actedStage = precheck.approvalStages.find(
+        (s) => s.stageNumber === input.expectedStage
+      );
+      if (!actedStage || actedStage.status !== 'PENDING') {
+        throw new AppError(
+          409,
+          `Stage ${input.expectedStage} is not pending approval.`,
+          'DUPLICATE_OR_INVALID_STAGE'
+        );
+      }
+      if (input.nextStageNumber !== undefined && input.nextStagePatch) {
+        const nextStage = precheck.approvalStages.find(
+          (s) => s.stageNumber === input.nextStageNumber
+        );
+        if (!nextStage) {
+          throw new AppError(
+            500,
+            `Missing approver assignment for Stage ${input.nextStageNumber}.`,
+            'WORKFLOW_INTEGRITY_ERROR'
+          );
+        }
+      }
+
+      let allocatedChangeNo: string | undefined;
+      const shouldAllocateChangeNo = Boolean(input.allocateChangeNo && !precheck.changeNo);
+      if (shouldAllocateChangeNo && input.allocateChangeNo) {
+        const nextSerial = await this.allocateNextSerialInTx(tx, input.allocateChangeNo.yearKey);
+        allocatedChangeNo = formatChangeNoFromPeriod(input.allocateChangeNo.mmYyyy, nextSerial);
+      }
+
       const requestUpdateData = {
-        ...(input.requestPatch.changeNo !== undefined
+        ...(allocatedChangeNo !== undefined
+          ? { changeNo: allocatedChangeNo }
+          : input.requestPatch.changeNo !== undefined
           ? { changeNo: input.requestPatch.changeNo }
           : {}),
         ...(input.requestPatch.status !== undefined ? { status: input.requestPatch.status } : {}),
@@ -1165,7 +1362,8 @@ export class PrismaRepository implements IDataRepository {
         where: {
           id: input.requestId,
           status: 'IN_APPROVAL',
-          currentStage: input.expectedStage
+          currentStage: input.expectedStage,
+          ...(shouldAllocateChangeNo ? { changeNo: null } : {})
         },
         data: requestUpdateData
       });
@@ -1214,10 +1412,129 @@ export class PrismaRepository implements IDataRepository {
         where: { id: input.requestId },
         include: REQUEST_INCLUDE
       });
-    });
+    };
+
+    const maxAttempts = input.allocateChangeNo ? 5 : 1;
+    let row: any;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        row = input.allocateChangeNo
+          ? await this.prisma.$transaction(runTx, {
+              isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+            })
+          : await this.prisma.$transaction(runTx);
+        break;
+      } catch (err: any) {
+        const isSerializationConflict = err?.code === 'P2034';
+        if (input.allocateChangeNo && isSerializationConflict && attempt < maxAttempts) {
+          continue;
+        }
+        if (input.allocateChangeNo && isSerializationConflict) {
+          throw new AppError(
+            409,
+            'Failed to allocate unique Change No. due to concurrent contention.',
+            'CHANGE_NO_CONTENTION'
+          );
+        }
+        throw err;
+      }
+    }
 
     const directory = await this.loadApproverDirectory([row]);
     return mapRequest(row, directory);
+  }
+
+  async recordPartialStageApproval(
+    input: RecordPartialStageApprovalInput
+  ): Promise<ChangeRequestRecord> {
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const row = await this.prisma.$transaction(
+          async (tx) => {
+            const reqRow = await tx.changeRequest.findUnique({
+              where: { id: input.requestId },
+              include: { approvalStages: true }
+            });
+            if (!reqRow) {
+              throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+            }
+            if (reqRow.status !== 'IN_APPROVAL' || reqRow.currentStage !== input.expectedStage) {
+              throw new AppError(
+                409,
+                'Workflow state changed concurrently. Please refresh and try again.',
+                'OUT_OF_ORDER_APPROVAL'
+              );
+            }
+            const actedStage = reqRow.approvalStages.find(
+              (s) => s.stageNumber === input.expectedStage
+            );
+            if (!actedStage || actedStage.status !== 'PENDING') {
+              throw new AppError(
+                409,
+                `Stage ${input.expectedStage} is not pending approval.`,
+                'DUPLICATE_OR_INVALID_STAGE'
+              );
+            }
+            const existingApprovals = Array.isArray(actedStage.stageApprovals)
+              ? (actedStage.stageApprovals as unknown as StageApprovalDecision[])
+              : [];
+            if (existingApprovals.some((a) => a.actorId === input.decision.actorId)) {
+              throw new AppError(
+                409,
+                `Duplicate approval prevented: ${input.decision.actorName} has already approved Stage ${input.expectedStage}.`,
+                'DUPLICATE_APPROVAL'
+              );
+            }
+
+            const nextApprovals = [...existingApprovals, input.decision];
+            await tx.approvalStageRecord.update({
+              where: {
+                requestId_stageNumber: {
+                  requestId: input.requestId,
+                  stageNumber: input.expectedStage
+                }
+              },
+              data: {
+                status: 'PENDING',
+                stageApprovals: nextApprovals as unknown as Prisma.InputJsonValue
+              }
+            });
+
+            if (input.nextStageNumber !== undefined && input.nextStagePatch) {
+              await tx.approvalStageRecord.update({
+                where: {
+                  requestId_stageNumber: {
+                    requestId: input.requestId,
+                    stageNumber: input.nextStageNumber
+                  }
+                },
+                data: this.buildStagePatchData(input.nextStagePatch)
+              });
+            }
+
+            return tx.changeRequest.findUniqueOrThrow({
+              where: { id: input.requestId },
+              include: REQUEST_INCLUDE
+            });
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
+
+        const directory = await this.loadApproverDirectory([row]);
+        return mapRequest(row, directory);
+      } catch (err: any) {
+        if (err?.code === 'P2034' && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new AppError(
+      409,
+      'Workflow state changed concurrently. Please refresh and try again.',
+      'OUT_OF_ORDER_APPROVAL'
+    );
   }
 
   async updateApprovalStage(

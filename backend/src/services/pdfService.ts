@@ -267,13 +267,13 @@ export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
 
 export function formatPdfDownloadFilename(changeNo: string | null | undefined): string {
   const trimmed = changeNo?.trim();
-  if (!trimmed) {
-    return 'DMR.pdf';
+  if (trimmed) {
+    const safeChangeNo = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
+    if (safeChangeNo) {
+      return `DMR_${safeChangeNo}.pdf`;
+    }
   }
-  const match = /^GPS\d{4}(.+)$/i.exec(trimmed);
-  const rawSerial = (match ? match[1] : trimmed.replace(/^GPS1226/i, '')).trim();
-  const safeSerial = rawSerial.replace(/[^A-Za-z0-9_-]/g, '');
-  return safeSerial ? `DMR${safeSerial}.pdf` : 'DMR.pdf';
+  return 'DMR.pdf';
 }
 
 export function buildPdfFilename(request: ChangeRequestRecord): string {
@@ -525,7 +525,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .fontSize(7.1)
         .fillColor(COLORS.slate500)
         .text(
-          'Rule: GPS+MMYY+Serial (assigned at GPS TL/GL approval)',
+          'Rule: GPS+MM+YYYY+Serial (assigned at GPS TL/GL approval)',
           MARGIN_X + 358,
           y + 9,
           { width: 220, lineBreak: false }
@@ -623,8 +623,18 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .text('2. Type:', leftX + 9, ly + 1, { lineBreak: false });
 
       const reqTypeLower = (request.requestType ?? '').trim().toLowerCase();
-      drawCheckbox(leftX + 102, ly, 'Change', reqTypeLower === 'change');
-      drawCheckbox(leftX + 180, ly, 'Disuse', reqTypeLower === 'disuse');
+      drawCheckbox(
+        leftX + 102,
+        ly,
+        'Change (Modification)',
+        reqTypeLower === 'change' || reqTypeLower === 'change (modification)'
+      );
+      drawCheckbox(
+        leftX + 240,
+        ly,
+        'Disuse (Obsolete)',
+        reqTypeLower === 'disuse' || reqTypeLower === 'disuse (obsolete)'
+      );
 
       ly += 20;
 
@@ -891,6 +901,39 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       const rejectedStageWithComment = (request.approvalStages ?? []).find(
         (s) => s.status === 'REJECTED' && s.comments?.trim()
       );
+      const multiStageApprovals = (request.approvalStages ?? []).filter(
+        (s) => (s.stageApprovals?.length ?? 0) > 0 && (s.stageApprovals!.length > 1 || s.status === 'PENDING')
+      );
+      const dualApprovalNoteText =
+        multiStageApprovals.length > 0
+          ? sanitizePdfText(
+              multiStageApprovals
+                .map((s) => {
+                  const list = s.stageApprovals!
+                    .map(
+                      (a) =>
+                        `${a.stageRoleTag ? `GPS ${a.stageRoleTag}: ` : ''}${a.actorName}${
+                          a.actorEmployeeCode ? ` (${a.actorEmployeeCode})` : ''
+                        } — ${formatShortDateTime(a.actedAt)}`
+                    )
+                    .join(' | ');
+                  return `Stage ${s.stageNumber} Individual Approvals (${s.stageApprovals!.length}/${
+                    s.assignedApproverIds?.length ?? s.stageApprovals!.length
+                  }): ${list}`;
+                })
+                .join('\n')
+            )
+          : '';
+      const dualApprovalNoteH = dualApprovalNoteText
+        ? Math.max(
+            18,
+            Math.ceil(
+              doc.font('Helvetica').fontSize(7.2).heightOfString(dualApprovalNoteText, {
+                width: CONTENT_WIDTH - 18
+              }) + 8
+            )
+          )
+        : 0;
       const rejectionNoteText = rejectedStageWithComment
         ? sanitizePdfText(
             `Rejection Reason (Stage ${rejectedStageWithComment.stageNumber} — ${rejectedStageWithComment.stageName}): ${rejectedStageWithComment.comments!.trim()}`
@@ -907,7 +950,11 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           )
         : 0;
       const totalStripH =
-        stripHeaderH + stripBoxH + (rejectionNoteH > 0 ? rejectionNoteH + 4 : 0) + 6;
+        stripHeaderH +
+        stripBoxH +
+        (dualApprovalNoteH > 0 ? dualApprovalNoteH + 4 : 0) +
+        (rejectionNoteH > 0 ? rejectionNoteH + 4 : 0) +
+        6;
 
       if (y + totalStripH > CONTENT_BOTTOM_Y) {
         doc.addPage();
@@ -1088,12 +1135,16 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
 
         const multiEligibleLabel =
           stage.assignedApprovers && stage.assignedApprovers.length > 1
-            ? `${stage.assignedApprovers.length} Eligible (${
-                stage.approvalPolicy === 'ALL_REQUIRED' ? 'All' : 'Any 1'
-              })`
+            ? stage.approvalPolicy === 'ALL_REQUIRED' && stage.stageApprovals && stage.stageApprovals.length > 0
+              ? `${stage.stageApprovals.length}/${stage.assignedApprovers.length} Approved`
+              : stage.assignedApprovers.map((a) => a.displayName).join(' & ')
             : stage.assignedApproverName;
         const personName = sanitizePdfText(
-          stage.actedByName || multiEligibleLabel || 'Unassigned'
+          (stage.stageApprovals && stage.stageApprovals.length > 1
+            ? stage.stageApprovals.map((a) => a.actorName).join(' & ')
+            : stage.actedByName) ||
+            multiEligibleLabel ||
+            'Unassigned'
         );
         doc
           .font('Helvetica-Bold')
@@ -1136,6 +1187,19 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       }
 
       y += stripBoxH;
+
+      if (dualApprovalNoteText) {
+        y += 4;
+        drawRect(MARGIN_X, y, CONTENT_WIDTH, dualApprovalNoteH, COLORS.cardTint, COLORS.cardBorder, 0.7);
+        doc
+          .font('Helvetica')
+          .fontSize(7.2)
+          .fillColor(COLORS.navyDark)
+          .text(dualApprovalNoteText, MARGIN_X + 9, y + 4.5, {
+            width: CONTENT_WIDTH - 18
+          });
+        y += dualApprovalNoteH;
+      }
 
       if (rejectionNoteText) {
         y += 4;

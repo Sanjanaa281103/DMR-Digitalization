@@ -1,6 +1,10 @@
 import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
 import {
+  buildExcelExportFilename,
+  generateRequestsExcelBuffer
+} from '../services/excelService';
+import {
   canUserCreateRequests,
   isGpsPrivilegedUser,
   RequestService
@@ -155,7 +159,7 @@ export class RequestController {
       const nextChangeNo = await this.requestService.previewNextChangeNo();
       res.json({
         nextChangeNo,
-        rule: 'GPS+MMYY+Serial (Ex. GPS090615001) — assigned upon GPS TL/GL approval'
+        rule: 'GPS+MM+YYYY+Serial (Ex. GPS0120260001) — assigned upon GPS TL/GL approval'
       });
     } catch (err) {
       next(err);
@@ -182,6 +186,75 @@ export class RequestController {
       );
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.status(200).send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  exportExcel = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const actor = req.currentUser!;
+      const scope = typeof req.query.scope === 'string' ? req.query.scope : 'all';
+      const status =
+        typeof req.query.status === 'string' && req.query.status !== 'ALL'
+          ? req.query.status
+          : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const rawFrom = typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined;
+      const rawTo = typeof req.query.toDate === 'string' ? req.query.toDate : undefined;
+
+      const { fromDate, toDate } = parseDateRangeQuery({
+        fromDate: req.query.fromDate,
+        toDate: req.query.toDate,
+        tzOffset: req.query.tzOffset
+      });
+
+      const isGpsUser = isGpsPrivilegedUser(actor);
+      let matchingRequests;
+
+      if (scope === 'mine') {
+        if (!canUserCreateRequests(actor)) {
+          throw new AppError(
+            403,
+            'Forbidden: My Requests export is restricted to non-GPS requester roles.',
+            'MY_REQUESTS_RESTRICTED'
+          );
+        }
+        matchingRequests = await this.requestService.listRequests({
+          requesterId: actor.id,
+          status,
+          search,
+          fromDate,
+          toDate
+        });
+      } else if (isGpsUser) {
+        matchingRequests = await this.requestService.listRequests({
+          excludeDrafts: true,
+          status,
+          search,
+          fromDate,
+          toDate
+        });
+      } else {
+        matchingRequests = await this.requestService.listVisibleRequestsForUser(actor, {
+          status,
+          search,
+          fromDate,
+          toDate
+        });
+      }
+
+      const buffer = await generateRequestsExcelBuffer(matchingRequests);
+      const filename = buildExcelExportFilename(rawFrom, rawTo);
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Export-Row-Count', String(matchingRequests.length));
       res.setHeader('Content-Length', String(buffer.length));
       res.status(200).send(buffer);
     } catch (err) {

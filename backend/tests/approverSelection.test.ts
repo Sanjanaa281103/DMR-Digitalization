@@ -381,6 +381,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     const selectedMgrAuth = await activateAndLogin(app, '00102', 'ValidPass#1');
     const hodAuth = await activateAndLogin(app, '00201', 'ValidPass#1');
     const gpsTlAuth = await activateAndLogin(app, '00301', 'ValidPass#1');
+    const gpsGlAuth = await activateAndLogin(app, '00302', 'ValidPass#1');
     const gpsDmAuth = await activateAndLogin(app, '00401', 'ValidPass#1');
     const gpsHodAuth = await activateAndLogin(app, '00501', 'ValidPass#1');
 
@@ -462,19 +463,31 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     expect(missingNext.status).toBe(400);
     expect(missingNext.body.code).toBe('NEXT_APPROVER_REQUIRED');
 
-    // Stage 2 -> selects Stage 3 (00301)
+    // Stage 2 -> selects BOTH Stage 3 GPS TL (00301) and GPS GL (00302)
     const s2Approve = await request(app)
       .post(`/api/requests/${requestId}/approve`)
       .set('Authorization', `Bearer ${hodAuth.token}`)
-      .send({ expectedStage: 2, comments: 'Approved S2', nextApproverEmployeeCode: '00301' });
+      .send({
+        expectedStage: 2,
+        comments: 'Approved S2',
+        nextGpsTlEmployeeCode: '00301',
+        nextGpsGlEmployeeCode: '00302'
+      });
     expect(s2Approve.status).toBe(200);
     expect(s2Approve.body.request.currentStage).toBe(3);
 
-    // Stage 3 -> selects Stage 4 (00401)
-    const s3Approve = await request(app)
+    // Stage 3 -> TL approves first (stays at Stage 3), then GL approves & selects Stage 4 (00401)
+    const s3TlApprove = await request(app)
       .post(`/api/requests/${requestId}/approve`)
       .set('Authorization', `Bearer ${gpsTlAuth.token}`)
-      .send({ expectedStage: 3, comments: 'Approved S3', nextApproverEmployeeCode: '00401' });
+      .send({ expectedStage: 3, comments: 'Approved S3 TL' });
+    expect(s3TlApprove.status).toBe(200);
+    expect(s3TlApprove.body.request.currentStage).toBe(3);
+
+    const s3Approve = await request(app)
+      .post(`/api/requests/${requestId}/approve`)
+      .set('Authorization', `Bearer ${gpsGlAuth.token}`)
+      .send({ expectedStage: 3, comments: 'Approved S3 GL', nextApproverEmployeeCode: '00401' });
     expect(s3Approve.status).toBe(200);
     expect(s3Approve.body.request.currentStage).toBe(4);
 

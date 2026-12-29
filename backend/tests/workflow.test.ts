@@ -24,7 +24,8 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     const requester = (await repo.getUserById('user-req-assy'))!;
     const machMgr = (await repo.getUserById('user-mgr-mach'))!;
     const machHod = (await repo.getUserById('user-hod-mach'))!;
-    const gpsTlGl = (await repo.getUserById('user-gps-tlgl'))!;
+    const gpsTl = (await repo.getUserById('user-gps-tlgl'))!;
+    const gpsGl = (await repo.getUserById('user-gps-tlgl-2'))!;
     const gpsDm = (await repo.getUserById('user-gps-dm'))!;
     const gpsHod = (await repo.getUserById('user-gps-hod'))!;
     const assyMgr = (await repo.getUserById('user-mgr-assy'))!;
@@ -115,7 +116,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(submitted.approvalStages.map((s) => s.assignedApproverId)).toEqual([
       machMgr.id,
       machHod.id,
-      gpsTlGl.id,
+      gpsTl.id,
       gpsDm.id,
       gpsHod.id
     ]);
@@ -161,7 +162,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(notifs.some((n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 2 && n.recipientEmail === machHod.email)).toBe(true);
     expect(notifs.some((n) => n.stageNumber === 3)).toBe(false);
 
-    // Stage 2: Requester's Dept HOD approves -> notifies requester + Stage 3 (GPS TL/GL)
+    // Stage 2: Requester's Dept HOD approves -> notifies requester + Stage 3 (GPS TL & GPS GL)
     const afterStage2 = await workflowService.approveStage(
       submitted.id,
       { expectedStage: 2, comments: 'Dept HOD OK' },
@@ -169,17 +170,25 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     );
     expect(afterStage2.currentStage).toBe(3);
     notifs = await repo.listNotifications({ requestId: submitted.id });
-    expect(notifs.some((n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 3 && n.recipientEmail === gpsTlGl.email)).toBe(true);
+    expect(notifs.some((n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 3 && n.recipientEmail === gpsTl.email)).toBe(true);
+    expect(notifs.some((n) => n.eventType === 'APPROVAL_REQUEST' && n.stageNumber === 3 && n.recipientEmail === gpsGl.email)).toBe(true);
 
-    // Stage 3: GPS TL/GL approves -> generates Change No. and routes to Stage 4 (GPS Deputy Manager)
+    // Stage 3: Both GPS TL and GPS GL must approve before advancing to Stage 4 (GPS DM)
+    const afterStage3Tl = await workflowService.approveStage(
+      submitted.id,
+      { expectedStage: 3, comments: 'GPS TL verified' },
+      gpsTl
+    );
+    expect(afterStage3Tl.currentStage).toBe(3);
+    expect(afterStage3Tl.changeNo).toBeNull();
     const afterStage3 = await workflowService.approveStage(
       submitted.id,
-      { expectedStage: 3, comments: 'GPS TL/GL verified' },
-      gpsTlGl
+      { expectedStage: 3, comments: 'GPS GL verified' },
+      gpsGl
     );
     expect(afterStage3.currentStage).toBe(4);
     expect(afterStage3.status).toBe('IN_APPROVAL');
-    expect(afterStage3.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(afterStage3.changeNo).toMatch(/^GPS\d{10}$/);
 
     // Requester's Dept Manager CANNOT approve Stage 4 (must be GPS Deputy Manager)
     await expect(
@@ -256,11 +265,12 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     const requester = (await repo.getUserById('user-req-assy'))!;
     const mgr = (await repo.getUserById('user-mgr-assy'))!;
     const hod = (await repo.getUserById('user-hod-assy'))!;
-    const gpsTlGl = (await repo.getUserById('user-gps-tlgl'))!;
+    const gpsTl = (await repo.getUserById('user-gps-tlgl'))!;
+    const gpsGl = (await repo.getUserById('user-gps-tlgl-2'))!;
     const gpsDm = (await repo.getUserById('user-gps-dm'))!;
     const gpsHod = (await repo.getUserById('user-gps-hod'))!;
 
-    const approvers = [mgr, hod, gpsTlGl, gpsDm, gpsHod];
+    const approvers = [mgr, hod, gpsTl, gpsDm, gpsHod];
 
     for (let rejectAtStage = 1; rejectAtStage <= 5; rejectAtStage++) {
       const submitted = await requestService.submitNewOrDraft(
@@ -287,6 +297,9 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
 
       for (let s = 1; s < rejectAtStage; s++) {
         await workflowService.approveStage(submitted.id, { expectedStage: s }, approvers[s - 1]);
+        if (s === 3) {
+          await workflowService.approveStage(submitted.id, { expectedStage: 3 }, gpsGl);
+        }
       }
 
       // Blank comment rejected
@@ -309,7 +322,7 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
       if (rejectAtStage <= 3) {
         expect(rejected.changeNo).toBeNull();
       } else {
-        expect(rejected.changeNo).toMatch(/^GPS\d{8}$/);
+        expect(rejected.changeNo).toMatch(/^GPS\d{10}$/);
       }
 
       // Next stage (if any) cannot be approved after rejection and received no notification

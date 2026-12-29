@@ -6,12 +6,26 @@ import {
   SEED_MOCK_PARTS,
   SEED_USERS
 } from '../src/repositories/seedData';
-import { WORKFLOW_STAGES } from '../src/types/domain';
+import {
+  DEFAULT_DROPDOWN_OPTIONS,
+  MANAGED_DROPDOWN_FIELDS,
+  normalizeDropdownOptionValue,
+  WORKFLOW_STAGES
+} from '../src/types/domain';
 import { hashPasswordSync } from '../src/utils/passwordHash';
 
 const prisma = new PrismaClient();
 
 async function main() {
+  if (
+    env.NODE_ENV === 'production' ||
+    env.DIRECTORY_ADAPTER === 'api' ||
+    env.PART_MASTER_ADAPTER === 'api'
+  ) {
+    throw new Error(
+      '[SEED] Refusing to seed mock development data when NODE_ENV=production or live API adapters are enabled.'
+    );
+  }
   console.info('[SEED] Seeding development mock departments, users, approval mappings, and parts...');
 
   for (const dept of SEED_DEPARTMENTS) {
@@ -98,6 +112,22 @@ async function main() {
       },
       create: part
     });
+  }
+
+  for (const fieldKey of MANAGED_DROPDOWN_FIELDS) {
+    for (const value of DEFAULT_DROPDOWN_OPTIONS[fieldKey]) {
+      const normalizedValue = normalizeDropdownOptionValue(value);
+      await prisma.dropdownOption.upsert({
+        where: { fieldKey_normalizedValue: { fieldKey, normalizedValue } },
+        update: {},
+        create: {
+          fieldKey,
+          value,
+          normalizedValue,
+          isActive: true
+        }
+      });
+    }
   }
 
   const now = new Date();

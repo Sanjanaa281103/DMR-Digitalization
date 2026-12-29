@@ -163,24 +163,22 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     expect(spoofAttempt.status).toBe(401);
   });
 
-  it('requires explicit DEV_AUTH_SECRET and DEV_TEMP_PASSWORD in mock-dev mode, but not in sso-oidc mode', () => {
+  it('requires explicit DEV_TEMP_PASSWORD in mock-dev mode, but not in sso-oidc mode', () => {
     expect(() =>
       parseEnv({
         AUTH_MODE: 'mock-dev'
       })
-    ).toThrow(/DEV_AUTH_SECRET|DEV_TEMP_PASSWORD/);
+    ).toThrow(/DEV_TEMP_PASSWORD/);
 
     expect(() =>
       parseEnv({
         AUTH_MODE: 'mock-dev',
-        DEV_AUTH_SECRET: 'local-secret',
         DEV_TEMP_PASSWORD: '   '
       })
     ).toThrow(/DEV_TEMP_PASSWORD/);
 
     const mockParsed = parseEnv({
       AUTH_MODE: 'mock-dev',
-      DEV_AUTH_SECRET: 'local-dev-secret-value',
       DEV_TEMP_PASSWORD: 'LocalTempPass#1'
     });
     expect(getRequiredDevTempPassword(mockParsed)).toBe('LocalTempPass#1');
@@ -191,5 +189,42 @@ describe('Mock Employee Authentication, Activation, Password Reset & Session Sec
     });
     expect(ssoParsed.AUTH_MODE).toBe('sso-oidc');
     expect(() => getRequiredDevTempPassword(ssoParsed)).toThrow(/DEV_TEMP_PASSWORD/);
+  });
+
+  it('removes /api/auth/dev-reset-previews and keeps global notification logs restricted to authenticated ADMIN', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const app = createApp(repo);
+
+    await request(app).post('/api/auth/forgot-password').send({ employeeId: 'EMP9001' });
+
+    const removedEndpointUnauth = await request(app).get('/api/auth/dev-reset-previews');
+    expect(removedEndpointUnauth.status).toBe(404);
+
+    const reqActivate = await request(app).post('/api/auth/activate').send({
+      employeeId: 'EMP1001',
+      temporaryPassword: getRequiredDevTempPassword(),
+      newPassword: 'RequesterPass1',
+      confirmPassword: 'RequesterPass1'
+    });
+    expect(reqActivate.status).toBe(200);
+
+    const nonAdminNotif = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${reqActivate.body.token}`);
+    expect(nonAdminNotif.status).toBe(403);
+    expect(nonAdminNotif.body.code).toBe('ADMIN_REQUIRED');
+
+    const adminActivate = await request(app).post('/api/auth/activate').send({
+      employeeId: 'EMP9001',
+      temporaryPassword: getRequiredDevTempPassword(),
+      newPassword: 'AdminSecurePass1',
+      confirmPassword: 'AdminSecurePass1'
+    });
+    expect(adminActivate.status).toBe(200);
+
+    const removedEndpointAdmin = await request(app)
+      .get('/api/auth/dev-reset-previews')
+      .set('Authorization', `Bearer ${adminActivate.body.token}`);
+    expect(removedEndpointAdmin.status).toBe(404);
   });
 });

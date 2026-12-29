@@ -41,6 +41,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
     const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
     const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass1');
     const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
+    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlPass1');
     const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass1');
     const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass1');
     const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass1');
@@ -277,13 +278,21 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
     expect(s2.body.request.currentStage).toBe(3);
     expect(s2.body.request.changeNo).toBeNull();
 
-    const s3 = await request(app)
+    const s3Tl = await request(app)
       .post(`/api/requests/${draftId}/approve`)
       .set('Authorization', `Bearer ${gpsTlGlToken}`)
-      .send({ expectedStage: 3, comments: 'Stage 3 GPS TL/GL OK' });
+      .send({ expectedStage: 3, comments: 'Stage 3 GPS TL OK' });
+    expect(s3Tl.status).toBe(200);
+    expect(s3Tl.body.request.currentStage).toBe(3);
+    expect(s3Tl.body.request.changeNo).toBeNull();
+
+    const s3 = await request(app)
+      .post(`/api/requests/${draftId}/approve`)
+      .set('Authorization', `Bearer ${gpsGlToken}`)
+      .send({ expectedStage: 3, comments: 'Stage 3 GPS GL OK' });
     expect(s3.status).toBe(200);
     expect(s3.body.request.currentStage).toBe(4);
-    expect(s3.body.request.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(s3.body.request.changeNo).toMatch(/^GPS\d{10}$/);
 
     // Verify GPS DM (EMP3002) has it in inbox, while EMP1002 does NOT
     const dmInbox = await request(app)

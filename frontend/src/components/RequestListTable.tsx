@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Edit3, Eye } from 'lucide-react';
+import { AlertCircle, Edit3, Eye, FileDown, Loader2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { downloadRequestPdf } from '../services/apiClient';
 import { formatChangeNoDisplay, RequestStatusBadge } from './StatusBadge';
-import { ChangeRequest } from '../types';
+import { ChangeRequest, formatRequestTypeLabel, formatShortRequestTypeLabel } from '../types';
 
 export function getRequestTypeConfig(type: string | null | undefined): {
   pillClasses: string;
@@ -33,24 +34,59 @@ interface RequestListTableProps {
 
 export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) => {
   const { currentUser, canCreateRequest } = useAuth();
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  const handleDownloadPdf = async (req: ChangeRequest) => {
+    if (downloadingId) return;
+    setPdfError(null);
+    setDownloadingId(req.id);
+    try {
+      await downloadRequestPdf(req.id, req.changeNo);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Failed to download request PDF.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   return (
     <div className="w-full overflow-x-auto">
-      <table className="w-full min-w-[1080px] table-fixed divide-y divide-slate-200 text-sm">
+      {pdfError && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 mb-1 flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800"
+        >
+          <span className="flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+            <span>{pdfError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPdfError(null)}
+            aria-label="Dismiss PDF error"
+            className="text-red-700 hover:text-red-900 p-0.5 rounded"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      <table className="w-full min-w-[1140px] table-fixed divide-y divide-slate-200 text-sm">
         <colgroup>
-          <col className="w-[17%]" />
-          <col className="w-[11%]" />
-          <col className="w-[12%]" />
-          <col className="w-[7.5%]" />
-          <col className="w-[23%]" />
-          <col className="w-[16.5%]" />
-          <col className="w-[13%]" />
+          <col className="w-[15.5%]" />
+          <col className="w-[10.5%]" />
+          <col className="w-[12.5%]" />
+          <col className="w-[5.5%]" />
+          <col className="w-[21.5%]" />
+          <col className="w-[14.5%]" />
+          <col className="w-[8.5%]" />
+          <col className="w-[11.5%]" />
         </colgroup>
         <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-xs uppercase tracking-wider border-b border-[#D2E4EE]">
           <tr>
             <th
               scope="col"
-              className="pl-5 pr-2 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="pl-5 pr-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
             >
               Change No.
             </th>
@@ -68,7 +104,7 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
             </th>
             <th
               scope="col"
-              className="pl-1 pr-3.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
+              className="px-2 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Items
             </th>
@@ -86,9 +122,15 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
             </th>
             <th
               scope="col"
-              className="pl-2 pr-5 py-3.5 align-middle text-right font-bold whitespace-nowrap"
+              className="px-2 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
-              <span className="inline-block w-[116px] text-center">Actions</span>
+              Actions
+            </th>
+            <th
+              scope="col"
+              className="pl-2 pr-4 py-3.5 align-middle text-center font-bold whitespace-nowrap"
+            >
+              Download PDF
             </th>
           </tr>
         </thead>
@@ -102,13 +144,14 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
               req.requesterId === currentUser?.id &&
               (req.status === 'DRAFT' || req.status === 'RETURNED_FOR_CORRECTION');
             const targetPath = canEditDraft ? `/requests/${req.id}/edit` : `/requests/${req.id}`;
+            const isDownloading = downloadingId === req.id;
 
             return (
               <tr
                 key={req.id}
                 className="bg-white hover:bg-slate-50/80 transition-colors"
               >
-                <td className="pl-5 pr-2 py-3.5 align-middle whitespace-nowrap truncate">
+                <td className="pl-5 pr-2.5 py-3 align-middle whitespace-nowrap truncate">
                   <Link
                     to={targetPath}
                     title={changeNoDisplay}
@@ -123,55 +166,81 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
                     )}
                   </Link>
                 </td>
-                <td className="px-2.5 py-3.5 align-middle text-left whitespace-nowrap">
+                <td className="px-2.5 py-3 align-middle text-left whitespace-nowrap">
                   <span
-                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeCfg.pillClasses}`}
+                    title={formatRequestTypeLabel(req.requestType)}
+                    className={`inline-flex items-center justify-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-semibold leading-none border ${typeCfg.pillClasses}`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${typeCfg.dotClasses}`}
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${typeCfg.dotClasses}`}
                       aria-hidden="true"
                     />
-                    {req.requestType || '—'}
+                    {formatShortRequestTypeLabel(req.requestType)}
                   </span>
                 </td>
                 <td
-                  className="px-2.5 py-3.5 align-middle text-[13px] text-slate-800 font-medium whitespace-nowrap truncate"
+                  className="px-2.5 py-3 align-middle text-[13px] text-slate-800 font-medium whitespace-nowrap truncate"
                   title={req.requesterDepartmentName}
                 >
                   {req.requesterDepartmentName}
                 </td>
-                <td className="pl-1 pr-3.5 py-3.5 align-middle text-center whitespace-nowrap">
-                  <span className="inline-flex items-center justify-center min-w-[30px] h-6 px-2 rounded-md bg-slate-100 border border-slate-200/80 text-xs font-bold text-navy-900 tabular-nums">
+                <td className="px-2 py-3 align-middle text-center whitespace-nowrap">
+                  <span className="inline-flex items-center justify-center min-w-[30px] h-6 px-2 rounded-md bg-slate-100 border border-slate-200/80 text-xs font-bold text-navy-900 tabular-nums leading-none">
                     {req.items.length}
                   </span>
                 </td>
-                <td className="px-2.5 py-3.5 align-middle whitespace-nowrap">
-                  <RequestStatusBadge
-                    status={req.status}
-                    currentStage={req.currentStage}
-                    approvalStages={req.approvalStages}
-                  />
+                <td className="px-2.5 py-3 align-middle whitespace-nowrap">
+                  <div className="flex items-center">
+                    <RequestStatusBadge
+                      status={req.status}
+                      currentStage={req.currentStage}
+                      approvalStages={req.approvalStages}
+                    />
+                  </div>
                 </td>
-                <td className="px-2.5 py-3.5 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
+                <td className="px-2.5 py-3 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
                   {updatedDisplay}
                 </td>
-                <td className="pl-2 pr-5 py-3.5 align-middle text-right whitespace-nowrap">
+                <td className="px-2 py-3 align-middle text-center whitespace-nowrap">
                   <Link
                     to={targetPath}
-                    className="w-[116px] h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 whitespace-nowrap shrink-0"
+                    className="w-[84px] h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold leading-none shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35),inset_0_1px_0_rgba(255,255,255,0.2)] hover:shadow transition-all duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185fa8]/35"
                   >
                     {canEditDraft ? (
                       <>
-                        <Edit3 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Edit</span>
                       </>
                     ) : (
                       <>
-                        <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>View</span>
                       </>
                     )}
                   </Link>
+                </td>
+                <td className="pl-2 pr-4 py-3 align-middle text-center whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdf(req)}
+                    disabled={Boolean(downloadingId)}
+                    title={`Download PDF${req.changeNo ? ` (${req.changeNo})` : ''}`}
+                    aria-label={`Download PDF for ${req.changeNo || req.id}`}
+                    className="w-[84px] h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-[#149689] to-[#0f766e] hover:from-[#0f8579] hover:to-[#0d625b] text-white text-xs font-semibold leading-none shadow-[0_2px_6px_-1px_rgba(15,118,110,0.32),inset_0_1px_0_rgba(255,255,255,0.2)] hover:shadow transition-all duration-150 whitespace-nowrap disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]/35"
+                  >
+                    {isDownloading ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin text-white shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <FileDown
+                        className="w-3.5 h-3.5 text-white shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>PDF</span>
+                  </button>
                 </td>
               </tr>
             );

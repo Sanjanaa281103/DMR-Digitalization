@@ -19,7 +19,7 @@ export function createApp(
     cors({
       origin: env.FRONTEND_URL,
       credentials: true,
-      exposedHeaders: ['Content-Disposition']
+      exposedHeaders: ['Content-Disposition', 'X-Export-Row-Count']
     })
   );
   app.use(express.json({ limit: '1mb' }));

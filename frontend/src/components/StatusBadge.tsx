@@ -135,11 +135,22 @@ export function resolveSixStepDots(
 
     if (stage) {
       if (stage.status === 'APPROVED' || stage.status === 'COMPLETED') {
-        const actorInfo = stage.actedByName
-          ? `Approved by ${stage.actedByName}${
-              stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
-            }`
-          : 'Approved';
+        const multiApprovals = stage.stageApprovals ?? [];
+        const actorInfo =
+          multiApprovals.length > 1
+            ? `Approved by ${multiApprovals
+                .map(
+                  (a) =>
+                    `${a.stageRoleTag ? `GPS ${a.stageRoleTag}: ` : ''}${a.actorName}${
+                      a.actorEmployeeCode ? ` (${a.actorEmployeeCode})` : ''
+                    }`
+                )
+                .join(' & ')}`
+            : stage.actedByName
+            ? `Approved by ${stage.actedByName}${
+                stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
+              }`
+            : 'Approved';
         return {
           stageNumber,
           stageName,
@@ -246,11 +257,11 @@ export const ApprovalProgressTracker: React.FC<{
 
   return (
     <div
-      className="inline-flex items-center gap-2.5"
+      className="inline-flex items-center gap-2.5 align-middle leading-none"
       role="group"
       aria-label={`Approval progress: ${groupSummary}`}
     >
-      <div className="inline-flex items-center" title={groupSummary}>
+      <div className="inline-flex items-center shrink-0" title={groupSummary}>
         {dots.map((dot, idx) => {
           const nextDot = dots[idx + 1];
           const dotClasses =
@@ -288,7 +299,7 @@ export const ApprovalProgressTracker: React.FC<{
               {idx < dots.length - 1 && (
                 <span
                   aria-hidden="true"
-                  className={`w-3.5 h-[2px] rounded-full shrink-0 ${lineClasses}`}
+                  className={`w-3 h-[2px] rounded-full shrink-0 ${lineClasses}`}
                 />
               )}
             </React.Fragment>
@@ -297,7 +308,7 @@ export const ApprovalProgressTracker: React.FC<{
       </div>
 
       {status === 'FINAL_APPROVED' && (
-        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap">
+        <span className="inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap shrink-0">
           Approved
         </span>
       )}
@@ -309,7 +320,7 @@ export const ApprovalProgressTracker: React.FC<{
               ? `Stage ${rejectedStage.stageNumber}: ${rejectedStage.stageName} — ${rejectedStage.statusLabel}`
               : 'Request rejected'
           }
-          className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-red-50 text-red-800 border border-red-200/90 whitespace-nowrap cursor-help"
+          className="inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none bg-red-50 text-red-800 border border-red-200/90 whitespace-nowrap shrink-0 cursor-help"
         >
           {rejectedStage
             ? `Rejected (S${rejectedStage.stageNumber})`
@@ -320,7 +331,7 @@ export const ApprovalProgressTracker: React.FC<{
       {status === 'IN_APPROVAL' && (
         <span
           title={currentDot ? `Stage ${currentDot.stageNumber}: ${currentDot.statusLabel}` : groupSummary}
-          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${
+          className={`inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none border whitespace-nowrap shrink-0 ${
             approvedCount === 0 && !hasPartialApproval
               ? 'bg-sky-50 text-[#0f4c81] border-sky-200/90'
               : 'bg-blue-50 text-[#0f4c81] border-blue-200/90'

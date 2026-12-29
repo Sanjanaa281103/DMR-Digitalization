@@ -1,4 +1,9 @@
-import { DirectoryEmployeeOption, PartCatalogItem } from '../types';
+import {
+  DirectoryEmployeeOption,
+  DropdownOption,
+  ManagedDropdownFieldKey,
+  PartCatalogItem
+} from '../types';
 import { apiFetch, getStoredSessionToken } from './apiClient';
 
 const REFERENCE_CACHE_TTL_MS = 60_000;
@@ -12,6 +17,7 @@ interface CacheEntry<T> {
 export interface GetCachedEmployeesOptions {
   forceRefresh?: boolean;
   stage?: number;
+  role?: 'TL' | 'GL';
   requesterDeptId?: string;
 }
 
@@ -26,6 +32,10 @@ const employeesInFlight = new Map<
 
 let partsCache: CacheEntry<{ adapter: string; parts: PartCatalogItem[] }> | null = null;
 let partsInFlight: Promise<{ adapter: string; parts: PartCatalogItem[] }> | null = null;
+
+type DropdownOptionsMap = { DIVISION: DropdownOption[]; LINE: DropdownOption[] };
+let dropdownCache: CacheEntry<{ options: DropdownOptionsMap }> | null = null;
+let dropdownInFlight: Promise<{ options: DropdownOptionsMap }> | null = null;
 
 function isEntryValid<T>(entry: CacheEntry<T> | null | undefined, currentToken: string): entry is CacheEntry<T> {
   return Boolean(
@@ -46,8 +56,9 @@ export async function getCachedEmployees(
 ): Promise<{ adapter: string; employees: DirectoryEmployeeOption[] }> {
   const token = getStoredSessionToken() ?? '';
   const stageKey = options?.stage !== undefined ? String(options.stage) : 'all';
+  const roleKey = options?.role ?? 'any';
   const deptKey = options?.requesterDeptId?.trim() ?? '';
-  const cacheKey = `${stageKey}|${deptKey}`;
+  const cacheKey = `${stageKey}|${roleKey}|${deptKey}`;
 
   const cached = employeesCache.get(cacheKey);
   if (!options?.forceRefresh && isEntryValid(cached, token)) {
@@ -61,6 +72,9 @@ export async function getCachedEmployees(
   const params = new URLSearchParams();
   if (options?.stage !== undefined) {
     params.set('stage', String(options.stage));
+  }
+  if (options?.role) {
+    params.set('role', options.role);
   }
   if (deptKey) {
     params.set('requesterDeptId', deptKey);
@@ -127,9 +141,67 @@ export async function getCachedParts(options?: {
   return promise;
 }
 
+export async function getCachedDropdownOptions(options?: {
+  forceRefresh?: boolean;
+}): Promise<{ options: DropdownOptionsMap }> {
+  const token = getStoredSessionToken() ?? '';
+  if (!options?.forceRefresh && isEntryValid(dropdownCache, token)) {
+    return dropdownCache.data;
+  }
+  if (!options?.forceRefresh && dropdownInFlight) {
+    return dropdownInFlight;
+  }
+
+  const reqToken = token;
+  const promise = apiFetch<{ options: DropdownOptionsMap }>('/dropdown-options')
+    .then((res) => {
+      if (reqToken && getStoredSessionToken() === reqToken) {
+        dropdownCache = {
+          token: reqToken,
+          data: res,
+          expiresAt: Date.now() + REFERENCE_CACHE_TTL_MS
+        };
+      }
+      return res;
+    })
+    .finally(() => {
+      if (dropdownInFlight === promise) {
+        dropdownInFlight = null;
+      }
+    });
+
+  dropdownInFlight = promise;
+  return promise;
+}
+
+export async function createManagedDropdownOption(
+  fieldKey: ManagedDropdownFieldKey,
+  value: string
+): Promise<DropdownOption> {
+  const res = await apiFetch<{ option: DropdownOption }>('/dropdown-options', {
+    method: 'POST',
+    body: JSON.stringify({ fieldKey, value })
+  });
+  dropdownCache = null;
+  return res.option;
+}
+
+export async function deleteManagedDropdownOption(id: string): Promise<DropdownOption> {
+  const res = await apiFetch<{ option: DropdownOption }>(
+    `/dropdown-options/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE'
+    }
+  );
+  dropdownCache = null;
+  return res.option;
+}
+
 export function clearReferenceCatalogCache(): void {
   employeesCache.clear();
   employeesInFlight.clear();
   partsCache = null;
   partsInFlight = null;
+  dropdownCache = null;
+  dropdownInFlight = null;
 }

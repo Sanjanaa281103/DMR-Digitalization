@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Settings, Users, Package, Mail, ShieldAlert, Plus } from 'lucide-react';
+import { Settings, Users, Mail, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import {
   ApprovalMapping,
   ApprovalPolicy,
   Department,
-  MockPart,
   NotificationLog,
-  SystemRole,
   User
 } from '../types';
 
@@ -16,7 +14,6 @@ interface SetupOverview {
   departments: Department[];
   users: User[];
   approvalMappings: ApprovalMapping[];
-  mockParts: MockPart[];
   adapters: Record<string, string>;
 }
 
@@ -47,24 +44,6 @@ export const AdminSetupPage: React.FC = () => {
       }
     >
   >({});
-
-  // New mock user form
-  const [newUser, setNewUser] = useState({
-    employeeCode: '',
-    displayName: '',
-    email: '',
-    roleTitle: '',
-    systemRole: 'REQUESTER' as SystemRole,
-    departmentId: ''
-  });
-
-  // New mock part form
-  const [newPart, setNewPart] = useState({
-    gpsPartNumber: '',
-    descriptionSpec: '',
-    category: 'Connectors',
-    defaultUnit: 'Nos'
-  });
 
   const loadData = useCallback(async () => {
     if (!isAdmin) {
@@ -109,9 +88,6 @@ export const AdminSetupPage: React.FC = () => {
         };
       });
       setMappingDrafts(mapState);
-      if (setupRes.departments.length > 0 && !newUser.departmentId) {
-        setNewUser((prev) => ({ ...prev, departmentId: setupRes.departments[0].id }));
-      }
     } catch (err) {
       setBanner({
         type: 'err',
@@ -120,7 +96,7 @@ export const AdminSetupPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     loadData();
@@ -145,63 +121,13 @@ export const AdminSetupPage: React.FC = () => {
     }
   };
 
-  const handleAddMockUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBanner(null);
-    try {
-      await apiFetch('/admin/users', {
-        method: 'POST',
-        body: JSON.stringify(newUser)
-      });
-      setNewUser({
-        employeeCode: '',
-        displayName: '',
-        email: '',
-        roleTitle: '',
-        systemRole: 'REQUESTER',
-        departmentId: setup?.departments[0]?.id ?? ''
-      });
-      setBanner({ type: 'ok', text: 'Mock user added.' });
-      await loadData();
-    } catch (err) {
-      setBanner({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to create mock user'
-      });
-    }
-  };
-
-  const handleAddMockPart = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBanner(null);
-    try {
-      await apiFetch('/admin/parts', {
-        method: 'POST',
-        body: JSON.stringify(newPart)
-      });
-      setNewPart({
-        gpsPartNumber: '',
-        descriptionSpec: '',
-        category: 'Connectors',
-        defaultUnit: 'Nos'
-      });
-      setBanner({ type: 'ok', text: 'Sample mock part saved.' });
-      await loadData();
-    } catch (err) {
-      setBanner({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save mock part'
-      });
-    }
-  };
-
   if (!isAdmin) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-lg mx-auto text-center space-y-3 shadow-card">
         <ShieldAlert className="w-8 h-8 text-red-700 mx-auto" />
         <h2 className="text-lg font-bold text-navy-900">Access Restricted</h2>
         <p className="text-sm text-slate-600">
-          Dev / Admin Setup is restricted to authorized development administrators only.
+          Admin Setup is restricted to authorized system administrators only.
         </p>
       </div>
     );
@@ -211,7 +137,7 @@ export const AdminSetupPage: React.FC = () => {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-card">
         <div className="w-7 h-7 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin mx-auto mb-3" />
-        <p className="text-sm text-slate-500">Loading Development / Admin Setup...</p>
+        <p className="text-sm text-slate-500">Loading Admin Setup...</p>
       </div>
     );
   }
@@ -230,11 +156,11 @@ export const AdminSetupPage: React.FC = () => {
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-[#0b1f44] tracking-tight">
-                Development / Admin Setup (Mock Environment)
+                Admin Setup
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                Configure mock users, department approval mappings, sample GPS parts, and inspect
-                development email notification logs.
+                Configure department approval mappings, inspect active integration adapters, review
+                directory users, and view system notification logs.
               </p>
             </div>
           </div>
@@ -505,190 +431,53 @@ export const AdminSetupPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Mock Users & Sample Parts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Mock Users */}
-        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center gap-2">
-            <Users className="w-4 h-4" />
-            <h3 className="text-sm font-bold tracking-tight">Mock Users ({setup.users.length})</h3>
-          </div>
-          <div className="p-4 space-y-4">
-            <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE]">
-                  <tr>
-                    <th className="px-3 py-2 text-left">Name</th>
-                    <th className="px-3 py-2 text-left">Role</th>
-                    <th className="px-3 py-2 text-left">Department</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {setup.users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="px-3 py-2">
-                        <div className="font-semibold text-navy-900">{u.displayName}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{u.email}</div>
-                      </td>
-                      <td className="px-3 py-2 font-mono">{u.systemRole}</td>
-                      <td className="px-3 py-2">{u.department?.name || u.department?.code}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {isAdmin && (
-              <form onSubmit={handleAddMockUser} className="space-y-2 border-t pt-3">
-                <div className="text-xs font-semibold text-navy-900">Add Mock User</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    required
-                    placeholder="Employee Code (e.g. MOCK-4001)"
-                    value={newUser.employeeCode}
-                    onChange={(e) => setNewUser({ ...newUser, employeeCode: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    required
-                    placeholder="Display Name"
-                    value={newUser.displayName}
-                    onChange={(e) => setNewUser({ ...newUser, displayName: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    required
-                    type="email"
-                    placeholder="Email (mock@example.invalid)"
-                    value={newUser.email}
-                    onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    required
-                    placeholder="Role Title"
-                    value={newUser.roleTitle}
-                    onChange={(e) => setNewUser({ ...newUser, roleTitle: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <select
-                    value={newUser.systemRole}
-                    onChange={(e) =>
-                      setNewUser({ ...newUser, systemRole: e.target.value as SystemRole })
-                    }
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="REQUESTER">REQUESTER</option>
-                    <option value="MANAGER">MANAGER</option>
-                    <option value="HOD">HOD</option>
-                    <option value="GPS_TL_GL">GPS_TL_GL</option>
-                    <option value="GPS_DM">GPS_DM</option>
-                    <option value="GPS_HOD">GPS_HOD</option>
-                    <option value="ADMIN">ADMIN</option>
-                  </select>
-                  <select
-                    value={newUser.departmentId}
-                    onChange={(e) => setNewUser({ ...newUser, departmentId: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  >
-                    {setup.departments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-sm transition-all"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add Mock User
-                </button>
-              </form>
-            )}
-          </div>
-        </section>
-
-        {/* Sample Mock Parts */}
-        <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-          <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center gap-2">
-            <Package className="w-4 h-4" />
-            <h3 className="text-sm font-bold tracking-tight">
-              Sample Mock GPS Part Catalog ({setup.mockParts.length})
-            </h3>
-          </div>
-          <div className="p-4 space-y-4">
-            <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE]">
-                  <tr>
-                    <th className="px-3 py-2 text-left">Part No.</th>
-                    <th className="px-3 py-2 text-left">Description &amp; Spec</th>
-                    <th className="px-3 py-2 text-left">Category</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {setup.mockParts.map((p) => (
-                    <tr key={p.id}>
-                      <td className="px-3 py-2 font-mono font-semibold text-navy-900">
-                        {p.gpsPartNumber}
-                      </td>
-                      <td className="px-3 py-2">{p.descriptionSpec}</td>
-                      <td className="px-3 py-2">{p.category}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {isAdmin && (
-              <form onSubmit={handleAddMockPart} className="space-y-2 border-t pt-3">
-                <div className="text-xs font-semibold text-navy-900">Add / Update Sample Part</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    required
-                    placeholder="GPS Part Number (e.g. MOCK-GPS-009)"
-                    value={newPart.gpsPartNumber}
-                    onChange={(e) => setNewPart({ ...newPart, gpsPartNumber: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    required
-                    placeholder="Category (e.g. Hardware)"
-                    value={newPart.category}
-                    onChange={(e) => setNewPart({ ...newPart, category: e.target.value })}
-                    className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <input
-                    required
-                    placeholder="Description & Specification [MOCK]"
-                    value={newPart.descriptionSpec}
-                    onChange={(e) => setNewPart({ ...newPart, descriptionSpec: e.target.value })}
-                    className="col-span-2 rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-sm transition-all"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Save Sample Part
-                </button>
-              </form>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* Development Notification Logs & Email Preview */}
+      {/* Directory Users */}
       <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
-        <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between">
+        <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center gap-2">
+          <Users className="w-4 h-4" />
+          <h3 className="text-sm font-bold tracking-tight">
+            Directory Users ({setup.users.length})
+          </h3>
+        </div>
+        <div className="p-4">
+          <div className="max-h-72 overflow-y-auto border border-slate-200 rounded">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] border-b border-[#D2E4EE] sticky top-0">
+                <tr>
+                  <th className="px-3 py-2 text-left">Employee</th>
+                  <th className="px-3 py-2 text-left">Employee ID</th>
+                  <th className="px-3 py-2 text-left">Role</th>
+                  <th className="px-3 py-2 text-left">Department</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {setup.users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-navy-900">{u.displayName}</div>
+                      <div className="font-mono text-[11px] text-slate-500">{u.email}</div>
+                    </td>
+                    <td className="px-3 py-2 font-mono">{u.employeeCode}</td>
+                    <td className="px-3 py-2 font-mono">{u.systemRole}</td>
+                    <td className="px-3 py-2">{u.department?.name || u.department?.code}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* System Notification Logs */}
+      <section className="bg-white rounded-xl border border-blue-200/90 shadow-[0_4px_16px_-4px_rgba(10,35,75,0.08)] overflow-hidden">
+        <div className="px-5 py-2.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Mail className="w-4 h-4" />
             <h3 className="text-sm font-bold tracking-tight">
-              Development Notification Logs &amp; Email Preview ({notifications.length})
+              System Notification Logs ({notifications.length})
             </h3>
           </div>
-          <span className="text-xs text-blue-100">Mock Email Adapter — No Real Emails Sent</span>
+          <span className="text-xs text-blue-100">{setup.adapters.notifications}</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">

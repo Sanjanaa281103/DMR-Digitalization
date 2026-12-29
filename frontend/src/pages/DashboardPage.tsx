@@ -8,17 +8,20 @@ import {
   CheckCircle2,
   Clock,
   FileEdit,
+  FileSpreadsheet,
   FolderKanban,
   Inbox,
+  Loader2,
   LucideIcon,
   RotateCcw,
   ShieldCheck,
+  X,
   XCircle
 } from 'lucide-react';
 import { ApprovalQueueTable } from '../components/ApprovalQueueTable';
 import { RequestListTable } from '../components/RequestListTable';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../services/apiClient';
+import { apiFetch, downloadRequestsExcel } from '../services/apiClient';
 import { ChangeRequest, DashboardSummary } from '../types';
 import { validateDateRangeInputs } from '../utils/requestValidation';
 
@@ -49,6 +52,12 @@ export const DashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportFromDate, setExportFromDate] = useState('');
+  const [exportToDate, setExportToDate] = useState('');
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
     async (fromDate: string, toDate: string, isInitial: boolean) => {
@@ -100,6 +109,42 @@ export const DashboardPage: React.FC = () => {
     setToDateInput('');
     setAppliedFromDate('');
     setAppliedToDate('');
+  };
+
+  const handleOpenExportModal = () => {
+    setExportError(null);
+    setExportFromDate(appliedFromDate || fromDateInput);
+    setExportToDate(appliedToDate || toDateInput);
+    setExportModalOpen(true);
+  };
+
+  const handleExportExcel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rangeErr = validateDateRangeInputs(exportFromDate, exportToDate);
+    if (rangeErr) {
+      setExportError(rangeErr);
+      return;
+    }
+    setExportError(null);
+    setExportNotice(null);
+    setExportingExcel(true);
+    try {
+      const res = await downloadRequestsExcel({
+        fromDate: exportFromDate || undefined,
+        toDate: exportToDate || undefined,
+        scope: 'all'
+      });
+      setExportModalOpen(false);
+      setExportNotice(
+        res.rowCount === 0
+          ? `Exported ${res.filename} (0 matching requests in the selected date range).`
+          : `Exported ${res.rowCount} request(s) to ${res.filename}.`
+      );
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export Excel file.');
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   if (loading) {
@@ -530,13 +575,43 @@ export const DashboardPage: React.FC = () => {
               {recentTotalCount}
             </span>
           </div>
-          <Link
-            to={buildFilteredLink('/requests')}
-            className="w-[116px] py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
-          >
-            View All <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenExportModal}
+              className="py-1.5 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Export to Excel
+            </button>
+            <Link
+              to={buildFilteredLink('/requests')}
+              className="w-[116px] py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-[#e8eff8] hover:border-navy-200 text-xs font-semibold text-navy-800 inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
+            >
+              View All <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
         </div>
+
+        {exportNotice && (
+          <div
+            role="status"
+            className="mx-5 mt-3 mb-1 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900"
+          >
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span>{exportNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setExportNotice(null)}
+              aria-label="Dismiss export notice"
+              className="text-emerald-700 hover:text-emerald-950 p-0.5 rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {recentRows.length === 0 ? (
           <div className="px-5 py-8 text-center text-sm text-slate-500">
@@ -548,6 +623,116 @@ export const DashboardPage: React.FC = () => {
           <RequestListTable requests={recentRows} />
         )}
       </section>
+
+      {exportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="export-excel-modal-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-3.5 bg-gradient-to-r from-[#0f4c81] via-[#1565a8] to-[#0d9488] text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                <h4 id="export-excel-modal-title" className="text-sm font-bold">
+                  Export Requests to Excel (.xlsx)
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(false)}
+                disabled={exportingExcel}
+                aria-label="Close Excel export dialog"
+                className="text-white/80 hover:text-white p-0.5 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExportExcel} className="p-5 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Select a Start Date and End Date to export <strong>all matching requests</strong>{' '}
+                within your authorized scope (leave dates blank to export all available records).
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="export-from-date"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Start Date
+                  </label>
+                  <input
+                    id="export-from-date"
+                    type="date"
+                    value={exportFromDate}
+                    max={exportToDate || undefined}
+                    onChange={(e) => {
+                      setExportFromDate(e.target.value);
+                      if (exportError) setExportError(null);
+                    }}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="export-to-date"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    End Date
+                  </label>
+                  <input
+                    id="export-to-date"
+                    type="date"
+                    value={exportToDate}
+                    min={exportFromDate || undefined}
+                    onChange={(e) => {
+                      setExportToDate(e.target.value);
+                      if (exportError) setExportError(null);
+                    }}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#185fa8]/20 focus:border-[#185fa8]"
+                  />
+                </div>
+              </div>
+
+              {exportError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-1.5 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-800"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                  <span>{exportError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setExportModalOpen(false)}
+                  disabled={exportingExcel}
+                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={exportingExcel}
+                  className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+                >
+                  {exportingExcel ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                  )}
+                  {exportingExcel ? 'Generating .xlsx...' : 'Download Excel (.xlsx)'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

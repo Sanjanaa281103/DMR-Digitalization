@@ -75,13 +75,13 @@ export async function apiFetch<T>(
 
 export function formatPdfDownloadFilename(changeNo?: string | null): string {
   const trimmed = changeNo?.trim();
-  if (!trimmed) {
-    return 'DMR.pdf';
+  if (trimmed) {
+    const safeChangeNo = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
+    if (safeChangeNo) {
+      return `DMR_${safeChangeNo}.pdf`;
+    }
   }
-  const match = /^GPS\d{4}(.+)$/i.exec(trimmed);
-  const rawSerial = (match ? match[1] : trimmed.replace(/^GPS1226/i, '')).trim();
-  const safeSerial = rawSerial.replace(/[^A-Za-z0-9_-]/g, '');
-  return safeSerial ? `DMR${safeSerial}.pdf` : 'DMR.pdf';
+  return 'DMR.pdf';
 }
 
 function parseDownloadFilename(headerValue: string | null, changeNo?: string | null): string {
@@ -125,7 +125,10 @@ export async function downloadRequestPdf(
   }
 
   const blob = await response.blob();
-  const filename = parseDownloadFilename(response.headers.get('Content-Disposition'), changeNo);
+  const filename = parseDownloadFilename(
+    response.headers.get('Content-Disposition'),
+    changeNo
+  );
 
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -135,4 +138,71 @@ export async function downloadRequestPdf(
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+export async function downloadRequestsExcel(params: {
+  fromDate?: string;
+  toDate?: string;
+  tzOffset?: number;
+  status?: string;
+  search?: string;
+  scope?: 'mine' | 'all';
+}): Promise<{ rowCount: number; filename: string }> {
+  const token = getStoredSessionToken();
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const qs = new URLSearchParams();
+  if (params.fromDate) qs.set('fromDate', params.fromDate);
+  if (params.toDate) qs.set('toDate', params.toDate);
+  if (params.fromDate || params.toDate) {
+    qs.set('tzOffset', String(params.tzOffset ?? new Date().getTimezoneOffset()));
+  }
+  if (params.status && params.status !== 'ALL') qs.set('status', params.status);
+  if (params.search?.trim()) qs.set('search', params.search.trim());
+  if (params.scope) qs.set('scope', params.scope);
+
+  const queryStr = qs.toString();
+  const response = await fetch(`/api/requests/export${queryStr ? `?${queryStr}` : ''}`, {
+    method: 'GET',
+    cache: 'no-store',
+    headers
+  });
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401 && token) {
+      setStoredSessionToken(null);
+      unauthorizedListener?.();
+    }
+    throw new ApiError(
+      response.status,
+      payload.error || `Excel export failed (${response.status})`,
+      payload.code,
+      payload.fieldErrors
+    );
+  }
+
+  const blob = await response.blob();
+  const headerDisp = response.headers.get('Content-Disposition');
+  const match = headerDisp ? /filename="?([^";]+)"?/i.exec(headerDisp) : null;
+  const filename = match?.[1]?.trim() || 'GPS_Change_Requests_Export.xlsx';
+  const rowCountHeader = response.headers.get('X-Export-Row-Count');
+  const rowCount = rowCountHeader !== null ? Number.parseInt(rowCountHeader, 10) : 0;
+
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+  return {
+    rowCount: Number.isNaN(rowCount) ? 0 : rowCount,
+    filename
+  };
 }

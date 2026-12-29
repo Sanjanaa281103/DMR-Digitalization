@@ -361,10 +361,15 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
 
     await workflowService.approveStage(submitted.id, { expectedStage: 1, comments: 'Mgr OK' }, mgr);
     await workflowService.approveStage(submitted.id, { expectedStage: 2, comments: 'HOD OK' }, hod);
-    const afterS3 = await workflowService.approveStage(
+    await workflowService.approveStage(
       submitted.id,
       { expectedStage: 3, comments: 'TL1 OK' },
       tl1
+    );
+    const afterS3 = await workflowService.approveStage(
+      submitted.id,
+      { expectedStage: 3, comments: 'GL OK' },
+      tl2
     );
     await workflowService.approveStage(submitted.id, { expectedStage: 4, comments: 'DM OK' }, dm);
     const afterS5 = await workflowService.approveStage(
@@ -606,6 +611,7 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     const mgrToken = await activateAndGetToken(app, 'EMP1002', 'SwitchMgrPass1');
     const hodToken = await activateAndGetToken(app, 'EMP1003', 'SwitchHodPass1');
     const tlToken = await activateAndGetToken(app, 'EMP3001', 'SwitchTlPass1');
+    const glToken = await activateAndGetToken(app, 'EMP3004', 'SwitchGlPass1');
     await activateAndGetToken(app, 'EMP3002', 'SwitchRaviPass1');
 
     // Submit and advance to Stage 4 (GPS DM - Ravi Verma)
@@ -652,6 +658,14 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${tlToken}`)
+          .send({ expectedStage: 3 })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${glToken}`)
           .send({ expectedStage: 3 })
       ).status
     ).toBe(200);
@@ -889,6 +903,19 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
         HOD: 'GPS HOD SELECTED'
       },
       {
+        EMP_NO: '10402',
+        EMP_NAME: 'GPS GL SELECTED',
+        EMP_GRADE: 'Z21',
+        DESIGNATION: 'SENIOR ENGINEER',
+        DEPARTMENT: '137',
+        DEPARTMENTNAME: 'PC - GPS',
+        MAILID: 'gps.gl@company.example',
+        REPORTING_MANAGERNO: '10501',
+        REPORTING_MANAGER: 'GPS DM SELECTED',
+        HOD_NO: '10601',
+        HOD: 'GPS HOD SELECTED'
+      },
+      {
         EMP_NO: '10501',
         EMP_NAME: 'GPS DM SELECTED',
         EMP_GRADE: 'Z31',
@@ -973,6 +1000,7 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     const mgr2Token = await activateAndGetToken(app, '10202', 'LiveFlow#1');
     const hodToken = await activateAndGetToken(app, '10301', 'LiveFlow#1');
     const tlToken = await activateAndGetToken(app, '10401', 'LiveFlow#1');
+    const glToken = await activateAndGetToken(app, '10402', 'LiveFlow#1');
     const dmToken = await activateAndGetToken(app, '10501', 'LiveFlow#1');
     const gpsHodToken = await activateAndGetToken(app, '10601', 'LiveFlow#1');
 
@@ -1076,11 +1104,18 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${hodToken}`)
-          .send({ expectedStage: 2, nextApproverEmployeeCode: '10401' })
+          .send({
+            expectedStage: 2,
+            nextGpsTlEmployeeCode: '10401',
+            nextGpsGlEmployeeCode: '10402'
+          })
       ).status
     ).toBe(200);
     expect(approvalRecipientsFor('Hello GPS TL SELECTED,').map((m) => m.to)).toEqual([
       'gps.tl@company.example'
+    ]);
+    expect(approvalRecipientsFor('Hello GPS GL SELECTED,').map((m) => m.to)).toEqual([
+      'gps.gl@company.example'
     ]);
 
     expect(
@@ -1088,6 +1123,17 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${tlToken}`)
+          .send({ expectedStage: 3 })
+      ).status
+    ).toBe(200);
+    // GPS DM must NOT be notified after only TL approves
+    expect(approvalRecipientsFor('Hello GPS DM SELECTED,')).toEqual([]);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${glToken}`)
           .send({ expectedStage: 3, nextApproverEmployeeCode: '10501' })
       ).status
     ).toBe(200);

@@ -10,7 +10,7 @@ import {
 import { AppError } from '../utils/errors';
 import { ApiEmployeeDirectoryService } from './api/apiEmployeeDirectory';
 import { ApiGpsPartMasterService } from './api/apiPartMaster';
-import { MockApprovalMappingService } from './mock/mockApprovalMapping';
+import { RepositoryApprovalMappingService } from './approvalMappingService';
 import { MockDevAuthService } from './mock/mockAuthService';
 import { MockEmployeeDirectoryService } from './mock/mockEmployeeDirectory';
 import { MockNotificationService } from './mock/mockNotificationService';
@@ -71,7 +71,7 @@ export function createIntegrationRegistry(repo: IDataRepository): IntegrationReg
   return {
     partMaster,
     directory,
-    approvalMapping: new MockApprovalMappingService(repo),
+    approvalMapping: new RepositoryApprovalMappingService(repo),
     auth,
     notifications,
     ssoConfigured

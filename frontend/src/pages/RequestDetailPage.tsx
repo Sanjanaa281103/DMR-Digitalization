@@ -24,8 +24,23 @@ import { SpecificationChangeFields } from '../components/SpecificationChangeFiel
 import { RequestStatusBadge, StageStatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, downloadRequestPdf } from '../services/apiClient';
-import { getCachedEmployees } from '../services/referenceCatalogCache';
-import { ChangePointRow, ChangeRequest, DirectoryEmployeeOption } from '../types';
+import {
+  createManagedDropdownOption,
+  deleteManagedDropdownOption,
+  getCachedDropdownOptions,
+  getCachedEmployees
+} from '../services/referenceCatalogCache';
+import {
+  ChangePointRow,
+  ChangeRequest,
+  DirectoryEmployeeOption,
+  DropdownOption,
+  formatRequestTypeLabel,
+  LINE_OPTIONS,
+  LOCATION_DIVISIONS,
+  ManagedDropdownFieldKey,
+  normalizeDropdownKey
+} from '../types';
 import {
   canApproverEditRequest,
   isRequestDetailsFrozen,
@@ -72,8 +87,12 @@ export const RequestDetailPage: React.FC = () => {
   // Approval action state
   const [comments, setComments] = useState('');
   const [employees, setEmployees] = useState<DirectoryEmployeeOption[]>([]);
+  const [stage3TlEmployees, setStage3TlEmployees] = useState<DirectoryEmployeeOption[]>([]);
+  const [stage3GlEmployees, setStage3GlEmployees] = useState<DirectoryEmployeeOption[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [nextApproverCode, setNextApproverCode] = useState('');
+  const [nextGpsTlCode, setNextGpsTlCode] = useState('');
+  const [nextGpsGlCode, setNextGpsGlCode] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<'approve' | 'reject' | null>(null);
@@ -105,14 +124,31 @@ export const RequestDetailPage: React.FC = () => {
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [divisionOptions, setDivisionOptions] = useState<string[]>([...LOCATION_DIVISIONS]);
+  const [lineOptions, setLineOptions] = useState<string[]>([...LINE_OPTIONS]);
+  const [divisionOptionRecords, setDivisionOptionRecords] = useState<DropdownOption[]>([]);
+  const [lineOptionRecords, setLineOptionRecords] = useState<DropdownOption[]>([]);
 
   const loadAll = useCallback(async () => {
     if (!id) return;
     setLoading(true);
     setError(null);
     try {
-      const reqRes = await apiFetch<{ request: ChangeRequest }>(`/requests/${id}`);
+      const [reqRes, ddRes] = await Promise.all([
+        apiFetch<{ request: ChangeRequest }>(`/requests/${id}`),
+        getCachedDropdownOptions().catch(() => null)
+      ]);
       setRequest(reqRes.request);
+      if (ddRes?.options) {
+        if (ddRes.options.DIVISION.length > 0) {
+          setDivisionOptionRecords(ddRes.options.DIVISION);
+          setDivisionOptions(ddRes.options.DIVISION.map((o) => o.value));
+        }
+        if (ddRes.options.LINE.length > 0) {
+          setLineOptionRecords(ddRes.options.LINE);
+          setLineOptions(ddRes.options.LINE.map((o) => o.value));
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request details');
     } finally {
@@ -152,23 +188,53 @@ export const RequestDetailPage: React.FC = () => {
     canCurrentUserAct && activeStage && activeStage.stageNumber < 5
   );
 
+  const isDualStage3Next = nextApprovalStage?.stageNumber === 3;
+  const isFirstOfTwoStage3Approvers = Boolean(
+    activeStage?.stageNumber === 3 &&
+      activeStage.approvalPolicy === 'ALL_REQUIRED' &&
+      (activeStage.stageApprovals?.length ?? 0) + 1 < activeStageEligibleIds.length
+  );
+
   useEffect(() => {
     if (!requiresNextApproverSelection || !nextApprovalStage) return;
     let active = true;
     setLoadingEmployees(true);
-    getCachedEmployees({
-      stage: nextApprovalStage.stageNumber,
-      requesterDeptId: request?.requesterDeptId
-    })
-      .then((res) => {
-        if (active) setEmployees(res.employees);
+    if (nextApprovalStage.stageNumber === 3) {
+      Promise.all([
+        getCachedEmployees({ stage: 3, role: 'TL' }),
+        getCachedEmployees({ stage: 3, role: 'GL' })
+      ])
+        .then(([tlRes, glRes]) => {
+          if (active) {
+            setStage3TlEmployees(tlRes.employees);
+            setStage3GlEmployees(glRes.employees);
+            setEmployees([]);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setStage3TlEmployees([]);
+            setStage3GlEmployees([]);
+          }
+        })
+        .finally(() => {
+          if (active) setLoadingEmployees(false);
+        });
+    } else {
+      getCachedEmployees({
+        stage: nextApprovalStage.stageNumber,
+        requesterDeptId: request?.requesterDeptId
       })
-      .catch(() => {
-        if (active) setEmployees([]);
-      })
-      .finally(() => {
-        if (active) setLoadingEmployees(false);
-      });
+        .then((res) => {
+          if (active) setEmployees(res.employees);
+        })
+        .catch(() => {
+          if (active) setEmployees([]);
+        })
+        .finally(() => {
+          if (active) setLoadingEmployees(false);
+        });
+    }
     return () => {
       active = false;
     };
@@ -178,15 +244,43 @@ export const RequestDetailPage: React.FC = () => {
     nextApprovalStage?.assignedApprovers && nextApprovalStage.assignedApprovers.length === 1
       ? nextApprovalStage.assignedApprovers[0].employeeCode
       : '';
+  const preselectedGpsTlCode =
+    nextApprovalStage?.stageNumber === 3 &&
+    nextApprovalStage.assignedApprovers &&
+    nextApprovalStage.assignedApprovers.length >= 2
+      ? nextApprovalStage.assignedApprovers[0].employeeCode
+      : '';
+  const preselectedGpsGlCode =
+    nextApprovalStage?.stageNumber === 3 &&
+    nextApprovalStage.assignedApprovers &&
+    nextApprovalStage.assignedApprovers.length >= 2
+      ? nextApprovalStage.assignedApprovers[1].employeeCode
+      : '';
 
   useEffect(() => {
     setNextApproverCode(preselectedNextCode);
-  }, [request?.id, activeStage?.stageNumber, preselectedNextCode]);
+    setNextGpsTlCode(preselectedGpsTlCode);
+    setNextGpsGlCode(preselectedGpsGlCode);
+  }, [
+    request?.id,
+    activeStage?.stageNumber,
+    preselectedNextCode,
+    preselectedGpsTlCode,
+    preselectedGpsGlCode
+  ]);
 
   const selectedNextApprover = employees.find((e) => e.employeeCode === nextApproverCode);
   const selectedNextApproverLabel = selectedNextApprover
     ? `${selectedNextApprover.displayName} (${selectedNextApprover.employeeCode})`
     : nextApproverCode;
+  const selectedGpsTl = stage3TlEmployees.find((e) => e.employeeCode === nextGpsTlCode);
+  const selectedGpsGl = stage3GlEmployees.find((e) => e.employeeCode === nextGpsGlCode);
+  const selectedStage3PairLabel =
+    nextGpsTlCode && nextGpsGlCode
+      ? `${selectedGpsTl ? `${selectedGpsTl.displayName} (${selectedGpsTl.employeeCode})` : nextGpsTlCode} (GPS TL) & ${
+          selectedGpsGl ? `${selectedGpsGl.displayName} (${selectedGpsGl.employeeCode})` : nextGpsGlCode
+        } (GPS GL)`
+      : '';
 
   const isFrozen = request ? isRequestDetailsFrozen(request) : false;
   const canApproverEdit = canApproverEditRequest(currentUser, request);
@@ -273,10 +367,21 @@ export const RequestDetailPage: React.FC = () => {
 
   const handleOpenDecision = (mode: 'approve' | 'reject') => {
     setActionError(null);
-    if (mode === 'approve' && activeStage && activeStage.stageNumber < 5 && !nextApproverCode.trim()) {
-      setActionError('Please select the next-stage approver before approving.');
-      document.getElementById('next-approver-combobox')?.focus();
-      return;
+    if (mode === 'approve' && activeStage && activeStage.stageNumber < 5) {
+      if (isDualStage3Next) {
+        if (!nextGpsTlCode.trim() || !nextGpsGlCode.trim()) {
+          setActionError('Please select both GPS TL and GPS GL approvers before approving.');
+          return;
+        }
+        if (nextGpsTlCode.trim() === nextGpsGlCode.trim()) {
+          setActionError('GPS TL and GPS GL must be two different employees.');
+          return;
+        }
+      } else if (!isFirstOfTwoStage3Approvers && !nextApproverCode.trim()) {
+        setActionError('Please select the next-stage approver before approving.');
+        document.getElementById('next-approver-combobox')?.focus();
+        return;
+      }
     }
     if (mode === 'reject' && !comments.trim()) {
       setActionError('Rejection comments are mandatory.');
@@ -299,12 +404,19 @@ export const RequestDetailPage: React.FC = () => {
         expectedStage: number;
         comments?: string;
         nextApproverEmployeeCode?: string;
+        nextGpsTlEmployeeCode?: string;
+        nextGpsGlEmployeeCode?: string;
       } = {
         expectedStage: activeStage.stageNumber,
         comments: comments.trim() || undefined
       };
-      if (pendingDecision === 'approve' && activeStage.stageNumber < 5 && nextApproverCode.trim()) {
-        bodyPayload.nextApproverEmployeeCode = nextApproverCode.trim();
+      if (pendingDecision === 'approve' && activeStage.stageNumber < 5) {
+        if (isDualStage3Next) {
+          bodyPayload.nextGpsTlEmployeeCode = nextGpsTlCode.trim();
+          bodyPayload.nextGpsGlEmployeeCode = nextGpsGlCode.trim();
+        } else if (nextApproverCode.trim()) {
+          bodyPayload.nextApproverEmployeeCode = nextApproverCode.trim();
+        }
       }
       await apiFetch<{ request: ChangeRequest }>(endpoint, {
         method: 'POST',
@@ -589,6 +701,65 @@ export const RequestDetailPage: React.FC = () => {
                 fieldErrors={editFieldErrors}
                 changeNo={request.changeNo}
                 showChangeNoCard
+                divisionOptions={divisionOptions}
+                lineOptions={lineOptions}
+                divisionOptionRecords={divisionOptionRecords}
+                lineOptionRecords={lineOptionRecords}
+                currentUserId={currentUser?.id ?? null}
+                isAdmin={currentUser?.systemRole === 'ADMIN'}
+                canAddDropdownOptions={canApproverEdit || currentUser?.systemRole === 'ADMIN'}
+                onAddDropdownOption={async (fieldKey: ManagedDropdownFieldKey, value: string) => {
+                  const created = await createManagedDropdownOption(fieldKey, value);
+                  if (fieldKey === 'DIVISION') {
+                    setDivisionOptionRecords((prev) =>
+                      prev.some((o) => o.id === created.id || o.value.toUpperCase() === created.value.toUpperCase())
+                        ? prev.map((o) => (o.value.toUpperCase() === created.value.toUpperCase() ? created : o))
+                        : [...prev, created]
+                    );
+                    setDivisionOptions((prev) =>
+                      prev.some((o) => o.toUpperCase() === created.value.toUpperCase())
+                        ? prev
+                        : [...prev, created.value]
+                    );
+                  } else {
+                    setLineOptionRecords((prev) =>
+                      prev.some((o) => o.id === created.id || o.value.toUpperCase() === created.value.toUpperCase())
+                        ? prev.map((o) => (o.value.toUpperCase() === created.value.toUpperCase() ? created : o))
+                        : [...prev, created]
+                    );
+                    setLineOptions((prev) =>
+                      prev.some((o) => o.toUpperCase() === created.value.toUpperCase())
+                        ? prev
+                        : [...prev, created.value]
+                    );
+                  }
+                  return created.value;
+                }}
+                onDeleteDropdownOption={async (opt) => {
+                  await deleteManagedDropdownOption(opt.id);
+                  const optKey = normalizeDropdownKey(opt.value);
+                  if (opt.fieldKey === 'DIVISION') {
+                    setDivisionOptionRecords((prev) => prev.filter((o) => o.id !== opt.id));
+                    setDivisionOptions((prev) =>
+                      prev.filter((v) => normalizeDropdownKey(v) !== optKey)
+                    );
+                    setEditFields((prev) =>
+                      normalizeDropdownKey(prev.locationDivision) === optKey
+                        ? { ...prev, locationDivision: '' }
+                        : prev
+                    );
+                  } else {
+                    setLineOptionRecords((prev) => prev.filter((o) => o.id !== opt.id));
+                    setLineOptions((prev) =>
+                      prev.filter((v) => normalizeDropdownKey(v) !== optKey)
+                    );
+                    setEditFields((prev) =>
+                      normalizeDropdownKey(prev.line) === optKey
+                        ? { ...prev, line: '' }
+                        : prev
+                    );
+                  }
+                }}
               />
             ) : (
               <div className="p-4 sm:p-5 space-y-4 bg-white">
@@ -607,7 +778,7 @@ export const RequestDetailPage: React.FC = () => {
                           className={`w-1.5 h-1.5 rounded-full ${typeBadge.dotClasses}`}
                           aria-hidden="true"
                         />
-                        {request.requestType}
+                        {formatRequestTypeLabel(request.requestType)}
                       </span>
                     ) : (
                       <span className="text-sm font-medium text-slate-800">—</span>
@@ -936,24 +1107,33 @@ export const RequestDetailPage: React.FC = () => {
                       )}
                     </div>
 
-                    {stage.stageApprovals &&
-                      stage.stageApprovals.length > 0 &&
-                      stage.status === 'PENDING' && (
-                        <div className="mt-2.5 ml-8 p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-slate-700 space-y-1">
-                          <div className="font-semibold text-navy-900">
-                            Recorded Approvals ({stage.stageApprovals.length}/
-                            {stage.assignedApproverIds?.length ?? stage.stageApprovals.length}):
-                          </div>
-                          {stage.stageApprovals.map((entry) => (
-                            <div key={entry.actorId}>
-                              {entry.actorName}
-                              {entry.actorEmployeeCode ? ` (${entry.actorEmployeeCode})` : ''} &mdash;{' '}
-                              {new Date(entry.actedAt).toLocaleString()}
-                              {entry.comments ? `: "${entry.comments}"` : ''}
-                            </div>
-                          ))}
+                    {stage.stageApprovals && stage.stageApprovals.length > 0 && (
+                      <div
+                        className={`mt-2.5 ml-8 p-2.5 rounded-lg border text-xs text-slate-700 space-y-1 ${
+                          stage.status === 'APPROVED'
+                            ? 'bg-emerald-50/70 border-emerald-200'
+                            : 'bg-blue-50/70 border-blue-200'
+                        }`}
+                      >
+                        <div className="font-semibold text-navy-900">
+                          Individual Approvals ({stage.stageApprovals.length}/
+                          {stage.assignedApproverIds?.length ?? stage.stageApprovals.length}):
                         </div>
-                      )}
+                        {stage.stageApprovals.map((entry) => (
+                          <div key={entry.actorId}>
+                            {entry.stageRoleTag ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 mr-1.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-[#0f4c81]">
+                                GPS {entry.stageRoleTag}
+                              </span>
+                            ) : null}
+                            {entry.actorName}
+                            {entry.actorEmployeeCode ? ` (${entry.actorEmployeeCode})` : ''} &mdash;{' '}
+                            {new Date(entry.actedAt).toLocaleString()}
+                            {entry.comments ? `: "${entry.comments}"` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {stage.comments && (
                       <div className="mt-2.5 ml-8 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 break-words">
@@ -995,37 +1175,122 @@ export const RequestDetailPage: React.FC = () => {
               </div>
             )}
 
-            {activeStage.stageNumber < 5 && nextApprovalStage && (
-              <div>
-                <label
-                  htmlFor="next-approver-combobox"
-                  className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5"
-                >
-                  Select Next Approver — Stage {nextApprovalStage.stageNumber} (
-                  {nextApprovalStage.stageNumber === 2
-                    ? 'User Department HOD'
-                    : nextApprovalStage.stageName}
-                  ) <span className="text-red-600 font-bold">*</span>
-                </label>
-                <EmployeeApproverCombobox
-                  id="next-approver-combobox"
-                  ariaLabel={`Select next approver for Stage ${nextApprovalStage.stageNumber}`}
-                  value={nextApproverCode}
-                  employees={employees}
-                  loadingEmployees={loadingEmployees}
-                  disabled={actionLoading || isEditing}
-                  hasError={Boolean(actionError && !nextApproverCode.trim())}
-                  placeholder="Search employee by name or ID..."
-                  onSelect={(code) => {
-                    setNextApproverCode(code);
-                    if (actionError) setActionError(null);
-                  }}
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Only the selected employee will be assigned and notified for Stage{' '}
-                  {nextApprovalStage.stageNumber}.
+            {activeStage.stageNumber === 3 && activeStage.approvalPolicy === 'ALL_REQUIRED' && (
+              <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-[#0f2b5c] space-y-1">
+                <div className="font-bold">
+                  Stage 3 Dual Approval Required ({activeStage.stageApprovals?.length ?? 0}/
+                  {activeStageEligibleIds.length} Completed)
+                </div>
+                <p className="text-slate-700">
+                  Both <strong>GPS TL</strong> and <strong>GPS GL</strong> must approve before this
+                  request moves to Stage 4 (GPS DM) and receives its Change Number.
                 </p>
+                {activeStage.stageApprovals && activeStage.stageApprovals.length > 0 && (
+                  <div className="pt-1 space-y-0.5">
+                    {activeStage.stageApprovals.map((entry) => (
+                      <div key={entry.actorId} className="text-emerald-800 font-medium">
+                        Approved by {entry.stageRoleTag ? `GPS ${entry.stageRoleTag} ` : ''}
+                        {entry.actorName} ({entry.actorEmployeeCode}) on{' '}
+                        {new Date(entry.actedAt).toLocaleString()}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
+            )}
+
+            {activeStage.stageNumber < 5 && nextApprovalStage && (
+              isDualStage3Next ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="next-gps-tl-combobox"
+                      className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5"
+                    >
+                      Select Stage 3 GPS TL <span className="text-red-600 font-bold">*</span>
+                    </label>
+                    <EmployeeApproverCombobox
+                      id="next-gps-tl-combobox"
+                      ariaLabel="Select Stage 3 GPS TL"
+                      value={nextGpsTlCode}
+                      employees={stage3TlEmployees}
+                      loadingEmployees={loadingEmployees}
+                      disabled={actionLoading || isEditing}
+                      hasError={Boolean(actionError && !nextGpsTlCode.trim())}
+                      placeholder="Search GPS TL by name or ID..."
+                      onSelect={(code) => {
+                        setNextGpsTlCode(code);
+                        if (actionError) setActionError(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="next-gps-gl-combobox"
+                      className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5"
+                    >
+                      Select Stage 3 GPS GL <span className="text-red-600 font-bold">*</span>
+                    </label>
+                    <EmployeeApproverCombobox
+                      id="next-gps-gl-combobox"
+                      ariaLabel="Select Stage 3 GPS GL"
+                      value={nextGpsGlCode}
+                      employees={stage3GlEmployees}
+                      loadingEmployees={loadingEmployees}
+                      disabled={actionLoading || isEditing}
+                      hasError={Boolean(actionError && (!nextGpsGlCode.trim() || nextGpsGlCode === nextGpsTlCode))}
+                      placeholder="Search GPS GL by name or ID..."
+                      onSelect={(code) => {
+                        setNextGpsGlCode(code);
+                        if (actionError) setActionError(null);
+                      }}
+                    />
+                  </div>
+                  <p className="md:col-span-2 text-[11px] text-slate-500 -mt-2">
+                    Both the selected GPS TL and GPS GL will be notified and must approve Stage 3 before advancing to GPS DM.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="next-approver-combobox"
+                    className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5"
+                  >
+                    Select Next Approver — Stage {nextApprovalStage.stageNumber} (
+                    {nextApprovalStage.stageNumber === 2
+                      ? 'User Department HOD'
+                      : nextApprovalStage.stageName}
+                    ){' '}
+                    {!isFirstOfTwoStage3Approvers ? (
+                      <span className="text-red-600 font-bold">*</span>
+                    ) : (
+                      <span className="text-slate-500 font-normal normal-case tracking-normal">
+                        (Optional until second Stage 3 approver completes Stage 3)
+                      </span>
+                    )}
+                  </label>
+                  <EmployeeApproverCombobox
+                    id="next-approver-combobox"
+                    ariaLabel={`Select next approver for Stage ${nextApprovalStage.stageNumber}`}
+                    value={nextApproverCode}
+                    employees={employees}
+                    loadingEmployees={loadingEmployees}
+                    disabled={actionLoading || isEditing}
+                    allowClear={isFirstOfTwoStage3Approvers}
+                    hasError={Boolean(actionError && !isFirstOfTwoStage3Approvers && !nextApproverCode.trim())}
+                    placeholder="Search employee by name or ID..."
+                    onSelect={(code) => {
+                      setNextApproverCode(code);
+                      if (actionError) setActionError(null);
+                    }}
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {isFirstOfTwoStage3Approvers
+                      ? `Stage 4 (${nextApprovalStage.stageName}) will only be notified after both GPS TL and GPS GL approve.`
+                      : `Only the selected employee will be assigned and notified for Stage ${nextApprovalStage.stageNumber}.`}
+                  </p>
+                </div>
+              )
             )}
 
             <div>
@@ -1096,8 +1361,12 @@ export const RequestDetailPage: React.FC = () => {
         }
         description={
           pendingDecision === 'approve'
-            ? nextApprovalStage
-              ? nextApprovalStage.stageNumber === 5
+            ? isFirstOfTwoStage3Approvers
+              ? 'Your approval will be recorded for Stage 3. The request will remain at Stage 3 until the remaining GPS TL/GL approver also approves.'
+              : nextApprovalStage
+              ? isDualStage3Next
+                ? `Upon confirmation, the request will be forwarded to ${selectedStage3PairLabel} for Stage 3 dual approval.`
+                : nextApprovalStage.stageNumber === 5
                 ? `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage 5 Final Approval.`
                 : `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage ${nextApprovalStage.stageNumber} (${
                     nextApprovalStage.stageNumber === 2

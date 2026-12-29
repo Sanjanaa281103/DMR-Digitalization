@@ -292,6 +292,7 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     const isMgr = await activateUser(app, '11003');
     const isDgm = await activateUser(app, '11004');
     const gpsTl = await activateUser(app, '12001');
+    const gpsGl = await activateUser(app, '12002');
     const gpsDm = await activateUser(app, '12004');
     const pcDgm = await activateUser(app, '13004');
 
@@ -478,11 +479,11 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     expect(badAmS1.status).toBe(400);
     expect(badAmS1.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
 
-    // EXECUTIVE (12003) rejected for Stage 3 GPS TL/GL
+    // EXECUTIVE (12003) rejected for Stage 3 GPS TL
     const badExecS3 = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${reqUser.token}`)
-      .send({ ...baseBody, stageApprovers: { '1': '11003', '3': '12003' } });
+      .send({ ...baseBody, stageApprovers: { '1': '11003', '3_TL': '12003', '3_GL': '12002' } });
     expect(badExecS3.status).toBe(400);
     expect(badExecS3.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
 
@@ -534,13 +535,13 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       ).status
     ).toBe(200);
 
-    // Stage 2 -> Stage 3: reject EXECUTIVE (12003) & non-GPS Senior Engineer (13001); accept GPS TL (12001)
+    // Stage 2 -> Stage 3: reject EXECUTIVE (12003) & non-GPS Senior Engineer (13001); accept GPS TL (12001) + GPS GL (12002)
     expect(
       (
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${isDgm.token}`)
-          .send({ expectedStage: 2, nextApproverEmployeeCode: '12003' })
+          .send({ expectedStage: 2, nextGpsTlEmployeeCode: '12003', nextGpsGlEmployeeCode: '12002' })
       ).status
     ).toBe(400);
     expect(
@@ -548,7 +549,7 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${isDgm.token}`)
-          .send({ expectedStage: 2, nextApproverEmployeeCode: '13001' })
+          .send({ expectedStage: 2, nextGpsTlEmployeeCode: '12001', nextGpsGlEmployeeCode: '13001' })
       ).status
     ).toBe(400);
     expect(
@@ -556,16 +557,24 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${isDgm.token}`)
-          .send({ expectedStage: 2, nextApproverEmployeeCode: '12001' })
+          .send({ expectedStage: 2, nextGpsTlEmployeeCode: '12001', nextGpsGlEmployeeCode: '12002' })
       ).status
     ).toBe(200);
 
-    // Stage 3 -> Stage 4: reject AM (12005); accept GPS DM (12004)
+    // Stage 3 -> TL approves first (stays Stage 3), then GL approves -> reject AM (12005); accept GPS DM (12004)
     expect(
       (
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
           .set('Authorization', `Bearer ${gpsTl.token}`)
+          .send({ expectedStage: 3 })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`/api/requests/${reqId}/approve`)
+          .set('Authorization', `Bearer ${gpsGl.token}`)
           .send({ expectedStage: 3, nextApproverEmployeeCode: '12005' })
       ).status
     ).toBe(400);
@@ -573,7 +582,7 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       (
         await request(app)
           .post(`/api/requests/${reqId}/approve`)
-          .set('Authorization', `Bearer ${gpsTl.token}`)
+          .set('Authorization', `Bearer ${gpsGl.token}`)
           .send({ expectedStage: 3, nextApproverEmployeeCode: '12004' })
       ).status
     ).toBe(200);
@@ -621,7 +630,8 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
 
     expect(cacheSrc).toContain("params.set('stage', String(options.stage))");
     expect(cacheSrc).toContain("params.set('requesterDeptId', deptKey)");
-    expect(formSrc).toContain('getCachedEmployees({ stage: 3 })');
+    expect(formSrc).toContain("getCachedEmployees({ stage: 3, role: 'TL' })");
+    expect(formSrc).toContain("getCachedEmployees({ stage: 3, role: 'GL' })");
     expect(formSrc).toContain('getCachedEmployees({ stage: 4 })');
     expect(formSrc).toContain('getCachedEmployees({ stage: 5 })');
     expect(formSrc).toContain('employees={stageEmployees[item.key]}');
@@ -806,7 +816,6 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         parseEnv({
           NODE_ENV: 'development',
           AUTH_MODE: 'mock-dev',
-          DEV_AUTH_SECRET: 'dev-secret',
           DEV_TEMP_PASSWORD: 'DevTempPass#1'
         })
       )
@@ -817,7 +826,6 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         parseEnv({
           NODE_ENV: 'development',
           AUTH_MODE: 'mock-dev',
-          DEV_AUTH_SECRET: 'dev-secret',
           DEV_TEMP_PASSWORD: 'DevTempPass#1',
           DEV_STAGE12_TEST_APPROVER_ENABLED: 'true',
           DEV_STAGE12_TEST_APPROVER_CODE: '23790'
@@ -830,7 +838,6 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         parseEnv({
           NODE_ENV: 'production',
           AUTH_MODE: 'mock-dev',
-          DEV_AUTH_SECRET: 'dev-secret',
           DEV_TEMP_PASSWORD: 'DevTempPass#1',
           DEV_STAGE12_TEST_APPROVER_ENABLED: 'true',
           DEV_STAGE12_TEST_APPROVER_CODE: '23790'
@@ -934,7 +941,7 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       const badS3 = await request(app)
         .post('/api/requests/submit')
         .set('Authorization', `Bearer ${reqUser.token}`)
-        .send({ ...reqPayload, stageApprovers: { '1': '23790', '3': '23790' } });
+        .send({ ...reqPayload, stageApprovers: { '1': '23790', '3_TL': '23790', '3_GL': '12002' } });
       expect(badS3.status).toBe(400);
       expect(badS3.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
 
@@ -963,7 +970,12 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       const s2Approve = await request(app)
         .post(`/api/requests/${assignedReqId}/approve`)
         .set('Authorization', `Bearer ${devUser.token}`)
-        .send({ expectedStage: 2, nextApproverEmployeeCode: '12001', comments: 'Dev test S2' });
+        .send({
+          expectedStage: 2,
+          nextGpsTlEmployeeCode: '12001',
+          nextGpsGlEmployeeCode: '12002',
+          comments: 'Dev test S2'
+        });
       expect(s2Approve.status).toBe(200);
       expect(s2Approve.body.request.currentStage).toBe(3);
 

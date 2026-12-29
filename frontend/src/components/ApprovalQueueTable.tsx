@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { getRequestTypeConfig } from './RequestListTable';
 import { formatChangeNoDisplay, RequestStatusBadge } from './StatusBadge';
-import { ChangeRequest } from '../types';
+import { ChangeRequest, formatRequestTypeLabel, formatShortRequestTypeLabel } from '../types';
 
 interface ApprovalQueueTableProps {
   requests: ChangeRequest[];
@@ -62,9 +62,9 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
             </th>
             <th
               scope="col"
-              className="pl-2 pr-5 py-3.5 align-middle text-right font-bold whitespace-nowrap"
+              className="pl-2 pr-5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
-              <span className="inline-block w-[116px] text-center">Actions</span>
+              Actions
             </th>
           </tr>
         </thead>
@@ -91,13 +91,14 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                 </td>
                 <td className="px-2.5 py-3.5 align-middle text-left whitespace-nowrap">
                   <span
+                    title={formatRequestTypeLabel(req.requestType)}
                     className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeCfg.pillClasses}`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${typeCfg.dotClasses}`}
                       aria-hidden="true"
                     />
-                    {req.requestType || '—'}
+                    {formatShortRequestTypeLabel(req.requestType)}
                   </span>
                 </td>
                 <td
@@ -121,10 +122,10 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                 <td className="px-2.5 py-3.5 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
                   {req.submittedAt ? new Date(req.submittedAt).toLocaleString() : '—'}
                 </td>
-                <td className="pl-2 pr-5 py-3.5 align-middle text-right whitespace-nowrap">
+                <td className="pl-2 pr-5 py-3.5 align-middle text-center whitespace-nowrap">
                   <Link
                     to={`/requests/${req.id}`}
-                    className="w-[116px] h-7 px-2.5 inline-flex items-center justify-center gap-1 rounded-md bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35)] hover:shadow transition-all duration-150 whitespace-nowrap shrink-0"
+                    className="h-8 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35),inset_0_1px_0_rgba(255,255,255,0.2)] hover:shadow transition-all duration-150 whitespace-nowrap shrink-0"
                   >
                     <span>Review &amp; Act</span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

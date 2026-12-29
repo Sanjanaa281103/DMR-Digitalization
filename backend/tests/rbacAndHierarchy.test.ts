@@ -423,11 +423,15 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     expect(hodDash.body.counts.inApproval).toBe(1);
     expect(hodDash.body.recentRequests.some((r: { id: string }) => r.id === reqId)).toBe(true);
 
-    // Stage 2 HOD (25062) approves -> assigns ONLY Rakesh H P (25259) for Stage 3 GPS TL/GL
+    // Stage 2 HOD (25062) approves -> assigns Rakesh (25259, TL) & Sanjay (00828, GL) for Stage 3
     const s2Approve = await request(app)
       .post(`/api/requests/${reqId}/approve`)
       .set('Authorization', `Bearer ${chetanHod.token}`)
-      .send({ expectedStage: 2, nextApproverEmployeeCode: '25259' });
+      .send({
+        expectedStage: 2,
+        nextGpsTlEmployeeCode: '25259',
+        nextGpsGlEmployeeCode: '00828'
+      });
     expect(s2Approve.status).toBe(200);
 
     // Both PC - GPS users (Rakesh 25259 & Sanjay 00828) see cross-dept requests (excluding drafts!),
@@ -448,22 +452,30 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
       .set('Authorization', `Bearer ${sanjayGps.token}`);
     expect(sanjayDash.body.visibilityScope).toBe('ALL_DEPARTMENTS');
     expect(sanjayDash.body.counts.total).toBe(rakeshAll.body.requests.length);
-    expect(sanjayDash.body.counts.pendingMyApprovalCount).toBe(0); // visible for info, NOT actionable for Sanjay!
+    expect(sanjayDash.body.counts.pendingMyApprovalCount).toBe(1);
 
-    // Unassigned GPS employee (Sanjay 00828) CANNOT approve Stage 3 -> 403
+    // Unassigned Stage 4 DM (Vikram M 25054) CANNOT approve Stage 3 -> 403
+    const vikramGps = await activateAndLogin(app, '25054', 'PassWord#1');
     const unauthS3 = await request(app)
       .post(`/api/requests/${reqId}/approve`)
-      .set('Authorization', `Bearer ${sanjayGps.token}`)
+      .set('Authorization', `Bearer ${vikramGps.token}`)
       .send({ expectedStage: 3, nextApproverEmployeeCode: '25054' });
     expect(unauthS3.status).toBe(403);
 
-    // Assigned Rakesh (25259) approves Stage 3 -> assigns Stage 4 Vikram M (25054)
-    const s3Approve = await request(app)
+    // Assigned Rakesh (25259 TL) approves first -> stays at Stage 3; then Sanjay (00828 GL) approves -> assigns Stage 4 Vikram M (25054)
+    const s3TlApprove = await request(app)
       .post(`/api/requests/${reqId}/approve`)
       .set('Authorization', `Bearer ${rakeshGps.token}`)
+      .send({ expectedStage: 3 });
+    expect(s3TlApprove.status).toBe(200);
+    expect(s3TlApprove.body.request.currentStage).toBe(3);
+
+    const s3Approve = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${sanjayGps.token}`)
       .send({ expectedStage: 3, nextApproverEmployeeCode: '25054' });
     expect(s3Approve.status).toBe(200);
-    expect(s3Approve.body.request.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(s3Approve.body.request.changeNo).toMatch(/^GPS\d{10}$/);
 
     // Verify assigned approver metadata (displayName, employeeCode, roleTitleDisplay, departmentName) persisted accurately
     const s3Data = s3Approve.body.request.approvalStages.find(

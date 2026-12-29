@@ -24,6 +24,7 @@ function createMockPrisma() {
     resetTokens: new Map<string, any>(),
     mappings: new Map<string, any>(),
     counters: new Map<string, number>(),
+    dropdownOptions: [] as any[],
     requests: [] as any[]
   };
 
@@ -248,6 +249,52 @@ function createMockPrisma() {
         return { count };
       })
     },
+    dropdownOption: {
+      createMany: vi.fn(async ({ data }: any) => {
+        for (const row of data) {
+          const exists = state.dropdownOptions.some(
+            (o) => o.fieldKey === row.fieldKey && o.normalizedValue === row.normalizedValue
+          );
+          if (!exists) {
+            const now = new Date();
+            state.dropdownOptions.push({
+              id: `dd-${state.dropdownOptions.length + 1}`,
+              ...row,
+              createdAt: now,
+              updatedAt: now
+            });
+          }
+        }
+        return { count: data.length };
+      }),
+      findMany: vi.fn(async ({ where }: any) =>
+        state.dropdownOptions.filter(
+          (o) =>
+            (where?.isActive === undefined || o.isActive === where.isActive) &&
+            (!where?.fieldKey || o.fieldKey === where.fieldKey)
+        )
+      ),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const key = where?.fieldKey_normalizedValue;
+        if (!key) return null;
+        return (
+          state.dropdownOptions.find(
+            (o) => o.fieldKey === key.fieldKey && o.normalizedValue === key.normalizedValue
+          ) ?? null
+        );
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const now = new Date();
+        const created = {
+          id: `dd-${state.dropdownOptions.length + 1}`,
+          ...data,
+          createdAt: now,
+          updatedAt: now
+        };
+        state.dropdownOptions.push(created);
+        return created;
+      })
+    },
     $transaction: vi.fn(async (fn: any) => fn(prisma))
   };
 
@@ -358,37 +405,82 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
     // Both Stage 3 approvers see it before acting
     expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl-2' })).toHaveLength(1);
 
-    // After approver 1 records an ALL_REQUIRED partial approval, approver 1 leaves inbox while approver 2 stays
-    await repo.updateApprovalStage(created.id, 3, {
-      actedById: 'user-gps-tlgl',
-      actedByEmployeeCode: 'EMP3001',
-      actedByRole: 'GPS Dept TL / GL',
-      stageApprovals: [
-        {
-          actorId: 'user-gps-tlgl',
-          actorName: 'Hana Sato',
-          actorEmployeeCode: 'EMP3001',
-          actorRole: 'GPS Dept TL / GL',
-          decision: 'APPROVE',
-          comments: 'Checked',
-          actedAt: new Date().toISOString()
-        }
-      ]
+    // After approver 1 records an ALL_REQUIRED partial approval via recordPartialStageApproval, approver 1 leaves inbox while approver 2 stays
+    await repo.recordPartialStageApproval({
+      requestId: created.id,
+      expectedStage: 3,
+      decision: {
+        actorId: 'user-gps-tlgl',
+        actorName: 'Hana Sato',
+        actorEmployeeCode: 'EMP3001',
+        actorRole: 'GPS Dept TL',
+        stageRoleTag: 'TL',
+        decision: 'APPROVE',
+        comments: 'Checked',
+        actedAt: new Date().toISOString()
+      }
     });
     expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl' })).toHaveLength(0);
     expect(await repo.listRequests({ assignedApproverId: 'user-gps-tlgl-2' })).toHaveLength(1);
+
+    // Duplicate partial approval by same actor is rejected atomically
+    await expect(
+      repo.recordPartialStageApproval({
+        requestId: created.id,
+        expectedStage: 3,
+        decision: {
+          actorId: 'user-gps-tlgl',
+          actorName: 'Hana Sato',
+          actorEmployeeCode: 'EMP3001',
+          actorRole: 'GPS Dept TL',
+          stageRoleTag: 'TL',
+          decision: 'APPROVE',
+          comments: 'Duplicate',
+          actedAt: new Date().toISOString()
+        }
+      })
+    ).rejects.toMatchObject({ statusCode: 409, code: 'DUPLICATE_APPROVAL' });
   });
 
-  it('computes transactional Change No. serials from both counter and existing ChangeRequest rows', async () => {
+  it('computes transactional Change No. serials from both counter and existing ChangeRequest rows across months and resets on new year', async () => {
     const { prisma, state } = createMockPrisma();
     const repo = new PrismaRepository(prisma);
-    state.requests.push({ changeNo: 'GPS12260005', status: 'IN_APPROVAL', approvalStages: [], items: [] });
+    state.requests.push({ changeNo: 'GPS0120260113', status: 'IN_APPROVAL', approvalStages: [], items: [] });
 
-    const serial1 = await repo.nextChangeNoSerial('1226');
-    const serial2 = await repo.nextChangeNoSerial('1226');
-    expect(serial1).toBe(6);
-    expect(serial2).toBe(7);
-    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+    // Continues across months within 2026
+    const serial1 = await repo.nextChangeNoSerial('2026');
+    const serial2 = await repo.nextChangeNoSerial('2026');
+    expect(serial1).toBe(114);
+    expect(serial2).toBe(115);
+
+    // Resets to 1 when 2027 begins (ignoring legacy MMYY or 2026 numbers)
+    const serial2027 = await repo.nextChangeNoSerial('2027');
+    expect(serial2027).toBe(1);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(3);
+  });
+
+  it('persists and deduplicates user-managed dropdown options via Prisma DropdownOption model', async () => {
+    const { prisma } = createMockPrisma();
+    const repo = new PrismaRepository(prisma);
+
+    const defaults = await repo.listDropdownOptions('DIVISION');
+    expect(defaults.map((o) => o.value)).toEqual(['GD', 'TNGA', 'Common']);
+
+    const created = await repo.createDropdownOption({
+      fieldKey: 'DIVISION',
+      value: 'EV   Battery',
+      createdById: 'user-req-assy'
+    });
+    expect(created.value).toBe('EV Battery');
+    expect(created.normalizedValue).toBe('EV BATTERY');
+
+    await expect(
+      repo.createDropdownOption({
+        fieldKey: 'DIVISION',
+        value: 'ev battery',
+        createdById: 'user-req-assy'
+      })
+    ).rejects.toMatchObject({ statusCode: 409, code: 'DUPLICATE_DROPDOWN_OPTION' });
   });
 
   it('refuses silent fallback when DATA_STORE is prisma and DATABASE_URL is missing', async () => {
@@ -614,5 +706,156 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
       ]
     });
     expect(await repo.hasUserAssignedNonDraftStage('user-gps-tlgl')).toBe(true);
+  });
+
+  it('allocates Change No. atomically inside commitStageTransition, rolls back counter on mid-transaction error, and retries P2034 safely', async () => {
+    const { prisma, state } = createMockPrisma();
+    // Wrap $transaction with real rollback semantics for state + optional failure/conflict injection
+    let failOnStageUpdate = false;
+    let injectP2034Attempts = 0;
+    prisma.$transaction = vi.fn(async (fn: any) => {
+      if (injectP2034Attempts > 0) {
+        injectP2034Attempts -= 1;
+        const conflictErr: any = new Error('Serialization failure');
+        conflictErr.code = 'P2034';
+        throw conflictErr;
+      }
+      const snapshot = structuredClone({
+        counters: Array.from(state.counters.entries()),
+        requests: state.requests
+      });
+      try {
+        return await fn(prisma);
+      } catch (err) {
+        state.counters = new Map(snapshot.counters);
+        state.requests = snapshot.requests;
+        throw err;
+      }
+    });
+    const origStageUpdate = prisma.approvalStageRecord.update;
+    prisma.approvalStageRecord.update = vi.fn(async (args: any) => {
+      if (failOnStageUpdate) {
+        throw new Error('Simulated PostgreSQL failure after counter upsert');
+      }
+      return origStageUpdate(args);
+    });
+
+    const repo = new PrismaRepository(prisma);
+    state.requests.push({ changeNo: 'GPS0120260113', status: 'FINAL_APPROVED', approvalStages: [], items: [] });
+
+    const createStage3PendingReq = async (suffix: string) =>
+      repo.createRequest({
+        changeNo: null,
+        status: 'IN_APPROVAL',
+        currentStage: 3,
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: `OP-${suffix}`,
+        purpose: 'Atomic Prisma test',
+        purposeOtherDetail: null,
+        changingPoint: 'Point',
+        requesterId: 'user-req-assy',
+        requesterDeptId: 'dept-assy',
+        requesterDepartmentName: 'Engine Assembly',
+        requesterPicEmail: 'alex@gps-demo.invalid',
+        rejectionBehavior: 'stop',
+        submittedAt: new Date().toISOString(),
+        items: [],
+        approvalStages: [
+          {
+            stageNumber: 3,
+            stageName: 'GPS Department TL/GL',
+            expectedRoleLabel: 'GPS Department TL/GL',
+            assignedApproverId: 'user-gps-tlgl',
+            assignedApproverIds: ['user-gps-tlgl', 'user-gps-tlgl-2'],
+            approvalPolicy: 'ALL_REQUIRED',
+            stageApprovals: [],
+            status: 'PENDING',
+            actedById: null,
+            decision: null,
+            comments: null,
+            actedAt: null
+          },
+          {
+            stageNumber: 4,
+            stageName: 'GPS Department Deputy Manager (DM)',
+            expectedRoleLabel: 'GPS Department Deputy Manager (DM)',
+            assignedApproverId: 'user-gps-dm',
+            assignedApproverIds: ['user-gps-dm'],
+            approvalPolicy: 'ANY_ONE',
+            stageApprovals: [],
+            status: 'WAITING',
+            actedById: null,
+            decision: null,
+            comments: null,
+            actedAt: null
+          }
+        ]
+      });
+
+    // 1. Mid-transaction failure rolls back BOTH ChangeNoCounter and ChangeRequest (zero gap!)
+    const req1 = await createStage3PendingReq('1');
+    failOnStageUpdate = true;
+    await expect(
+      repo.commitStageTransition({
+        requestId: req1.id,
+        expectedStage: 3,
+        actedStagePatch: { status: 'APPROVED', decision: 'APPROVE', actedAt: new Date().toISOString() },
+        nextStageNumber: 4,
+        nextStagePatch: { status: 'PENDING' },
+        requestPatch: { currentStage: 4 },
+        allocateChangeNo: { yearKey: '2026', mmYyyy: '012026' }
+      })
+    ).rejects.toThrow(/Simulated PostgreSQL failure/);
+
+    expect(state.counters.get('2026')).toBeUndefined();
+    expect((await repo.getRequestById(req1.id))?.changeNo).toBeNull();
+    expect(await repo.peekChangeNoSerial('2026')).toBe(114);
+
+    // 2. Retry succeeds cleanly in one atomic transaction with serial 0114
+    failOnStageUpdate = false;
+    const txCallsBefore = prisma.$transaction.mock.calls.length;
+    const committed1 = await repo.commitStageTransition({
+      requestId: req1.id,
+      expectedStage: 3,
+      actedStagePatch: { status: 'APPROVED', decision: 'APPROVE', actedAt: new Date().toISOString() },
+      nextStageNumber: 4,
+      nextStagePatch: { status: 'PENDING' },
+      requestPatch: { currentStage: 4 },
+      allocateChangeNo: { yearKey: '2026', mmYyyy: '012026' }
+    });
+    expect(prisma.$transaction.mock.calls.length - txCallsBefore).toBe(1);
+    expect(committed1.changeNo).toBe('GPS0120260114');
+    expect(committed1.currentStage).toBe(4);
+    expect(state.counters.get('2026')).toBe(114);
+
+    // 3. P2034 serialization conflict retries automatically and allocates 0115 cleanly in February
+    const req2 = await createStage3PendingReq('2');
+    injectP2034Attempts = 2;
+    const committed2 = await repo.commitStageTransition({
+      requestId: req2.id,
+      expectedStage: 3,
+      actedStagePatch: { status: 'APPROVED', decision: 'APPROVE', actedAt: new Date().toISOString() },
+      nextStageNumber: 4,
+      nextStagePatch: { status: 'PENDING' },
+      requestPatch: { currentStage: 4 },
+      allocateChangeNo: { yearKey: '2026', mmYyyy: '022026' }
+    });
+    expect(committed2.changeNo).toBe('GPS0220260115');
+    expect(injectP2034Attempts).toBe(0);
+
+    // 4. Calendar year reset inside atomic commitStageTransition
+    const req3 = await createStage3PendingReq('3');
+    const committed3 = await repo.commitStageTransition({
+      requestId: req3.id,
+      expectedStage: 3,
+      actedStagePatch: { status: 'APPROVED', decision: 'APPROVE', actedAt: new Date().toISOString() },
+      nextStageNumber: 4,
+      nextStagePatch: { status: 'PENDING' },
+      requestPatch: { currentStage: 4 },
+      allocateChangeNo: { yearKey: '2027', mmYyyy: '012027' }
+    });
+    expect(committed3.changeNo).toBe('GPS0120270001');
   });
 });

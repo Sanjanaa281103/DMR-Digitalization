@@ -34,7 +34,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ? [{ to: '/approval-inbox', label: 'Approval Inbox', icon: Inbox }]
       : []),
     ...(currentUser?.systemRole === 'ADMIN'
-      ? [{ to: '/admin-setup', label: 'Dev / Admin Setup', icon: Settings }]
+      ? [{ to: '/admin-setup', label: 'Admin Setup', icon: Settings }]
       : [])
   ];
 

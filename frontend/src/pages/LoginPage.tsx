@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, getStoredSessionToken } from '../services/apiClient';
-import { NotificationLog } from '../types';
 
 type LoginView =
   | 'signin'
@@ -104,8 +103,6 @@ export const LoginPage: React.FC = () => {
 
   // Forgot / Reset Password state
   const [verificationCode, setVerificationCode] = useState('');
-  const [devResetPreviews, setDevResetPreviews] = useState<NotificationLog[]>([]);
-  const [showDevPreviews, setShowDevPreviews] = useState(false);
 
   // Feedback & loading
   const [submitting, setSubmitting] = useState(false);
@@ -129,8 +126,6 @@ export const LoginPage: React.FC = () => {
     setNewPassword('');
     setConfirmPassword('');
     setVerificationCode('');
-    setDevResetPreviews([]);
-    setShowDevPreviews(false);
     resetPasswordVisibility();
   };
 
@@ -294,16 +289,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleLoadDevPreviews = async () => {
-    try {
-      const res = await apiFetch<{ previews: NotificationLog[] }>('/auth/dev-reset-previews');
-      setDevResetPreviews(res.previews);
-      setShowDevPreviews(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load dev email previews.');
-    }
-  };
-
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     clearFeedback();
@@ -322,7 +307,6 @@ export const LoginPage: React.FC = () => {
       setVerificationCode('');
       setNewPassword('');
       setConfirmPassword('');
-      setShowDevPreviews(false);
       resetPasswordVisibility();
       setView('signin');
       setInfoMessage(res.message);
@@ -813,36 +797,10 @@ export const LoginPage: React.FC = () => {
                   </div>
 
                   {authStatus?.mockEmployeeAuthEnabled && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-600">
-                          Local Dev: Inspect reset verification log
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleLoadDevPreviews}
-                          className="font-semibold text-[#185fa8] hover:underline"
-                        >
-                          View Reset Log
-                        </button>
-                      </div>
-                      {showDevPreviews && (
-                        <div className="space-y-1.5 max-h-32 overflow-y-auto border-t border-slate-200 pt-2">
-                          {devResetPreviews.length === 0 ? (
-                            <p className="text-slate-500">No password reset logs yet.</p>
-                          ) : (
-                            devResetPreviews.map((p) => (
-                              <div key={p.id} className="p-2 bg-white border border-slate-200 rounded">
-                                <div className="font-semibold text-navy-900">{p.subject}</div>
-                                <div className="text-[11px] text-slate-500">
-                                  To: {p.recipientEmail}
-                                </div>
-                                <div className="text-slate-700 mt-1">{p.messageBody}</div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      )}
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                      Enter the 8-character verification code from your password reset email (or
+                      ask an administrator to inspect Dev / Admin Setup email logs during local
+                      testing).
                     </div>
                   )}
 

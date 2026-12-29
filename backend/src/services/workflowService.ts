@@ -15,7 +15,12 @@ import {
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
-import { ApprovalStageNumber, assertUserEligibleForStage } from './stageEligibility';
+import {
+  ApprovalStageNumber,
+  assertUserEligibleForStage,
+  isGpsGlDesignation,
+  isGpsTlDesignation
+} from './stageEligibility';
 import {
   buildRequestPreviewUrl,
   dispatchNotificationOnce,
@@ -26,7 +31,7 @@ import {
 export class WorkflowService {
   private readonly auditService: AuditService;
   private readonly changeNoService: ChangeNoService;
-  private readonly inFlightApprovals = new Set<string>();
+  private readonly requestQueues = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly repo: IDataRepository,
@@ -36,24 +41,28 @@ export class WorkflowService {
     this.changeNoService = new ChangeNoService(repo);
   }
 
+  private withRequestLock<T>(requestId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.requestQueues.get(requestId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const cleanup = run.then(
+      () => undefined,
+      () => undefined
+    );
+    this.requestQueues.set(requestId, cleanup);
+    cleanup.finally(() => {
+      if (this.requestQueues.get(requestId) === cleanup) {
+        this.requestQueues.delete(requestId);
+      }
+    });
+    return run;
+  }
+
   async approveStage(
     requestId: string,
     rawBody: unknown,
     actor: UserWithDepartment
   ): Promise<ChangeRequestRecord> {
-    if (this.inFlightApprovals.has(requestId)) {
-      throw new AppError(
-        409,
-        'An approval action is already in progress for this request. Please wait and refresh.',
-        'APPROVAL_IN_PROGRESS'
-      );
-    }
-    this.inFlightApprovals.add(requestId);
-    try {
-      return await this.executeApproveStage(requestId, rawBody, actor);
-    } finally {
-      this.inFlightApprovals.delete(requestId);
-    }
+    return this.withRequestLock(requestId, () => this.executeApproveStage(requestId, rawBody, actor));
   }
 
   private async executeApproveStage(
@@ -137,7 +146,8 @@ export class WorkflowService {
 
     const nowIso = new Date().toISOString();
     const actedStageNumber = request.currentStage;
-    const stagePolicy = activeStage.approvalPolicy ?? 'ANY_ONE';
+    const stagePolicy =
+      actedStageNumber === 3 ? 'ALL_REQUIRED' : activeStage.approvalPolicy ?? 'ANY_ONE';
     const existingApprovals = activeStage.stageApprovals ?? [];
 
     if (
@@ -151,11 +161,24 @@ export class WorkflowService {
       );
     }
 
+    let stageRoleTag: 'TL' | 'GL' | undefined;
+    if (actedStageNumber === 3) {
+      if (isGpsTlDesignation(actor.roleTitle) && !isGpsGlDesignation(actor.roleTitle)) {
+        stageRoleTag = 'TL';
+      } else if (isGpsGlDesignation(actor.roleTitle) && !isGpsTlDesignation(actor.roleTitle)) {
+        stageRoleTag = 'GL';
+      } else {
+        const idx = eligibleApproverIds.indexOf(actor.id);
+        stageRoleTag = idx === 1 ? 'GL' : 'TL';
+      }
+    }
+
     const newDecision: StageApprovalDecision = {
       actorId: actor.id,
       actorEmployeeCode: actor.employeeCode,
       actorName: actor.displayName,
       actorRole: actor.roleTitle,
+      ...(stageRoleTag ? { stageRoleTag } : {}),
       decision: 'APPROVE',
       comments: parsed.data.comments ?? null,
       actedAt: nowIso
@@ -168,25 +191,55 @@ export class WorkflowService {
     const linkInfo = buildRequestPreviewUrl(request.id);
 
     if (!stageCompleted) {
-      await this.repo.updateApprovalStage(request.id, actedStageNumber, {
-        status: 'PENDING',
-        stageApprovals: nextStageApprovals
-      });
-
-      const partialUpdated = await this.repo.getRequestById(request.id);
-      if (!partialUpdated) {
-        throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+      let nextStagePreAssignUser: UserWithDepartment | null = null;
+      if (actedStageNumber < 5 && parsed.data.nextApproverEmployeeCode) {
+        const nextStageNum = actedStageNumber + 1;
+        nextStagePreAssignUser = await this.integrations.directory.getUserByEmployeeCode(
+          parsed.data.nextApproverEmployeeCode
+        );
+        if (!nextStagePreAssignUser || !nextStagePreAssignUser.isActive) {
+          throw new AppError(
+            400,
+            `Selected next-stage approver "${parsed.data.nextApproverEmployeeCode}" was not found or is inactive.`,
+            'VALIDATION_ERROR',
+            { nextApproverEmployeeCode: 'Select a valid active employee for the next stage.' }
+          );
+        }
+        await assertUserEligibleForStage({
+          user: nextStagePreAssignUser,
+          stageNumber: nextStageNum as ApprovalStageNumber,
+          integrations: this.integrations,
+          requesterDepartment: null,
+          fieldName: 'nextApproverEmployeeCode'
+        });
       }
+
+      const partialUpdated = await this.repo.recordPartialStageApproval({
+        requestId: request.id,
+        expectedStage: actedStageNumber,
+        decision: newDecision,
+        ...(nextStagePreAssignUser
+          ? {
+              nextStageNumber: actedStageNumber + 1,
+              nextStagePatch: {
+                assignedApproverId: nextStagePreAssignUser.id,
+                assignedApproverIds: [nextStagePreAssignUser.id],
+                approvalPolicy: 'ANY_ONE'
+              }
+            }
+          : {})
+      });
 
       await this.auditService.record({
         requestId: request.id,
         changeNo: partialUpdated.changeNo,
         actor,
         action: 'STAGE_PARTIAL_APPROVAL',
-        summary: `Recorded approval (${nextStageApprovals.length}/${eligibleApproverIds.length}) for Stage ${actedStageNumber} (${activeStage.stageName}) by ${actor.displayName} (${actor.employeeCode}). Awaiting remaining required approvers.`,
+        summary: `Recorded ${stageRoleTag ? `GPS ${stageRoleTag} ` : ''}approval (${nextStageApprovals.length}/${eligibleApproverIds.length}) for Stage ${actedStageNumber} (${activeStage.stageName}) by ${actor.displayName} (${actor.employeeCode}). Awaiting remaining required approver(s).`,
         metadata: {
           stageNumber: actedStageNumber,
           stageName: activeStage.stageName,
+          stageRoleTag: stageRoleTag ?? null,
           approvalPolicy: stagePolicy,
           actorEmployeeCode: actor.employeeCode,
           approverRole: actor.roleTitle,
@@ -212,9 +265,83 @@ export class WorkflowService {
         );
       }
 
-      let selectedNextUser: UserWithDepartment | null = null;
-      if (parsed.data.nextApproverEmployeeCode) {
-        selectedNextUser = await this.integrations.directory.getUserByEmployeeCode(
+      let selectedNextUsers: UserWithDepartment[] = [];
+      let nextStagePolicy: 'ANY_ONE' | 'ALL_REQUIRED' | undefined;
+
+      if (nextStageNumber === 3) {
+        const tlCode =
+          parsed.data.nextGpsTlEmployeeCode?.trim() ||
+          parsed.data.nextApproverEmployeeCodes?.[0]?.trim() ||
+          '';
+        const glCode =
+          parsed.data.nextGpsGlEmployeeCode?.trim() ||
+          parsed.data.nextApproverEmployeeCodes?.[1]?.trim() ||
+          '';
+
+        if (tlCode || glCode || parsed.data.nextApproverEmployeeCode) {
+          if (!tlCode || !glCode) {
+            throw new AppError(
+              400,
+              'Both GPS TL and GPS GL must be selected for Stage 3 approval.',
+              'NEXT_APPROVER_REQUIRED',
+              {
+                ...(!tlCode ? { nextGpsTlEmployeeCode: 'Select an eligible GPS TL.' } : {}),
+                ...(!glCode ? { nextGpsGlEmployeeCode: 'Select an eligible GPS GL.' } : {})
+              }
+            );
+          }
+
+          const [tlUser, glUser] = await Promise.all([
+            this.integrations.directory.getUserByEmployeeCode(tlCode),
+            this.integrations.directory.getUserByEmployeeCode(glCode)
+          ]);
+          if (!tlUser || !tlUser.isActive) {
+            throw new AppError(
+              400,
+              `Selected GPS TL "${tlCode}" was not found or is inactive.`,
+              'VALIDATION_ERROR',
+              { nextGpsTlEmployeeCode: 'Select a valid active GPS TL.' }
+            );
+          }
+          if (!glUser || !glUser.isActive) {
+            throw new AppError(
+              400,
+              `Selected GPS GL "${glCode}" was not found or is inactive.`,
+              'VALIDATION_ERROR',
+              { nextGpsGlEmployeeCode: 'Select a valid active GPS GL.' }
+            );
+          }
+          if (tlUser.id === glUser.id) {
+            throw new AppError(
+              400,
+              'GPS TL and GPS GL must be two different employees.',
+              'VALIDATION_ERROR',
+              { nextGpsGlEmployeeCode: 'Select a different employee for GPS GL.' }
+            );
+          }
+
+          await Promise.all([
+            assertUserEligibleForStage({
+              user: tlUser,
+              stageNumber: 3,
+              stage3Role: 'TL',
+              integrations: this.integrations,
+              fieldName: 'nextGpsTlEmployeeCode'
+            }),
+            assertUserEligibleForStage({
+              user: glUser,
+              stageNumber: 3,
+              stage3Role: 'GL',
+              integrations: this.integrations,
+              fieldName: 'nextGpsGlEmployeeCode'
+            })
+          ]);
+
+          selectedNextUsers = [tlUser, glUser];
+          nextStagePolicy = 'ALL_REQUIRED';
+        }
+      } else if (parsed.data.nextApproverEmployeeCode) {
+        const selectedNextUser = await this.integrations.directory.getUserByEmployeeCode(
           parsed.data.nextApproverEmployeeCode
         );
         if (!selectedNextUser || !selectedNextUser.isActive) {
@@ -237,11 +364,27 @@ export class WorkflowService {
           requesterDepartment: requesterDept,
           fieldName: 'nextApproverEmployeeCode'
         });
+        selectedNextUsers = [selectedNextUser];
+        nextStagePolicy = 'ANY_ONE';
       }
 
-      const nextEligibleIds = selectedNextUser
-        ? [selectedNextUser.id]
-        : resolveStageApproverIds(nextStage);
+      const nextEligibleIds =
+        selectedNextUsers.length > 0
+          ? selectedNextUsers.map((u) => u.id)
+          : resolveStageApproverIds(nextStage);
+
+      if (nextStageNumber === 3 && nextEligibleIds.length < 2) {
+        throw new AppError(
+          400,
+          'Please select both GPS TL and GPS GL approvers for Stage 3 before approving.',
+          'NEXT_APPROVER_REQUIRED',
+          {
+            nextGpsTlEmployeeCode: 'Select an eligible GPS TL.',
+            nextGpsGlEmployeeCode: 'Select an eligible GPS GL.'
+          }
+        );
+      }
+
       if (nextEligibleIds.length === 0) {
         throw new AppError(
           400,
@@ -251,55 +394,70 @@ export class WorkflowService {
         );
       }
 
-      // Requirement 5: Generate final Change No. ONLY after successful Stage 3 (GPS TL/GL) approval,
-      // and generate it at most once if already assigned.
-      let newlyGeneratedChangeNo: string | null = null;
-      if (actedStageNumber === 3 && !request.changeNo) {
-        newlyGeneratedChangeNo = await this.changeNoService.generateNextChangeNo(new Date());
-      }
+      // Generate final Change No. ONLY after Stage 3 (both GPS TL and GPS GL) completes,
+      // inside the exact same atomic repository/DB transaction as advancing Stage 3 -> Stage 4,
+      // so a failed transition rolls back without consuming a serial number.
+      const allocateChangeNo =
+        actedStageNumber === 3 && !request.changeNo
+          ? this.changeNoService.buildAllocationPeriod(new Date())
+          : undefined;
 
-      // Atomically advance stage and (at Stage 2 -> Stage 3) freeze request business fields
-      const updated = await this.repo.commitStageTransition({
-        requestId: request.id,
-        expectedStage: actedStageNumber,
-        actedStagePatch: {
-          status: 'APPROVED',
-          actedById: actor.id,
-          actedByEmployeeCode: actor.employeeCode,
-          actedByRole: actor.roleTitle,
-          decision: 'APPROVE',
-          comments: parsed.data.comments ?? null,
-          actedAt: nowIso,
-          stageApprovals: nextStageApprovals
-        },
-        nextStageNumber,
-        nextStagePatch: {
-          status: 'PENDING',
-          ...(selectedNextUser
-            ? {
-                assignedApproverId: selectedNextUser.id,
-                assignedApproverIds: [selectedNextUser.id],
-                approvalPolicy: 'ANY_ONE'
-              }
-            : {})
-        },
-        requestPatch: {
-          currentStage: nextStageNumber,
-          ...(newlyGeneratedChangeNo ? { changeNo: newlyGeneratedChangeNo } : {})
-        }
-      });
+      const runTransition = () =>
+        this.repo.commitStageTransition({
+          requestId: request.id,
+          expectedStage: actedStageNumber,
+          actedStagePatch: {
+            status: 'APPROVED',
+            actedById: actor.id,
+            actedByEmployeeCode: actor.employeeCode,
+            actedByRole: actor.roleTitle,
+            decision: 'APPROVE',
+            comments: parsed.data.comments ?? null,
+            actedAt: nowIso,
+            stageApprovals: nextStageApprovals
+          },
+          nextStageNumber,
+          nextStagePatch: {
+            status: 'PENDING',
+            ...(selectedNextUsers.length > 0
+              ? {
+                  assignedApproverId: selectedNextUsers[0].id,
+                  assignedApproverIds: selectedNextUsers.map((u) => u.id),
+                  approvalPolicy: nextStagePolicy ?? 'ANY_ONE'
+                }
+              : nextStageNumber === 3
+              ? { approvalPolicy: 'ALL_REQUIRED' }
+              : {})
+          },
+          requestPatch: {
+            currentStage: nextStageNumber
+          },
+          ...(allocateChangeNo ? { allocateChangeNo } : {})
+        });
+
+      // Atomically advance stage and (at Stage 3 -> Stage 4) allocate + assign Change No.
+      const updated = allocateChangeNo
+        ? await this.changeNoService.runSerialized(runTransition)
+        : await runTransition();
+
+      const newlyGeneratedChangeNo =
+        allocateChangeNo && updated.changeNo && updated.changeNo !== request.changeNo
+          ? updated.changeNo
+          : null;
 
       const changeNoLabel = updated.changeNo ?? `Pending-${request.id}`;
 
-      // Resolve only the selected approver (or existing stage eligible approver(s) if not overridden)
-      const nextApprovers = selectedNextUser
-        ? [selectedNextUser]
-        : (
-            await Promise.all(
-              nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
-            )
-          ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
+      // Resolve only the selected approver(s) (or existing stage eligible approver(s) if not overridden)
+      const nextApprovers =
+        selectedNextUsers.length > 0
+          ? selectedNextUsers
+          : (
+              await Promise.all(
+                nextEligibleIds.map((uid) => this.integrations.directory.getUserById(uid))
+              )
+            ).filter((u): u is UserWithDepartment => Boolean(u && u.isActive));
 
+      const selectedNextSingle = selectedNextUsers.length === 1 ? selectedNextUsers[0] : null;
       await this.auditService.record({
         requestId: request.id,
         changeNo: updated.changeNo,
@@ -315,10 +473,17 @@ export class WorkflowService {
           actorEmployeeCode: actor.employeeCode,
           approverRole: actor.roleTitle,
           nextStageNumber,
-          ...(selectedNextUser
+          ...(selectedNextSingle
             ? {
-                nextApproverEmployeeCode: selectedNextUser.employeeCode,
-                nextApproverName: selectedNextUser.displayName
+                nextApproverEmployeeCode: selectedNextSingle.employeeCode,
+                nextApproverName: selectedNextSingle.displayName
+              }
+            : selectedNextUsers.length > 1
+            ? {
+                nextApprovers: selectedNextUsers.map((u) => ({
+                  employeeCode: u.employeeCode,
+                  displayName: u.displayName
+                }))
               }
             : {}),
           decision: 'APPROVE',
@@ -451,19 +616,7 @@ export class WorkflowService {
     rawBody: unknown,
     actor: UserWithDepartment
   ): Promise<ChangeRequestRecord> {
-    if (this.inFlightApprovals.has(requestId)) {
-      throw new AppError(
-        409,
-        'An approval or rejection action is already in progress for this request. Please wait and refresh.',
-        'APPROVAL_IN_PROGRESS'
-      );
-    }
-    this.inFlightApprovals.add(requestId);
-    try {
-      return await this.executeRejectStage(requestId, rawBody, actor);
-    } finally {
-      this.inFlightApprovals.delete(requestId);
-    }
+    return this.withRequestLock(requestId, () => this.executeRejectStage(requestId, rawBody, actor));
   }
 
   private async executeRejectStage(

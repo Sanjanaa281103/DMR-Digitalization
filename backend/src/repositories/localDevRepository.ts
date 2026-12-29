@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { env, getRequiredDevTempPassword } from '../config/env';
+import { formatChangeNoFromPeriod } from '../services/changeNoService';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
   ApprovalMappingRecord,
@@ -13,8 +14,14 @@ import {
   AuthSessionRecord,
   ChangePointItemRecord,
   ChangeRequestRecord,
+  cleanDropdownOptionLabel,
+  DEFAULT_DROPDOWN_OPTIONS,
   DepartmentRecord,
+  DropdownOptionRecord,
+  MANAGED_DROPDOWN_FIELDS,
+  ManagedDropdownFieldKey,
   MockPartRecord,
+  normalizeDropdownOptionValue,
   NotificationLogRecord,
   PasswordResetTokenRecord,
   resolveStageApproverIds,
@@ -36,6 +43,7 @@ import {
   CommitStageTransitionInput,
   CreateRequestInput,
   IDataRepository,
+  RecordPartialStageApprovalInput,
   RequestListFilter,
   UpdateRequestInput
 } from './types';
@@ -48,6 +56,7 @@ interface LocalDbState {
   passwordResetTokens: PasswordResetTokenRecord[];
   approvalMappings: ApprovalMappingRecord[];
   mockParts: MockPartRecord[];
+  dropdownOptions: DropdownOptionRecord[];
   counters: Record<string, number>;
   requests: ChangeRequestRecord[];
   notifications: NotificationLogRecord[];
@@ -247,6 +256,18 @@ function buildInitialState(): LocalDbState {
     passwordResetTokens: [],
     approvalMappings: SEED_APPROVAL_MAPPINGS.map((m) => ({ ...m, updatedAt: isoNow })),
     mockParts: structuredClone(SEED_MOCK_PARTS),
+    dropdownOptions: MANAGED_DROPDOWN_FIELDS.flatMap((fieldKey) =>
+      DEFAULT_DROPDOWN_OPTIONS[fieldKey].map((value) => ({
+        id: `dd-${fieldKey.toLowerCase()}-${normalizeDropdownOptionValue(value).toLowerCase()}`,
+        fieldKey,
+        value,
+        normalizedValue: normalizeDropdownOptionValue(value),
+        isActive: true,
+        createdById: null,
+        createdAt: isoNow,
+        updatedAt: isoNow
+      }))
+    ),
     counters: {},
     requests: [sampleRequest1, sampleRequest2],
     notifications: [
@@ -334,7 +355,8 @@ export class LocalDevRepository implements IDataRepository {
         ...parsed,
         authCredentials: parsed.authCredentials ?? fallback.authCredentials,
         authSessions: parsed.authSessions ?? [],
-        passwordResetTokens: parsed.passwordResetTokens ?? []
+        passwordResetTokens: parsed.passwordResetTokens ?? [],
+        dropdownOptions: parsed.dropdownOptions ?? fallback.dropdownOptions
       };
       if (this.reconcileLoadedState()) {
         this.flush();
@@ -354,9 +376,43 @@ export class LocalDevRepository implements IDataRepository {
     let changed = false;
     const nowIso = new Date().toISOString();
 
+    if (!Array.isArray(this.state.dropdownOptions)) {
+      this.state.dropdownOptions = [];
+      changed = true;
+    }
+    for (const fieldKey of MANAGED_DROPDOWN_FIELDS) {
+      for (const value of DEFAULT_DROPDOWN_OPTIONS[fieldKey]) {
+        const normalizedValue = normalizeDropdownOptionValue(value);
+        if (
+          !this.state.dropdownOptions.some(
+            (o) => o.fieldKey === fieldKey && o.normalizedValue === normalizedValue
+          )
+        ) {
+          this.state.dropdownOptions.push({
+            id: `dd-${fieldKey.toLowerCase()}-${normalizedValue.toLowerCase()}`,
+            fieldKey,
+            value,
+            normalizedValue,
+            isActive: true,
+            createdById: null,
+            createdAt: nowIso,
+            updatedAt: nowIso
+          });
+          changed = true;
+        }
+      }
+    }
+
     for (const seedUser of SEED_USERS) {
-      if (!this.state.users.some((u) => u.id === seedUser.id)) {
+      const existingUser = this.state.users.find((u) => u.id === seedUser.id);
+      if (!existingUser) {
         this.state.users.push(structuredClone(seedUser));
+        changed = true;
+      } else if (
+        (existingUser.id === 'user-gps-tlgl' || existingUser.id === 'user-gps-tlgl-2') &&
+        existingUser.roleTitle === 'GPS Dept TL / GL'
+      ) {
+        existingUser.roleTitle = seedUser.roleTitle;
         changed = true;
       }
       if (!this.state.authCredentials.some((c) => c.userId === seedUser.id)) {
@@ -401,7 +457,7 @@ export class LocalDevRepository implements IDataRepository {
         );
         changed = true;
       }
-      if (!mapping.stage3ApprovalPolicy) {
+      if (!mapping.stage3ApprovalPolicy || mapping.stage3ApprovalPolicy === 'ANY_ONE') {
         mapping.stage3ApprovalPolicy = env.STAGE3_APPROVAL_POLICY;
         changed = true;
       }
@@ -432,15 +488,25 @@ export class LocalDevRepository implements IDataRepository {
         changed = true;
       }
 
-      // Advance counter if behind the highest valid stored Change No. (never lower an existing counter)
+      // Advance counter if behind the highest valid stored Change No. (never lower or overwrite existing records)
       if (req.changeNo) {
-        const match = /^GPS(\d{4})(\d+)$/.exec(req.changeNo);
-        if (match) {
-          const period = match[1];
-          const serial = Number.parseInt(match[2], 10);
-          if (Number.isInteger(serial) && serial > (this.state.counters[period] ?? 0)) {
-            this.state.counters[period] = serial;
+        const annualMatch = /^GPS(?:0[1-9]|1[0-2])((?:19|20|21)\d{2})(\d+)$/.exec(req.changeNo);
+        if (annualMatch) {
+          const yearKey = annualMatch[1];
+          const serial = Number.parseInt(annualMatch[2], 10);
+          if (Number.isInteger(serial) && serial > (this.state.counters[yearKey] ?? 0)) {
+            this.state.counters[yearKey] = serial;
             changed = true;
+          }
+        } else {
+          const legacyMatch = /^GPS(\d{4})(\d+)$/.exec(req.changeNo);
+          if (legacyMatch) {
+            const period = legacyMatch[1];
+            const serial = Number.parseInt(legacyMatch[2], 10);
+            if (Number.isInteger(serial) && serial > (this.state.counters[period] ?? 0)) {
+              this.state.counters[period] = serial;
+              changed = true;
+            }
           }
         }
       }
@@ -549,11 +615,6 @@ export class LocalDevRepository implements IDataRepository {
       items: req.items.slice().sort((a, b) => a.slNo - b.slNo),
       approvalStages: enrichedStages
     };
-  }
-
-  async resetToSeed(): Promise<void> {
-    this.state = buildInitialState();
-    this.flush();
   }
 
   async listDepartments(): Promise<DepartmentRecord[]> {
@@ -952,8 +1013,74 @@ export class LocalDevRepository implements IDataRepository {
     return structuredClone(created);
   }
 
-  private maxSerialForPeriod(periodMmYy: string): number {
-    const pattern = new RegExp(`^GPS${periodMmYy}(\\d+)$`);
+  async listDropdownOptions(fieldKey?: ManagedDropdownFieldKey): Promise<DropdownOptionRecord[]> {
+    const list = this.state.dropdownOptions.filter(
+      (o) => o.isActive && (!fieldKey || o.fieldKey === fieldKey)
+    );
+    return structuredClone(list);
+  }
+
+  async getDropdownOptionById(id: string): Promise<DropdownOptionRecord | null> {
+    const found = this.state.dropdownOptions.find((o) => o.id === id);
+    return structuredClone(found ?? null);
+  }
+
+  async createDropdownOption(input: {
+    fieldKey: ManagedDropdownFieldKey;
+    value: string;
+    createdById?: string | null;
+  }): Promise<DropdownOptionRecord> {
+    const cleanValue = cleanDropdownOptionLabel(input.value);
+    const normalizedValue = normalizeDropdownOptionValue(cleanValue);
+    const existing = this.state.dropdownOptions.find(
+      (o) => o.fieldKey === input.fieldKey && o.normalizedValue === normalizedValue
+    );
+    const nowIso = new Date().toISOString();
+    if (existing) {
+      if (existing.isActive) {
+        throw new AppError(
+          409,
+          `Option "${existing.value}" already exists for ${input.fieldKey === 'DIVISION' ? 'Division' : 'Line'}.`,
+          'DUPLICATE_DROPDOWN_OPTION',
+          { value: `Option "${existing.value}" already exists.` }
+        );
+      }
+      existing.value = cleanValue;
+      existing.isActive = true;
+      existing.createdById = input.createdById ?? null;
+      existing.updatedAt = nowIso;
+      this.flush();
+      return structuredClone(existing);
+    }
+    const created: DropdownOptionRecord = {
+      id: `dd-${crypto.randomUUID().slice(0, 8)}`,
+      fieldKey: input.fieldKey,
+      value: cleanValue,
+      normalizedValue,
+      isActive: true,
+      createdById: input.createdById ?? null,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    this.state.dropdownOptions.push(created);
+    this.flush();
+    return structuredClone(created);
+  }
+
+  async deactivateDropdownOption(id: string): Promise<DropdownOptionRecord | null> {
+    const existing = this.state.dropdownOptions.find((o) => o.id === id);
+    if (!existing) return null;
+    existing.isActive = false;
+    existing.updatedAt = new Date().toISOString();
+    this.flush();
+    return structuredClone(existing);
+  }
+
+  private maxSerialForPeriod(periodKey: string): number {
+    const isAnnualYearKey = /^(19|20|21)\d{2}$/.test(periodKey);
+    const pattern = isAnnualYearKey
+      ? new RegExp(`^GPS(?:0[1-9]|1[0-2])${periodKey}(\\d+)$`)
+      : new RegExp(`^GPS${periodKey}(\\d{4})$`);
     let maxExisting = 0;
     for (const r of this.state.requests) {
       if (!r.changeNo) continue;
@@ -968,23 +1095,33 @@ export class LocalDevRepository implements IDataRepository {
     return maxExisting;
   }
 
-  async nextChangeNoSerial(periodMmYy: string): Promise<number> {
+  private computeNextSerial(periodKey: string): number {
     const current = Math.max(
-      this.state.counters[periodMmYy] ?? 0,
-      this.maxSerialForPeriod(periodMmYy)
+      this.state.counters[periodKey] ?? 0,
+      this.maxSerialForPeriod(periodKey)
     );
-    const next = current + 1;
-    this.state.counters[periodMmYy] = next;
-    this.flush();
+    return current + 1;
+  }
+
+  async nextChangeNoSerial(periodKey: string): Promise<number> {
+    const previousCounter = this.state.counters[periodKey];
+    const next = this.computeNextSerial(periodKey);
+    this.state.counters[periodKey] = next;
+    try {
+      this.flush();
+    } catch (err) {
+      if (previousCounter === undefined) {
+        delete this.state.counters[periodKey];
+      } else {
+        this.state.counters[periodKey] = previousCounter;
+      }
+      throw err;
+    }
     return next;
   }
 
-  async peekChangeNoSerial(periodMmYy: string): Promise<number> {
-    const current = Math.max(
-      this.state.counters[periodMmYy] ?? 0,
-      this.maxSerialForPeriod(periodMmYy)
-    );
-    return current + 1;
+  async peekChangeNoSerial(periodKey: string): Promise<number> {
+    return this.computeNextSerial(periodKey);
   }
 
   async hasUserAssignedNonDraftStage(userId: string): Promise<boolean> {
@@ -1247,6 +1384,105 @@ export class LocalDevRepository implements IDataRepository {
   }
 
   async commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord> {
+    const reqIndex = this.state.requests.findIndex((r) => r.id === input.requestId);
+    if (reqIndex === -1) {
+      throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
+    }
+    const existing = this.state.requests[reqIndex];
+    if (existing.status !== 'IN_APPROVAL' || existing.currentStage !== input.expectedStage) {
+      throw new AppError(
+        409,
+        'Workflow state changed concurrently. Please refresh and try again.',
+        'OUT_OF_ORDER_APPROVAL'
+      );
+    }
+    const actedStage = existing.approvalStages.find((s) => s.stageNumber === input.expectedStage);
+    if (!actedStage || actedStage.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        `Stage ${input.expectedStage} is not pending approval.`,
+        'DUPLICATE_OR_INVALID_STAGE'
+      );
+    }
+
+    const nextStage =
+      input.nextStageNumber !== undefined
+        ? existing.approvalStages.find((s) => s.stageNumber === input.nextStageNumber)
+        : undefined;
+    if (input.nextStageNumber !== undefined && input.nextStagePatch && !nextStage) {
+      throw new AppError(
+        500,
+        `Missing approver assignment for Stage ${input.nextStageNumber}.`,
+        'WORKFLOW_INTEGRITY_ERROR'
+      );
+    }
+
+    const snapshotRequest = structuredClone(existing);
+    const allocationKey = input.allocateChangeNo?.yearKey;
+    const hadCounter =
+      allocationKey !== undefined
+        ? Object.prototype.hasOwnProperty.call(this.state.counters, allocationKey)
+        : false;
+    const previousCounterValue =
+      allocationKey !== undefined ? this.state.counters[allocationKey] : undefined;
+
+    try {
+      let generatedChangeNo: string | undefined;
+      if (input.allocateChangeNo && !existing.changeNo) {
+        const serial = this.computeNextSerial(input.allocateChangeNo.yearKey);
+        this.state.counters[input.allocateChangeNo.yearKey] = serial;
+        generatedChangeNo = formatChangeNoFromPeriod(input.allocateChangeNo.mmYyyy, serial);
+      }
+
+      this.applyStagePatch(actedStage, input.actedStagePatch);
+
+      if (nextStage && input.nextStagePatch) {
+        this.applyStagePatch(nextStage, input.nextStagePatch);
+      }
+
+      if (input.skipWaitingStagesAfter !== undefined) {
+        for (const s of existing.approvalStages) {
+          if (s.stageNumber > input.skipWaitingStagesAfter && s.status === 'WAITING') {
+            s.status = 'SKIPPED';
+          }
+        }
+      }
+
+      if (generatedChangeNo !== undefined) {
+        existing.changeNo = generatedChangeNo;
+      } else if (input.requestPatch.changeNo !== undefined) {
+        existing.changeNo = input.requestPatch.changeNo;
+      }
+      if (input.requestPatch.status !== undefined) existing.status = input.requestPatch.status;
+      if (input.requestPatch.currentStage !== undefined) {
+        existing.currentStage = input.requestPatch.currentStage;
+      }
+      if (input.requestPatch.finalApprovedAt !== undefined) {
+        existing.finalApprovedAt = input.requestPatch.finalApprovedAt;
+      }
+      if (input.requestPatch.rejectedAt !== undefined) {
+        existing.rejectedAt = input.requestPatch.rejectedAt;
+      }
+
+      existing.updatedAt = new Date().toISOString();
+      this.flush();
+      return this.hydrateRequest(existing);
+    } catch (err) {
+      this.state.requests[reqIndex] = snapshotRequest;
+      if (allocationKey !== undefined) {
+        if (!hadCounter) {
+          delete this.state.counters[allocationKey];
+        } else {
+          this.state.counters[allocationKey] = previousCounterValue!;
+        }
+      }
+      throw err;
+    }
+  }
+
+  async recordPartialStageApproval(
+    input: RecordPartialStageApprovalInput
+  ): Promise<ChangeRequestRecord> {
     const existing = this.state.requests.find((r) => r.id === input.requestId);
     if (!existing) {
       throw new AppError(404, 'Change request not found.', 'NOT_FOUND');
@@ -1259,37 +1495,30 @@ export class LocalDevRepository implements IDataRepository {
       );
     }
     const actedStage = existing.approvalStages.find((s) => s.stageNumber === input.expectedStage);
-    if (!actedStage) {
-      throw new AppError(404, `Stage ${input.expectedStage} not found.`, 'NOT_FOUND');
+    if (!actedStage || actedStage.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        `Stage ${input.expectedStage} is not pending approval.`,
+        'DUPLICATE_OR_INVALID_STAGE'
+      );
+    }
+    const existingApprovals = actedStage.stageApprovals ?? [];
+    if (existingApprovals.some((a) => a.actorId === input.decision.actorId)) {
+      throw new AppError(
+        409,
+        `Duplicate approval prevented: ${input.decision.actorName} has already approved Stage ${input.expectedStage}.`,
+        'DUPLICATE_APPROVAL'
+      );
     }
 
-    this.applyStagePatch(actedStage, input.actedStagePatch);
+    actedStage.status = 'PENDING';
+    actedStage.stageApprovals = [...existingApprovals, input.decision];
 
     if (input.nextStageNumber !== undefined && input.nextStagePatch) {
       const nextStage = existing.approvalStages.find((s) => s.stageNumber === input.nextStageNumber);
       if (nextStage) {
         this.applyStagePatch(nextStage, input.nextStagePatch);
       }
-    }
-
-    if (input.skipWaitingStagesAfter !== undefined) {
-      for (const s of existing.approvalStages) {
-        if (s.stageNumber > input.skipWaitingStagesAfter && s.status === 'WAITING') {
-          s.status = 'SKIPPED';
-        }
-      }
-    }
-
-    if (input.requestPatch.changeNo !== undefined) existing.changeNo = input.requestPatch.changeNo;
-    if (input.requestPatch.status !== undefined) existing.status = input.requestPatch.status;
-    if (input.requestPatch.currentStage !== undefined) {
-      existing.currentStage = input.requestPatch.currentStage;
-    }
-    if (input.requestPatch.finalApprovedAt !== undefined) {
-      existing.finalApprovedAt = input.requestPatch.finalApprovedAt;
-    }
-    if (input.requestPatch.rejectedAt !== undefined) {
-      existing.rejectedAt = input.requestPatch.rejectedAt;
     }
 
     existing.updatedAt = new Date().toISOString();

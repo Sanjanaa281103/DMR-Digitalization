@@ -5,6 +5,7 @@ import {
   ApprovalStageRecordDto,
   ChangeRequestRecord,
   isRequestDetailsFrozen,
+  normalizeDropdownOptionValue,
   resolveMappingStageApproverIds,
   resolveStageApproverIds,
   UserWithDepartment,
@@ -431,6 +432,67 @@ export class RequestService {
     };
   }
 
+  private async resolveManagedDropdownValues(params: {
+    locationDivision: string | null | undefined;
+    line: string | null | undefined;
+    requireSelected: boolean;
+    existingDivision?: string | null;
+    existingLine?: string | null;
+  }): Promise<{ locationDivision: string | null; line: string | null }> {
+    const options = await this.repo.listDropdownOptions();
+    const divMap = new Map<string, string>();
+    const lineMap = new Map<string, string>();
+    for (const opt of options) {
+      if (opt.fieldKey === 'DIVISION') divMap.set(opt.normalizedValue, opt.value);
+      if (opt.fieldKey === 'LINE') lineMap.set(opt.normalizedValue, opt.value);
+    }
+
+    const fieldErrors: Record<string, string> = {};
+    let resolvedDivision: string | null = null;
+    if (params.locationDivision?.trim()) {
+      const norm = normalizeDropdownOptionValue(params.locationDivision);
+      const match = divMap.get(norm);
+      if (match) {
+        resolvedDivision = match;
+      } else if (
+        params.existingDivision &&
+        normalizeDropdownOptionValue(params.existingDivision) === norm
+      ) {
+        resolvedDivision = params.existingDivision;
+      } else {
+        fieldErrors['locationDivision'] = 'Select a valid Location/Division option.';
+      }
+    } else if (params.requireSelected) {
+      fieldErrors['locationDivision'] = 'Location/Division is required.';
+    }
+
+    let resolvedLine: string | null = null;
+    if (params.line?.trim()) {
+      const norm = normalizeDropdownOptionValue(params.line);
+      const match = lineMap.get(norm);
+      if (match) {
+        resolvedLine = match;
+      } else if (params.existingLine && normalizeDropdownOptionValue(params.existingLine) === norm) {
+        resolvedLine = params.existingLine;
+      } else {
+        fieldErrors['line'] = 'Select a valid Line option.';
+      }
+    } else if (params.requireSelected) {
+      fieldErrors['line'] = 'Line is required.';
+    }
+
+    if (Object.keys(fieldErrors).length > 0) {
+      throw new AppError(
+        400,
+        'Please select valid dropdown options.',
+        'VALIDATION_ERROR',
+        fieldErrors
+      );
+    }
+
+    return { locationDivision: resolvedDivision, line: resolvedLine };
+  }
+
   async previewNextChangeNo(): Promise<string> {
     return this.changeNoService.previewNextChangeNo(new Date());
   }
@@ -456,6 +518,11 @@ export class RequestService {
     }
 
     const data = parsed.data;
+    const { locationDivision, line } = await this.resolveManagedDropdownValues({
+      locationDivision: data.locationDivision,
+      line: data.line,
+      requireSelected: false
+    });
     let deptId = '';
     let deptName = 'Unassigned (Draft)';
     if (data.requesterDeptId) {
@@ -484,8 +551,8 @@ export class RequestService {
       status: 'DRAFT',
       currentStage: 0,
       requestType: data.requestType ?? null,
-      locationDivision: data.locationDivision ?? null,
-      line: data.line ?? null,
+      locationDivision,
+      line,
       operation: data.operation ?? null,
       purpose: data.purpose ?? null,
       purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
@@ -559,6 +626,13 @@ export class RequestService {
     }
 
     const data = parsed.data;
+    const { locationDivision, line } = await this.resolveManagedDropdownValues({
+      locationDivision: data.locationDivision,
+      line: data.line,
+      requireSelected: false,
+      existingDivision: existing.locationDivision,
+      existingLine: existing.line
+    });
     let deptName = 'Unassigned (Draft)';
     let deptId = '';
     if (data.requesterDeptId) {
@@ -583,8 +657,8 @@ export class RequestService {
 
     const updated = await this.repo.updateRequest(existing.id, {
       requestType: data.requestType ?? null,
-      locationDivision: data.locationDivision ?? null,
-      line: data.line ?? null,
+      locationDivision,
+      line,
       operation: data.operation ?? null,
       purpose: data.purpose ?? null,
       purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
@@ -684,6 +758,16 @@ export class RequestService {
     }
 
     const data = parsed.data;
+    const { locationDivision: resolvedDivision, line: resolvedLine } =
+      await this.resolveManagedDropdownValues({
+        locationDivision: data.locationDivision,
+        line: data.line,
+        requireSelected: true,
+        existingDivision: existing.locationDivision,
+        existingLine: existing.line
+      });
+    const resolvedLocationDivision = resolvedDivision!;
+    const resolvedLineValue = resolvedLine!;
     const itemFieldErrors: Record<string, string> = {};
     const resolvedParts = await Promise.all(
       data.items.map((item) => this.integrations.partMaster.getPartByNumber(item.gpsPartNumber))
@@ -720,8 +804,8 @@ export class RequestService {
 
     const diffs = computeApproverEditDiff(existing, {
       requestType: data.requestType,
-      locationDivision: data.locationDivision,
-      line: data.line,
+      locationDivision: resolvedLocationDivision,
+      line: resolvedLineValue,
       operation: data.operation,
       purpose: data.purpose,
       purposeOtherDetail: nextPurposeOtherDetail,
@@ -736,8 +820,8 @@ export class RequestService {
     const stageNumber = existing.currentStage as 1 | 2;
     const updated = await this.repo.updateRequestDetailsAtStage(existing.id, stageNumber, {
       requestType: data.requestType,
-      locationDivision: data.locationDivision,
-      line: data.line,
+      locationDivision: resolvedLocationDivision,
+      line: resolvedLineValue,
       operation: data.operation,
       purpose: data.purpose,
       purposeOtherDetail: nextPurposeOtherDetail,
@@ -858,6 +942,12 @@ export class RequestService {
       }
 
       const data = parsed.data;
+      const { locationDivision: resolvedDivision, line: resolvedLine } =
+        await this.resolveManagedDropdownValues({
+          locationDivision: data.locationDivision,
+          line: data.line,
+          requireSelected: true
+        });
       // Stage 1 and Stage 2 depend on the requester's selected department.
       // Stages 3, 4, and 5 use the configured GPS department approval mappings.
       const dept = await this.integrations.directory.getDepartmentById(data.requesterDeptId);
@@ -876,36 +966,83 @@ export class RequestService {
       const selectedStageApprovers = data.stageApprovers ?? {};
 
       const resolveSelectedEmployee = async (
-        stageKey: '1' | '2' | '3' | '4' | '5'
+        stageKey: '1' | '2' | '3' | '3_TL' | '3_GL' | '4' | '5'
       ): Promise<UserWithDepartment | null> => {
         const code = selectedStageApprovers[stageKey]?.trim();
         if (!code) return null;
         const resolved = await this.integrations.directory.getUserByEmployeeCode(code);
         if (!resolved || !resolved.isActive) {
+          const stageLabel =
+            stageKey === '3_TL'
+              ? 'Stage 3 (GPS TL)'
+              : stageKey === '3_GL'
+              ? 'Stage 3 (GPS GL)'
+              : `Stage ${stageKey}`;
           throw new AppError(
             400,
-            `Selected approver "${code}" for Stage ${stageKey} was not found or is inactive.`,
+            `Selected approver "${code}" for ${stageLabel} was not found or is inactive.`,
             'VALIDATION_ERROR',
-            { [`stageApprovers.${stageKey}`]: `Select a valid active employee for Stage ${stageKey}.` }
+            { [`stageApprovers.${stageKey}`]: `Select a valid active employee for ${stageLabel}.` }
           );
         }
         return resolved;
       };
 
-      const [selectedS1, selectedS2, selectedS3, selectedS4, selectedS5] = await Promise.all([
-        resolveSelectedEmployee('1'),
-        resolveSelectedEmployee('2'),
-        resolveSelectedEmployee('3'),
-        resolveSelectedEmployee('4'),
-        resolveSelectedEmployee('5')
-      ]);
+      const [selectedS1, selectedS2, selectedS3, selectedS3Tl, selectedS3Gl, selectedS4, selectedS5] =
+        await Promise.all([
+          resolveSelectedEmployee('1'),
+          resolveSelectedEmployee('2'),
+          resolveSelectedEmployee('3'),
+          resolveSelectedEmployee('3_TL'),
+          resolveSelectedEmployee('3_GL'),
+          resolveSelectedEmployee('4'),
+          resolveSelectedEmployee('5')
+        ]);
 
-      const selectedStages: Array<{ stage: ApprovalStageNumber; user: UserWithDepartment | null }> = [
-        { stage: 1, user: selectedS1 },
-        { stage: 2, user: selectedS2 },
-        { stage: 3, user: selectedS3 },
-        { stage: 4, user: selectedS4 },
-        { stage: 5, user: selectedS5 }
+      if (selectedS3 && !selectedS3Tl && !selectedS3Gl) {
+        throw new AppError(
+          400,
+          'Stage 3 requires both a GPS TL and a GPS GL approver.',
+          'VALIDATION_ERROR',
+          {
+            'stageApprovers.3_TL': 'Select both a GPS TL and a GPS GL for Stage 3.',
+            'stageApprovers.3_GL': 'Select both a GPS TL and a GPS GL for Stage 3.'
+          }
+        );
+      }
+
+      if ((selectedS3Tl && !selectedS3Gl) || (!selectedS3Tl && selectedS3Gl)) {
+        const missingKey = selectedS3Tl ? '3_GL' : '3_TL';
+        const missingLabel = selectedS3Tl ? 'GPS GL' : 'GPS TL';
+        throw new AppError(
+          400,
+          `Both GPS TL and GPS GL must be selected for Stage 3 (missing ${missingLabel}).`,
+          'VALIDATION_ERROR',
+          { [`stageApprovers.${missingKey}`]: `Select an eligible ${missingLabel} for Stage 3.` }
+        );
+      }
+
+      if (selectedS3Tl && selectedS3Gl && selectedS3Tl.id === selectedS3Gl.id) {
+        throw new AppError(
+          400,
+          'GPS TL and GPS GL for Stage 3 must be two different employees.',
+          'VALIDATION_ERROR',
+          { 'stageApprovers.3_GL': 'Select a different employee for GPS GL.' }
+        );
+      }
+
+      const selectedStages: Array<{
+        stage: ApprovalStageNumber;
+        stage3Role?: 'TL' | 'GL';
+        fieldKey: string;
+        user: UserWithDepartment | null;
+      }> = [
+        { stage: 1, fieldKey: 'stageApprovers.1', user: selectedS1 },
+        { stage: 2, fieldKey: 'stageApprovers.2', user: selectedS2 },
+        { stage: 3, stage3Role: 'TL', fieldKey: 'stageApprovers.3_TL', user: selectedS3Tl },
+        { stage: 3, stage3Role: 'GL', fieldKey: 'stageApprovers.3_GL', user: selectedS3Gl },
+        { stage: 4, fieldKey: 'stageApprovers.4', user: selectedS4 },
+        { stage: 5, fieldKey: 'stageApprovers.5', user: selectedS5 }
       ];
       if (selectedStages.some((entry) => entry.user !== null)) {
         const allEmployees = await this.integrations.directory.searchEmployees();
@@ -914,11 +1051,12 @@ export class RequestService {
           await assertUserEligibleForStage({
             user: entry.user,
             stageNumber: entry.stage,
+            stage3Role: entry.stage3Role,
             integrations: this.integrations,
             requesterDepartment: dept,
             allEmployees,
             allDepartments: allDepts,
-            fieldName: `stageApprovers.${entry.stage}`
+            fieldName: entry.fieldKey
           });
         }
       }
@@ -948,20 +1086,18 @@ export class RequestService {
         );
       }
 
-      const stage3Ids = selectedS3
-        ? [selectedS3.id]
-        : !hasExplicitStageApprovers && gpsMapping
-        ? resolveMappingStageApproverIds(gpsMapping, 3)
-        : [];
+      const stage3Ids =
+        selectedS3Tl && selectedS3Gl
+          ? [selectedS3Tl.id, selectedS3Gl.id]
+          : !hasExplicitStageApprovers && gpsMapping
+          ? resolveMappingStageApproverIds(gpsMapping, 3)
+          : [];
       const stage5Ids = selectedS5
         ? [selectedS5.id]
         : !hasExplicitStageApprovers && gpsMapping
         ? resolveMappingStageApproverIds(gpsMapping, 5)
         : [];
-      const stage3Policy =
-        selectedS3 || hasExplicitStageApprovers
-          ? 'ANY_ONE'
-          : gpsMapping?.stage3ApprovalPolicy ?? env.STAGE3_APPROVAL_POLICY;
+      const stage3Policy = 'ALL_REQUIRED' as const;
       const stage5Policy =
         selectedS5 || hasExplicitStageApprovers
           ? 'ANY_ONE'
@@ -977,11 +1113,12 @@ export class RequestService {
         (!hasExplicitStageApprovers && requesterMapping
           ? await this.integrations.directory.getUserById(requesterMapping.deptHodId)
           : null);
-      const gpsTlGlUsers = selectedS3
-        ? [selectedS3]
-        : !hasExplicitStageApprovers && gpsMapping
-        ? await Promise.all(stage3Ids.map((uid) => this.integrations.directory.getUserById(uid)))
-        : [];
+      const gpsTlGlUsers =
+        selectedS3Tl && selectedS3Gl
+          ? [selectedS3Tl, selectedS3Gl]
+          : !hasExplicitStageApprovers && gpsMapping
+          ? await Promise.all(stage3Ids.map((uid) => this.integrations.directory.getUserById(uid)))
+          : [];
       const gpsDmUser =
         selectedS4 ??
         (!hasExplicitStageApprovers && gpsMapping
@@ -1007,8 +1144,8 @@ export class RequestService {
         ((requesterMapping && !selectedS2 && !stage2User?.isActive) ||
           (gpsMapping && !selectedS4 && !gpsDmUser?.isActive) ||
           (gpsMapping &&
-            !selectedS3 &&
-            (gpsTlGlUsers.length === 0 || gpsTlGlUsers.some((u) => !u?.isActive))) ||
+            !(selectedS3Tl && selectedS3Gl) &&
+            (gpsTlGlUsers.length < 2 || gpsTlGlUsers.some((u) => !u?.isActive))) ||
           (gpsMapping &&
             !selectedS5 &&
             (gpsHodUsers.length === 0 || gpsHodUsers.some((u) => !u?.isActive))))
@@ -1166,8 +1303,8 @@ export class RequestService {
           status: 'IN_APPROVAL',
           currentStage: 1,
           requestType: data.requestType ?? null,
-          locationDivision: data.locationDivision ?? null,
-          line: data.line ?? null,
+          locationDivision: resolvedDivision,
+          line: resolvedLine,
           operation: data.operation ?? null,
           purpose: data.purpose ?? null,
           purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,
@@ -1187,8 +1324,8 @@ export class RequestService {
           status: 'IN_APPROVAL',
           currentStage: 1,
           requestType: data.requestType ?? null,
-          locationDivision: data.locationDivision ?? null,
-          line: data.line ?? null,
+          locationDivision: resolvedDivision,
+          line: resolvedLine,
           operation: data.operation ?? null,
           purpose: data.purpose ?? null,
           purposeOtherDetail: data.purpose === 'Other' ? data.purposeOtherDetail ?? null : null,

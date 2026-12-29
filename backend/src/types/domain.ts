@@ -1,11 +1,61 @@
 export const REQUEST_TYPES = ['Change', 'Disuse'] as const;
 export type RequestTypeOption = (typeof REQUEST_TYPES)[number];
 
+export const REQUEST_TYPE_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  Change: 'Change (Modification)',
+  Disuse: 'Disuse (Obsolete)'
+};
+
+export function formatRequestTypeLabel(value: string | null | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '—';
+  return REQUEST_TYPE_DISPLAY_LABELS[trimmed] ?? trimmed;
+}
+
 export const LOCATION_DIVISIONS = ['GD', 'TNGA', 'Common'] as const;
-export type LocationDivisionOption = (typeof LOCATION_DIVISIONS)[number];
+export type LocationDivisionOption = string;
 
 export const LINE_OPTIONS = ['Head', 'Block', 'Crank', 'Common'] as const;
-export type LineOption = (typeof LINE_OPTIONS)[number];
+export type LineOption = string;
+
+export const MANAGED_DROPDOWN_FIELDS = ['DIVISION', 'LINE'] as const;
+export type ManagedDropdownFieldKey = (typeof MANAGED_DROPDOWN_FIELDS)[number];
+
+export const DEFAULT_DROPDOWN_OPTIONS: Readonly<
+  Record<ManagedDropdownFieldKey, readonly string[]>
+> = {
+  DIVISION: LOCATION_DIVISIONS,
+  LINE: LINE_OPTIONS
+};
+
+export function normalizeDropdownOptionValue(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+export function cleanDropdownOptionLabel(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ');
+}
+
+export function isDefaultDropdownOption(
+  fieldKey: ManagedDropdownFieldKey,
+  normalizedValue: string
+): boolean {
+  const norm = normalizeDropdownOptionValue(normalizedValue);
+  return DEFAULT_DROPDOWN_OPTIONS[fieldKey].some(
+    (v) => normalizeDropdownOptionValue(v) === norm
+  );
+}
+
+export interface DropdownOptionRecord {
+  id: string;
+  fieldKey: ManagedDropdownFieldKey;
+  value: string;
+  normalizedValue: string;
+  isActive: boolean;
+  createdById: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 /**
  * Options preserved from DMR1213.pdf ("2) Purpose" and "System Change Point :-")
@@ -80,6 +130,7 @@ export interface StageApprovalDecision {
   actorEmployeeCode: string;
   actorName: string;
   actorRole: string;
+  stageRoleTag?: 'TL' | 'GL';
   decision: 'APPROVE';
   comments: string | null;
   actedAt: string;

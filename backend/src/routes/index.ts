@@ -57,12 +57,14 @@ export function createApiRouter(
   router.post('/auth/activate', authController.activate);
   router.post('/auth/forgot-password', authController.forgotPassword);
   router.post('/auth/reset-password', authController.resetPassword);
-  router.get('/auth/dev-reset-previews', authController.listDevResetEmailPreviews);
   router.post('/auth/logout', requireAuth, authController.logout);
   router.get('/auth/me', requireAuth, authController.me);
 
   // Form options & directory
   router.get('/departments', requireAuth, supportController.listDepartments);
+  router.get('/dropdown-options', requireAuth, supportController.listDropdownOptions);
+  router.post('/dropdown-options', requireAuth, supportController.createDropdownOption);
+  router.delete('/dropdown-options/:id', requireAuth, supportController.deleteDropdownOption);
   router.get('/employees', requireAuth, supportController.searchEmployees);
   router.get('/parts', requireAuth, supportController.searchParts);
   router.get('/parts/:partNumber', requireAuth, supportController.getPartByNumber);
@@ -70,6 +72,7 @@ export function createApiRouter(
   // Dashboard & Requests
   router.get('/dashboard', requireAuth, requestController.dashboardSummary);
   router.get('/requests/next-change-no', requireAuth, requestController.previewNextChangeNo);
+  router.get('/requests/export', requireAuth, requestController.exportExcel);
   router.get('/requests', requireAuth, requestController.list);
   router.get('/requests/:id', requireAuth, requestController.getById);
   router.get('/requests/:id/pdf', requireAuth, requestController.downloadPdf);
@@ -88,11 +91,9 @@ export function createApiRouter(
   router.get('/notifications', requireAuth, supportController.listNotifications);
   router.get('/audit-events', requireAuth, supportController.listAuditEvents);
 
-  // Development / Admin Setup (strictly restricted to ADMIN role on server)
+  // Admin Setup (strictly restricted to ADMIN role on server)
   router.get('/admin/setup', requireAuth, requireAdmin, supportController.getAdminSetup);
   router.put('/admin/mappings/:departmentId', requireAuth, requireAdmin, supportController.updateMapping);
-  router.post('/admin/users', requireAuth, requireAdmin, supportController.createMockUser);
-  router.post('/admin/parts', requireAuth, requireAdmin, supportController.upsertMockPart);
 
   return router;
 }

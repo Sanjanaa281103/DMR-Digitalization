@@ -103,7 +103,7 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         </div>
         <h2 className="text-lg font-bold text-navy-900">Access Restricted</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Dev / Admin Setup is restricted to authorized development administrators only.
+          Admin Setup is restricted to authorized system administrators only.
         </p>
         <Link
           to="/dashboard"

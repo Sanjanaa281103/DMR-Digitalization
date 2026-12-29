@@ -8,9 +8,12 @@ import {
   ChangePointItemRecord,
   ChangeRequestRecord,
   DepartmentRecord,
+  DropdownOptionRecord,
+  ManagedDropdownFieldKey,
   MockPartRecord,
   NotificationLogRecord,
   PasswordResetTokenRecord,
+  StageApprovalDecision,
   SystemRole,
   UserRecord,
   UserWithDepartment
@@ -99,6 +102,18 @@ export interface CommitStageTransitionInput {
   nextStagePatch?: ApprovalStagePatch;
   skipWaitingStagesAfter?: number;
   requestPatch: UpdateRequestInput;
+  allocateChangeNo?: {
+    yearKey: string;
+    mmYyyy: string;
+  };
+}
+
+export interface RecordPartialStageApprovalInput {
+  requestId: string;
+  expectedStage: number;
+  decision: StageApprovalDecision;
+  nextStageNumber?: number;
+  nextStagePatch?: ApprovalStagePatch;
 }
 
 export type ApproverEditableRequestInput = Pick<
@@ -181,6 +196,16 @@ export interface IDataRepository {
   getMockPartByNumber(gpsPartNumber: string): Promise<MockPartRecord | null>;
   upsertMockPart(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord>;
 
+  // User-Managed Dropdown Options (Division & Line)
+  listDropdownOptions(fieldKey?: ManagedDropdownFieldKey): Promise<DropdownOptionRecord[]>;
+  getDropdownOptionById(id: string): Promise<DropdownOptionRecord | null>;
+  createDropdownOption(input: {
+    fieldKey: ManagedDropdownFieldKey;
+    value: string;
+    createdById?: string | null;
+  }): Promise<DropdownOptionRecord>;
+  deactivateDropdownOption(id: string): Promise<DropdownOptionRecord | null>;
+
   // Change No Counter (atomic per MMYY regardless of department)
   nextChangeNoSerial(periodMmYy: string): Promise<number>;
   peekChangeNoSerial(periodMmYy: string): Promise<number>;
@@ -198,6 +223,7 @@ export interface IDataRepository {
     input: ApproverEditableRequestInput
   ): Promise<ChangeRequestRecord>;
   commitStageTransition(input: CommitStageTransitionInput): Promise<ChangeRequestRecord>;
+  recordPartialStageApproval(input: RecordPartialStageApprovalInput): Promise<ChangeRequestRecord>;
 
   // Approval Stage update (optimistic / sequential guard)
   updateApprovalStage(
@@ -217,7 +243,4 @@ export interface IDataRepository {
   // Audit Events
   listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]>;
   createAuditEvent(input: Omit<AuditEventRecord, 'id' | 'createdAt'>): Promise<AuditEventRecord>;
-
-  // Reset helper for tests / dev reset
-  resetToSeed?(): Promise<void>;
 }

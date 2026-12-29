@@ -198,6 +198,7 @@ describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
     const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrEdit1');
     const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodEdit1');
     const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlEdit1');
+    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlEdit1');
     const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmEdit1');
     const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodEdit1');
     const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminEdit1');
@@ -437,14 +438,21 @@ describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
     expect(frozenDraftRes.status).toBe(409);
     expect(frozenDraftRes.body.code).toBe('REQUEST_FROZEN');
 
-    // GPS approvers (Stages 3 -> 4 -> 5) can still perform their authorized workflow actions!
-    const s3Approve = await request(app)
+    // GPS approvers (Stages 3 TL + GL -> 4 -> 5) can still perform their authorized workflow actions!
+    const s3TlApprove = await request(app)
       .post(`/api/requests/${reqId}/approve`)
       .set('Authorization', `Bearer ${gpsTlGlToken}`)
-      .send({ expectedStage: 3, comments: 'GPS TL/GL approved' });
+      .send({ expectedStage: 3, comments: 'GPS TL approved' });
+    expect(s3TlApprove.status).toBe(200);
+    expect(s3TlApprove.body.request.currentStage).toBe(3);
+
+    const s3Approve = await request(app)
+      .post(`/api/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${gpsGlToken}`)
+      .send({ expectedStage: 3, comments: 'GPS GL approved' });
     expect(s3Approve.status).toBe(200);
     expect(s3Approve.body.request.currentStage).toBe(4);
-    expect(s3Approve.body.request.changeNo).toMatch(/^GPS\d{8}$/);
+    expect(s3Approve.body.request.changeNo).toMatch(/^GPS\d{10}$/);
 
     const s4Approve = await request(app)
       .post(`/api/requests/${reqId}/approve`)

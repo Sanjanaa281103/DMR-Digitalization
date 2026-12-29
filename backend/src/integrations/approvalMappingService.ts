@@ -1,13 +1,14 @@
-import { IDataRepository } from '../../repositories/types';
-import { ApprovalMappingRecord, ApprovalPolicy } from '../../types/domain';
-import { IApprovalMappingService } from '../interfaces';
+import { IDataRepository } from '../repositories/types';
+import { ApprovalMappingRecord, ApprovalPolicy } from '../types/domain';
+import { IApprovalMappingService } from './interfaces';
 
 /**
- * Development-only Configurable Approval Mapping Service.
- * Resolves Department Manager, Department HOD, and GPS TL/GL per department.
+ * Repository-backed Approval Mapping Service.
+ * Resolves Department Manager, Department HOD, and GPS TL/GL/DM/HOD assignments
+ * stored in the application database.
  */
-export class MockApprovalMappingService implements IApprovalMappingService {
-  readonly adapterName = 'MockApprovalMappingService (DEV ONLY)';
+export class RepositoryApprovalMappingService implements IApprovalMappingService {
+  readonly adapterName = 'RepositoryApprovalMappingService (Database)';
 
   constructor(private readonly repo: IDataRepository) {}
 

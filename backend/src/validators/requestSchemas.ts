@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { LINE_OPTIONS, LOCATION_DIVISIONS, REQUEST_TYPES } from '../types/domain';
+import {
+  cleanDropdownOptionLabel,
+  MANAGED_DROPDOWN_FIELDS,
+  REQUEST_TYPES
+} from '../types/domain';
 
 const emptyToNull = (val: unknown) => {
   if (typeof val === 'string' && val.trim() === '') return null;
@@ -11,6 +15,32 @@ const emptyToUndefined = (val: unknown) => {
   if (typeof val === 'string' && val.trim() === '') return undefined;
   return val;
 };
+
+const normalizeRequestTypeInput = (val: unknown) => {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (!trimmed) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'change' || lower === 'change (modification)') return 'Change';
+  if (lower === 'disuse' || lower === 'disuse (obsolete)') return 'Disuse';
+  return trimmed;
+};
+
+export const createDropdownOptionSchema = z.object({
+  fieldKey: z.enum(MANAGED_DROPDOWN_FIELDS, {
+    required_error: 'Dropdown field key is required.',
+    invalid_type_error: 'Select a valid dropdown field (DIVISION or LINE).'
+  }),
+  value: z
+    .string({ required_error: 'Option value is required.' })
+    .transform((v) => cleanDropdownOptionLabel(v))
+    .refine((v) => v.length >= 1, 'Option value is required.')
+    .refine((v) => v.length <= 60, 'Option value must be 60 characters or fewer.')
+    .refine(
+      (v) => /[A-Za-z0-9]/.test(v) && !/[\x00-\x1F\x7F]/.test(v),
+      'Option value must contain letters or numbers and no control characters.'
+    )
+});
 
 export const draftChangePointItemSchema = z.object({
   gpsPartNumber: z.string().trim().max(80).default(''),
@@ -42,15 +72,30 @@ export const submitChangePointItemSchema = z.object({
 
 const stageApproversSchema = z
   .record(
-    z.enum(['1', '2', '3', '4', '5']),
+    z.enum(['1', '2', '3', '3_TL', '3_GL', '4', '5']),
     z.string().trim().min(1, 'Select a valid employee.')
   )
   .optional();
 
 export const draftRequestSchema = z.object({
-  requestType: z.preprocess(emptyToNull, z.enum(REQUEST_TYPES).nullable().optional()),
-  locationDivision: z.preprocess(emptyToNull, z.enum(LOCATION_DIVISIONS).nullable().optional()),
-  line: z.preprocess(emptyToNull, z.enum(LINE_OPTIONS).nullable().optional()),
+  requestType: z.preprocess(
+    (v) => emptyToNull(normalizeRequestTypeInput(v)),
+    z.enum(REQUEST_TYPES).nullable().optional()
+  ),
+  locationDivision: z
+    .string()
+    .trim()
+    .max(60)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? cleanDropdownOptionLabel(v) : null)),
+  line: z
+    .string()
+    .trim()
+    .max(60)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? cleanDropdownOptionLabel(v) : null)),
   operation: z
     .string()
     .trim()
@@ -101,7 +146,7 @@ export const draftRequestSchema = z.object({
  */
 export const submitRequestSchema = z.object({
   requestType: z.preprocess(
-    emptyToUndefined,
+    (v) => emptyToUndefined(normalizeRequestTypeInput(v)),
     z.enum(REQUEST_TYPES, {
       required_error: 'Type is required.',
       invalid_type_error: 'Select a valid Type.'
@@ -109,17 +154,27 @@ export const submitRequestSchema = z.object({
   ),
   locationDivision: z.preprocess(
     emptyToUndefined,
-    z.enum(LOCATION_DIVISIONS, {
-      required_error: 'Location/Division is required.',
-      invalid_type_error: 'Select a valid Location/Division.'
-    })
+    z
+      .string({
+        required_error: 'Location/Division is required.',
+        invalid_type_error: 'Select a valid Location/Division.'
+      })
+      .trim()
+      .min(1, 'Location/Division is required.')
+      .max(60, 'Location/Division must be 60 characters or fewer.')
+      .transform((v) => cleanDropdownOptionLabel(v))
   ),
   line: z.preprocess(
     emptyToUndefined,
-    z.enum(LINE_OPTIONS, {
-      required_error: 'Line is required.',
-      invalid_type_error: 'Select a valid Line.'
-    })
+    z
+      .string({
+        required_error: 'Line is required.',
+        invalid_type_error: 'Select a valid Line.'
+      })
+      .trim()
+      .min(1, 'Line is required.')
+      .max(60, 'Line must be 60 characters or fewer.')
+      .transform((v) => cleanDropdownOptionLabel(v))
   ),
   operation: z
     .string({ required_error: 'Operation is required.' })
@@ -172,6 +227,20 @@ export const approveActionSchema = z.object({
     .trim()
     .optional()
     .transform((v) => (v && v.length > 0 ? v : undefined)),
+  nextGpsTlEmployeeCode: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  nextGpsGlEmployeeCode: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  nextApproverEmployeeCodes: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .transform((arr) => (arr && arr.length > 0 ? arr : undefined)),
   comments: z
     .string()
     .trim()
