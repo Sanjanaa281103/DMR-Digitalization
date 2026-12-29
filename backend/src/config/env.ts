@@ -12,10 +12,8 @@ const envSchema = z
     APP_BASE_URL: z.string().optional(),
     DATA_STORE: z.enum(['prisma', 'local-json']).default('local-json'),
     DATABASE_URL: z.string().optional(),
-    AUTH_MODE: z.enum(['mock-dev', 'sso-oidc']).default('mock-dev'),
-    // Initial temporary password for unactivated employee credentials when AUTH_MODE=mock-dev.
-    // Never required in SSO mode.
-    DEV_TEMP_PASSWORD: z.string().optional(),
+    AUTH_MODE: z.enum(['password']).default('password'),
+    SMTP_VERIFICATION_CODE_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
     SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(480),
     REJECTION_BEHAVIOR: z.enum(['stop', 'return-for-correction']).default('stop'),
     STAGE3_APPROVAL_POLICY: z.enum(['ANY_ONE', 'ALL_REQUIRED']).default('ALL_REQUIRED'),
@@ -46,23 +44,8 @@ const envSchema = z
     SMTP_OAUTH_REFRESH_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_URL: z.string().optional(),
-    // Temporary development-only feature flag allowing one explicitly configured developer
-    // employee code to be selected/approved for Stages 1 & 2 during local testing.
-    // Strictly disabled in NODE_ENV=production and AUTH_MODE=sso-oidc.
-    DEV_STAGE12_TEST_APPROVER_ENABLED: z.string().optional(),
-    DEV_STAGE12_TEST_APPROVER_CODE: z.string().optional(),
     SMTP_TEST_MODE: z.string().optional(),
     SMTP_TEST_RECIPIENT: z.string().optional()
-  })
-  .superRefine((data, ctx) => {
-    if (data.AUTH_MODE === 'mock-dev' && !data.DEV_TEMP_PASSWORD?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['DEV_TEMP_PASSWORD'],
-        message:
-          'DEV_TEMP_PASSWORD must be explicitly configured in your local .env file when AUTH_MODE=mock-dev (see .env.example).'
-      });
-    }
   });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -76,33 +59,3 @@ export function loadEnv(): AppEnv {
 }
 
 export const env = loadEnv();
-
-export function getRequiredDevTempPassword(currentEnv: AppEnv = env): string {
-  const value = currentEnv.DEV_TEMP_PASSWORD?.trim();
-  if (!value) {
-    throw new Error(
-      'DEV_TEMP_PASSWORD must be explicitly configured in your local .env file when AUTH_MODE=mock-dev.'
-    );
-  }
-  return value;
-}
-
-/**
- * Returns the temporary developer employee code allowed to test Stages 1 & 2 ONLY when:
- * - NODE_ENV !== 'production'
- * - AUTH_MODE === 'mock-dev'
- * - DEV_STAGE12_TEST_APPROVER_ENABLED === 'true'
- * - DEV_STAGE12_TEST_APPROVER_CODE is non-empty
- * Returns null in all other cases (including production), ignoring any client input.
- */
-export function getDevStage12TestApproverCode(currentEnv: AppEnv = env): string | null {
-  if (currentEnv.NODE_ENV === 'production' || currentEnv.AUTH_MODE !== 'mock-dev') {
-    return null;
-  }
-  const flag = currentEnv.DEV_STAGE12_TEST_APPROVER_ENABLED?.trim().toLowerCase();
-  if (flag !== 'true') {
-    return null;
-  }
-  const code = currentEnv.DEV_STAGE12_TEST_APPROVER_CODE?.trim();
-  return code ? code : null;
-}

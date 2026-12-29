@@ -8,13 +8,13 @@ Protected endpoints require `Authorization: Bearer <sessionToken>` obtained from
 ## 1. Health, Authentication, Activation & Password Reset
 
 - `GET /api/health` — Returns `{ status, dataStore, authMode }`.
-- `GET /api/auth/status` — Unauthenticated check returning `{ authMode, productionAuthConnected, ssoProvider, mockEmployeeAuthEnabled }`.
+- `GET /api/auth/status` — Unauthenticated check returning `{ authMode: "password", passwordAuthEnabled: true }`.
 - `POST /api/auth/login` — Body: `{ employeeId, password }`.
-  - Returns `{ status: "ACTIVATION_REQUIRED", activationToken, employeeCode, displayName, message }` on first login with dev temporary password.
-  - Returns `{ status: "AUTHENTICATED", token, authMode, user }` for activated employees.
-- `POST /api/auth/activate` — Body: `{ activationToken, newPassword, confirmPassword }` or `{ employeeId, temporaryPassword, newPassword, confirmPassword }`. Sets hashed individual password and returns `{ status: "AUTHENTICATED", token, authMode, user }`.
-- `POST /api/auth/forgot-password` — Body: `{ employeeId }`. Generates SHA-256-hashed verification code and logs a `PASSWORD_RESET` dev email preview; returns generic confirmation message without exposing any token.
-- `POST /api/auth/reset-password` — Body: `{ employeeId, verificationCode, newPassword, confirmPassword }`. Resets password and revokes existing sessions.
+  - Returns `{ status: "AUTHENTICATED", token, authMode: "password", user }` for activated employees.
+- `POST /api/auth/activate/request` — Body: `{ employeeId }`. Sends an individual, random single-use 8-character activation code (valid 15 minutes, max 5 failed attempts) via company SMTP; returns generic confirmation message to prevent account enumeration.
+- `POST /api/auth/activate` — Body: `{ employeeId, verificationCode, newPassword, confirmPassword }`. Validates the emailed code, sets individual `scrypt`-hashed password (8–128 chars, letters + numbers), marks account activated, and returns `{ status: "AUTHENTICATED", token, authMode: "password", user }`.
+- `POST /api/auth/forgot-password` — Body: `{ employeeId }`. Generates SHA-256-hashed verification code and sends a `PASSWORD_RESET` email via SMTP; returns generic confirmation message without exposing any token.
+- `POST /api/auth/reset-password` — Body: `{ employeeId, verificationCode, newPassword, confirmPassword }`. Validates the emailed code (15-minute expiry, 5 failed attempt lockout, single-use), resets password, and revokes active sessions.
 - `POST /api/auth/logout` *(authenticated)* — Revokes current backend session token.
 - `GET /api/auth/me` *(authenticated)* — Returns authenticated employee profile from verified backend session.
 

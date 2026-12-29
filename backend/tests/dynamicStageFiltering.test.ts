@@ -3,14 +3,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import {
-  env,
-  getDevStage12TestApproverCode,
-  getRequiredDevTempPassword,
-  parseEnv
-} from '../src/config/env';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
-import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { EmployeePasswordAuthService } from '../src/integrations/auth/employeePasswordAuthService';
 import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
 import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
 import { createIntegrationRegistry } from '../src/integrations/registry';
@@ -268,14 +262,25 @@ function createDynamicTestApp(getRows: () => MockDirRow[]) {
   integrations.directory = directory;
   integrations.notifications = notifications;
   integrations.partMaster = new MockGpsPartMasterService(repo);
-  integrations.auth = new MockDevAuthService(repo, directory, notifications);
+  integrations.auth = new EmployeePasswordAuthService(repo, directory, notifications);
   return { repo, app: createApp(repo, integrations) };
 }
 
-async function activateUser(app: ReturnType<typeof createApp>, empNo: string, pass = 'DynamicPass#1') {
+async function activateUser(
+  app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
+  empNo: string,
+  pass = 'DynamicPass#1'
+) {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId: empNo });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog = logs.find((n) => n.messageBody.includes(`Employee ID: ${empNo}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId: empNo,
-    temporaryPassword: getRequiredDevTempPassword(),
+    verificationCode: match![1],
     newPassword: pass,
     confirmPassword: pass
   });
@@ -286,15 +291,15 @@ async function activateUser(app: ReturnType<typeof createApp>, empNo: string, pa
 describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€” No Hardcoding)', () => {
   it('filters Stage 3 (TL/GL), Stage 4 (DM), Stage 5 (HOD) and Stages 1-2 dynamically and rejects ineligible selections on backend', async () => {
     let dataset = buildDirectoryDataset();
-    const { app } = createDynamicTestApp(() => dataset);
+    const { repo, app } = createDynamicTestApp(() => dataset);
 
-    const reqUser = await activateUser(app, '11001');
-    const isMgr = await activateUser(app, '11003');
-    const isDgm = await activateUser(app, '11004');
-    const gpsTl = await activateUser(app, '12001');
-    const gpsGl = await activateUser(app, '12002');
-    const gpsDm = await activateUser(app, '12004');
-    const pcDgm = await activateUser(app, '13004');
+    const reqUser = await activateUser(app, repo, '11001');
+    const isMgr = await activateUser(app, repo, '11003');
+    const isDgm = await activateUser(app, repo, '11004');
+    const gpsTl = await activateUser(app, repo, '12001');
+    const gpsGl = await activateUser(app, repo, '12002');
+    const gpsDm = await activateUser(app, repo, '12004');
+    const pcDgm = await activateUser(app, repo, '13004');
 
     const requesterDeptId = reqUser.user.departmentId as string;
 
@@ -748,9 +753,9 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       }
     ];
 
-    const { app } = createDynamicTestApp(() => isDataset);
-    const isReq = await activateUser(app, '23790');
-    const isMgrOne = await activateUser(app, '25568');
+    const { repo, app } = createDynamicTestApp(() => isDataset);
+    const isReq = await activateUser(app, repo, '23790');
+    const isMgrOne = await activateUser(app, repo, '25568');
 
     // Stage 1 query (even omitting ?requesterDeptId -> uses authenticated requester's department)
     const stage1List = await request(app)
@@ -809,53 +814,7 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     ).toEqual(['00250', '00721', '25568']);
   });
 
-  it('allows explicitly configured developer account in Stage 1 and Stage 2 in dev mode only, keeps authorization strict, and disables exception in production', async () => {
-    // 1. Feature-flag gating: disabled by default and ALWAYS disabled in NODE_ENV=production or AUTH_MODE=sso-oidc
-    expect(
-      getDevStage12TestApproverCode(
-        parseEnv({
-          NODE_ENV: 'development',
-          AUTH_MODE: 'mock-dev',
-          DEV_TEMP_PASSWORD: 'DevTempPass#1'
-        })
-      )
-    ).toBeNull();
-
-    expect(
-      getDevStage12TestApproverCode(
-        parseEnv({
-          NODE_ENV: 'development',
-          AUTH_MODE: 'mock-dev',
-          DEV_TEMP_PASSWORD: 'DevTempPass#1',
-          DEV_STAGE12_TEST_APPROVER_ENABLED: 'true',
-          DEV_STAGE12_TEST_APPROVER_CODE: '23790'
-        })
-      )
-    ).toBe('23790');
-
-    expect(
-      getDevStage12TestApproverCode(
-        parseEnv({
-          NODE_ENV: 'production',
-          AUTH_MODE: 'mock-dev',
-          DEV_TEMP_PASSWORD: 'DevTempPass#1',
-          DEV_STAGE12_TEST_APPROVER_ENABLED: 'true',
-          DEV_STAGE12_TEST_APPROVER_CODE: '23790'
-        })
-      )
-    ).toBeNull();
-
-    expect(
-      getDevStage12TestApproverCode(
-        parseEnv({
-          NODE_ENV: 'development',
-          AUTH_MODE: 'sso-oidc',
-          DEV_STAGE12_TEST_APPROVER_ENABLED: 'true',
-          DEV_STAGE12_TEST_APPROVER_CODE: '23790'
-        })
-      )
-    ).toBeNull();
-
+  it('enforces purely dynamic department and designation eligibility with zero developer approver overrides', async () => {
     const dataset: MockDirRow[] = [
       ...buildDirectoryDataset(),
       {
@@ -873,42 +832,36 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       }
     ];
 
-    const { app } = createDynamicTestApp(() => dataset);
-    const reqUser = await activateUser(app, '11001');
-    const isMgr = await activateUser(app, '11003');
-    const devUser = await activateUser(app, '23790');
+    const { repo, app } = createDynamicTestApp(() => dataset);
+    const reqUser = await activateUser(app, repo, '11001');
+    const isMgr = await activateUser(app, repo, '11003');
+    const devUser = await activateUser(app, repo, '23790');
 
-    const prevNodeEnv = env.NODE_ENV;
-    const prevFlag = env.DEV_STAGE12_TEST_APPROVER_ENABLED;
-    const prevCode = env.DEV_STAGE12_TEST_APPROVER_CODE;
+    const prevFlag = process.env.DEV_STAGE12_TEST_APPROVER_ENABLED;
+    const prevCode = process.env.DEV_STAGE12_TEST_APPROVER_CODE;
 
     try {
-      // Enable dev-only Stage 1/2 testing exception for configured developer account
-      env.NODE_ENV = 'development';
-      env.DEV_STAGE12_TEST_APPROVER_ENABLED = 'true';
-      env.DEV_STAGE12_TEST_APPROVER_CODE = '23790';
+      // Even if legacy env flags are present, no employee receives hardcoded Stage 1/2 bypass eligibility
+      process.env.DEV_STAGE12_TEST_APPROVER_ENABLED = 'true';
+      process.env.DEV_STAGE12_TEST_APPROVER_CODE = '23790';
 
-      // Developer account appears in Stage 1 and Stage 2 dropdowns (while AM 11002 & others stay filtered out)
-      const s1Dev = await request(app)
+      const s1List = await request(app)
         .get('/api/employees?stage=1')
         .set('Authorization', `Bearer ${reqUser.token}`);
-      expect(s1Dev.status).toBe(200);
-      expect(s1Dev.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()).toEqual([
-        '11003',
-        '23790'
+      expect(s1List.status).toBe(200);
+      expect(s1List.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+        '11003'
       ]);
 
-      const s2Dev = await request(app)
+      const s2List = await request(app)
         .get('/api/employees?stage=2')
         .set('Authorization', `Bearer ${reqUser.token}`);
-      expect(s2Dev.status).toBe(200);
-      expect(s2Dev.body.employees.map((e: { employeeCode: string }) => e.employeeCode).sort()).toEqual([
-        '11004',
-        '23790'
+      expect(s2List.status).toBe(200);
+      expect(s2List.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
+        '11004'
       ]);
 
-      // Stages 3, 4, and 5 NEVER include the developer test override
-      for (const stageNum of [3, 4, 5]) {
+      for (const stageNum of [1, 2, 3, 4, 5]) {
         const sRes = await request(app)
           .get(`/api/employees?stage=${stageNum}`)
           .set('Authorization', `Bearer ${reqUser.token}`);
@@ -918,7 +871,6 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         ).toBe(false);
       }
 
-      // Cannot assign developer account to Stages 3, 4, or 5
       const reqPayload = {
         requestType: 'Change',
         locationDivision: 'Common',
@@ -938,87 +890,37 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         ]
       };
 
-      const badS3 = await request(app)
-        .post('/api/requests/submit')
-        .set('Authorization', `Bearer ${reqUser.token}`)
-        .send({ ...reqPayload, stageApprovers: { '1': '23790', '3_TL': '23790', '3_GL': '12002' } });
-      expect(badS3.status).toBe(400);
-      expect(badS3.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
-
-      // Developer account CAN be selected and approve Stage 1 and Stage 2 when assigned
-      const assignedSubmit = await request(app)
+      // Attempting to submit with Apprentice (23790) at Stage 1 is strictly rejected
+      const blockedSubmit = await request(app)
         .post('/api/requests/submit')
         .set('Authorization', `Bearer ${reqUser.token}`)
         .send({ ...reqPayload, stageApprovers: { '1': '23790' } });
-      expect(assignedSubmit.status).toBe(201);
-      const assignedReqId = assignedSubmit.body.request.id as string;
+      expect(blockedSubmit.status).toBe(400);
+      expect(blockedSubmit.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
 
-      // Once assigned, /api/auth/me exposes isApprover=true so approval queue works without loosening security
+      // Dev/Apprentice cannot approve requests assigned to real managers
       const devMe = await request(app)
         .get('/api/auth/me')
         .set('Authorization', `Bearer ${devUser.token}`);
       expect(devMe.status).toBe(200);
-      expect(devMe.body.user.isApprover).toBe(true);
+      expect(devMe.body.user.isApprover).toBe(false);
 
-      const s1Approve = await request(app)
-        .post(`/api/requests/${assignedReqId}/approve`)
-        .set('Authorization', `Bearer ${devUser.token}`)
-        .send({ expectedStage: 1, nextApproverEmployeeCode: '23790', comments: 'Dev test S1' });
-      expect(s1Approve.status).toBe(200);
-      expect(s1Approve.body.request.currentStage).toBe(2);
-
-      const s2Approve = await request(app)
-        .post(`/api/requests/${assignedReqId}/approve`)
-        .set('Authorization', `Bearer ${devUser.token}`)
-        .send({
-          expectedStage: 2,
-          nextGpsTlEmployeeCode: '12001',
-          nextGpsGlEmployeeCode: '12002',
-          comments: 'Dev test S2'
-        });
-      expect(s2Approve.status).toBe(200);
-      expect(s2Approve.body.request.currentStage).toBe(3);
-
-      // Existing authorization checks remain strict: dev user CANNOT approve an unassigned request
-      const otherSubmit = await request(app)
+      const validSubmit = await request(app)
         .post('/api/requests/submit')
         .set('Authorization', `Bearer ${reqUser.token}`)
         .send({ ...reqPayload, stageApprovers: { '1': isMgr.user.employeeCode } });
-      expect(otherSubmit.status).toBe(201);
+      expect(validSubmit.status).toBe(201);
+
       const unauthApprove = await request(app)
-        .post(`/api/requests/${otherSubmit.body.request.id}/approve`)
+        .post(`/api/requests/${validSubmit.body.request.id}/approve`)
         .set('Authorization', `Bearer ${devUser.token}`)
         .send({ expectedStage: 1, nextApproverEmployeeCode: '11004' });
       expect(unauthApprove.status).toBe(403);
-
-      // In production mode, developer exception receives NO special Stage 1/2 eligibility even if configured
-      env.NODE_ENV = 'production';
-      const s1Prod = await request(app)
-        .get(`/api/employees?stage=1&requesterDeptId=${encodeURIComponent(reqUser.user.departmentId)}`)
-        .set('Authorization', `Bearer ${reqUser.token}`);
-      expect(s1Prod.status).toBe(200);
-      expect(s1Prod.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
-        '11003'
-      ]);
-
-      const s2Prod = await request(app)
-        .get(`/api/employees?stage=2&requesterDeptId=${encodeURIComponent(reqUser.user.departmentId)}`)
-        .set('Authorization', `Bearer ${reqUser.token}`);
-      expect(s2Prod.status).toBe(200);
-      expect(s2Prod.body.employees.map((e: { employeeCode: string }) => e.employeeCode)).toEqual([
-        '11004'
-      ]);
-
-      const prodSubmitBlocked = await request(app)
-        .post('/api/requests/submit')
-        .set('Authorization', `Bearer ${reqUser.token}`)
-        .send({ ...reqPayload, stageApprovers: { '1': '23790' } });
-      expect(prodSubmitBlocked.status).toBe(400);
-      expect(prodSubmitBlocked.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
     } finally {
-      env.NODE_ENV = prevNodeEnv;
-      env.DEV_STAGE12_TEST_APPROVER_ENABLED = prevFlag;
-      env.DEV_STAGE12_TEST_APPROVER_CODE = prevCode;
+      if (prevFlag === undefined) delete process.env.DEV_STAGE12_TEST_APPROVER_ENABLED;
+      else process.env.DEV_STAGE12_TEST_APPROVER_ENABLED = prevFlag;
+      if (prevCode === undefined) delete process.env.DEV_STAGE12_TEST_APPROVER_CODE;
+      else process.env.DEV_STAGE12_TEST_APPROVER_CODE = prevCode;
     }
   });
 });

@@ -210,7 +210,7 @@ model AuthSession {
   tokenHash String   @unique
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  authMode  String   @default("mock-dev")
+  authMode  String   @default("password")
   purpose   String   // SESSION | ACTIVATION
   expiresAt DateTime
   createdAt DateTime @default(now())
@@ -219,16 +219,29 @@ model AuthSession {
 }
 
 model PasswordResetToken {
-  id           String    @id @default(cuid())
-  userId       String
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  employeeCode String
-  tokenHash    String
-  expiresAt    DateTime
-  usedAt       DateTime?
-  createdAt    DateTime  @default(now())
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeCode   String
+  purpose        String    @default("RESET") // ACTIVATION | RESET
+  tokenHash      String
+  failedAttempts Int       @default(0)
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
 
   @@index([userId, tokenHash])
+  @@index([userId, purpose, usedAt])
+}
+
+model AuthRateLimit {
+  key         String   @id
+  count       Int      @default(0)
+  windowStart DateTime
+  expiresAt   DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@index([expiresAt])
 }
 
 model DropdownOption {

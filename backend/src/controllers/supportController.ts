@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
-import { env, getDevStage12TestApproverCode } from '../config/env';
-import { IntegrationRegistry } from '../integrations/registry';
+import { env } from '../config/env';
+import { IntegrationRegistry } from '../integrations/productionRegistry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
@@ -80,8 +80,7 @@ export class SupportController {
         stage3Role,
         requesterDepartment,
         allEmployees,
-        gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment),
-        devStage12ApproverCode: getDevStage12TestApproverCode(env)
+        gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
       });
 
       const baseList = queryMatched ?? allEmployees;

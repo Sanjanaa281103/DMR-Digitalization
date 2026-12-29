@@ -25,7 +25,8 @@ function createMockPrisma() {
     mappings: new Map<string, any>(),
     counters: new Map<string, number>(),
     dropdownOptions: [] as any[],
-    requests: [] as any[]
+    requests: [] as any[],
+    rateLimits: new Map<string, { count: number; windowStart: Date; expiresAt: Date }>()
   };
 
   const prisma: any = {
@@ -83,26 +84,53 @@ function createMockPrisma() {
     },
     passwordResetToken: {
       create: vi.fn(async ({ data }: any) => {
-        state.resetTokens.set(data.id, data);
-        return data;
+        const created = {
+          purpose: 'RESET',
+          failedAttempts: 0,
+          ...data
+        };
+        state.resetTokens.set(created.id, created);
+        return created;
       }),
       findFirst: vi.fn(async ({ where }: any) => {
+        const matches: any[] = [];
         for (const t of state.resetTokens.values()) {
           if (
             t.userId === where.userId &&
-            t.tokenHash === where.tokenHash &&
-            t.usedAt === null &&
-            t.expiresAt > where.expiresAt.gt
+            (where.purpose === undefined || t.purpose === where.purpose) &&
+            (where.tokenHash === undefined || t.tokenHash === where.tokenHash) &&
+            (where.usedAt === undefined || t.usedAt === where.usedAt) &&
+            (!where.expiresAt?.gt || t.expiresAt > where.expiresAt.gt)
           ) {
-            return t;
+            matches.push(t);
           }
         }
-        return null;
+        matches.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        return matches[0] ?? null;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const t = state.resetTokens.get(where.id);
+        if (!t) throw new Error('Token not found');
+        if (typeof data.failedAttempts?.increment === 'number') {
+          t.failedAttempts = (t.failedAttempts ?? 0) + data.failedAttempts.increment;
+        }
+        return t;
       }),
       updateMany: vi.fn(async ({ where, data }: any) => {
-        const t = state.resetTokens.get(where.id);
-        if (t) t.usedAt = data.usedAt;
-        return { count: t ? 1 : 0 };
+        let count = 0;
+        for (const t of state.resetTokens.values()) {
+          const matchesId = where.id === undefined || t.id === where.id;
+          const matchesUser = where.userId === undefined || t.userId === where.userId;
+          const matchesPurpose = where.purpose === undefined || t.purpose === where.purpose;
+          const matchesUsedAt = where.usedAt === undefined || t.usedAt === where.usedAt;
+          const matchesExpires =
+            where.expiresAt?.gt === undefined || t.expiresAt > where.expiresAt.gt;
+          if (matchesId && matchesUser && matchesPurpose && matchesUsedAt && matchesExpires) {
+            if (data.usedAt !== undefined) t.usedAt = data.usedAt;
+            count += 1;
+          }
+        }
+        return { count };
       })
     },
     approvalMapping: {
@@ -295,7 +323,21 @@ function createMockPrisma() {
         return created;
       })
     },
-    $transaction: vi.fn(async (fn: any) => fn(prisma))
+    $transaction: vi.fn(async (fn: any) => fn(prisma)),
+    $queryRaw: vi.fn(async (sqlQuery: any) => {
+      const vals: any[] = sqlQuery?.values ?? [];
+      const key = String(vals[0]);
+      const now = vals[1] instanceof Date ? vals[1] : new Date(vals[1]);
+      const newExpiresAt = vals[2] instanceof Date ? vals[2] : new Date(vals[2]);
+      const existing = state.rateLimits.get(key);
+      if (!existing || existing.expiresAt <= now) {
+        const fresh = { count: 1, windowStart: now, expiresAt: newExpiresAt };
+        state.rateLimits.set(key, fresh);
+        return [fresh];
+      }
+      existing.count += 1;
+      return [existing];
+    })
   };
 
   return { prisma, state };
@@ -323,7 +365,7 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
     await repo.createAuthSession({
       tokenHash: 'tok-abc',
       userId: 'user-gps-tlgl',
-      authMode: 'mock-dev',
+      authMode: 'password',
       purpose: 'SESSION',
       createdAt: new Date().toISOString(),
       expiresAt: futureIso
@@ -337,14 +379,70 @@ describe('PrismaRepository PostgreSQL readiness behavior', () => {
       id: 'rst-1',
       userId: 'user-gps-tlgl',
       employeeCode: 'EMP3001',
+      purpose: 'RESET',
       tokenHash: 'rst-hash',
+      failedAttempts: 0,
       expiresAt: futureIso,
       usedAt: null,
       createdAt: new Date().toISOString()
     });
-    expect((await repo.findValidPasswordResetToken('user-gps-tlgl', 'rst-hash'))?.id).toBe('rst-1');
-    await repo.markPasswordResetTokenUsed('rst-1');
-    expect(await repo.findValidPasswordResetToken('user-gps-tlgl', 'rst-hash')).toBeNull();
+    expect((await repo.findLatestActiveVerificationToken('user-gps-tlgl', 'RESET'))?.id).toBe('rst-1');
+
+    // Lockout after 5 failed attempts
+    for (let i = 1; i <= 4; i++) {
+      const attempt = await repo.incrementVerificationFailedAttempts('rst-1', 5);
+      expect(attempt).toEqual({ failedAttempts: i, invalidated: false });
+    }
+    const fifth = await repo.incrementVerificationFailedAttempts('rst-1', 5);
+    expect(fifth).toEqual({ failedAttempts: 5, invalidated: true });
+    expect(await repo.findLatestActiveVerificationToken('user-gps-tlgl', 'RESET')).toBeNull();
+
+    // Atomic single-use consume
+    await repo.createPasswordResetToken({
+      id: 'act-1',
+      userId: 'user-gps-tlgl',
+      employeeCode: 'EMP3001',
+      purpose: 'ACTIVATION',
+      tokenHash: 'act-hash',
+      failedAttempts: 0,
+      expiresAt: futureIso,
+      usedAt: null,
+      createdAt: new Date().toISOString()
+    });
+    expect(await repo.consumeVerificationTokenIfValid('act-1')).toBe(true);
+    expect(await repo.consumeVerificationTokenIfValid('act-1')).toBe(false);
+
+    // Rate limiting persistence
+    const baseNow = new Date('2026-06-01T10:00:00.000Z');
+    const r1 = await repo.consumeAuthRateLimit({
+      key: 'login:ip:10.0.0.1',
+      maxAttempts: 2,
+      windowMs: 60_000,
+      now: baseNow
+    });
+    const r2 = await repo.consumeAuthRateLimit({
+      key: 'login:ip:10.0.0.1',
+      maxAttempts: 2,
+      windowMs: 60_000,
+      now: baseNow
+    });
+    const r3 = await repo.consumeAuthRateLimit({
+      key: 'login:ip:10.0.0.1',
+      maxAttempts: 2,
+      windowMs: 60_000,
+      now: baseNow
+    });
+    expect(r1.allowed).toBe(true);
+    expect(r2.allowed).toBe(true);
+    expect(r3.allowed).toBe(false);
+    const rAfterWindow = await repo.consumeAuthRateLimit({
+      key: 'login:ip:10.0.0.1',
+      maxAttempts: 2,
+      windowMs: 60_000,
+      now: new Date(baseNow.getTime() + 61_000)
+    });
+    expect(rAfterWindow.allowed).toBe(true);
+    expect(rAfterWindow.remaining).toBe(1);
   });
 
   it('persists multi-approver mappings, hydrated stage approvers, and inbox matching', async () => {

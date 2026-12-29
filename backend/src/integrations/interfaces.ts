@@ -2,7 +2,6 @@ import {
   ApprovalMappingRecord,
   ApprovalPolicy,
   DepartmentRecord,
-  MockPartRecord,
   NotificationLogRecord,
   UserWithDepartment
 } from '../types/domain';
@@ -22,7 +21,6 @@ export interface IGpsPartMasterService {
   readonly adapterName: string;
   searchParts(query?: string): Promise<PartMasterItem[]>;
   getPartByNumber(gpsPartNumber: string): Promise<PartMasterItem | null>;
-  upsertMockPart?(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord>;
 }
 
 export interface DirectoryEmployeeOption {
@@ -75,36 +73,28 @@ export interface IApprovalMappingService {
 
 export interface AuthSessionContext {
   user: UserWithDepartment;
-  authMode: 'mock-dev' | 'sso-oidc';
+  authMode: 'password';
 }
 
-export type LoginResult =
-  | {
-      status: 'AUTHENTICATED';
-      token: string;
-      authMode: 'mock-dev' | 'sso-oidc';
-      user: UserWithDepartment;
-    }
-  | {
-      status: 'ACTIVATION_REQUIRED';
-      activationToken: string;
-      employeeCode: string;
-      displayName: string;
-      message: string;
-    };
+export interface LoginResult {
+  status: 'AUTHENTICATED';
+  token: string;
+  authMode: 'password';
+  user: UserWithDepartment;
+}
 
 export interface IAuthService {
   readonly adapterName: string;
-  readonly mode: 'mock-dev' | 'sso-oidc';
+  readonly mode: 'password';
   validateSession(sessionToken: string): Promise<AuthSessionContext | null>;
   loginWithCredentials(employeeId: string, password: string): Promise<LoginResult>;
+  requestAccountActivation(employeeId: string): Promise<{ message: string }>;
   activateAccount(input: {
-    activationToken?: string;
-    employeeId?: string;
-    temporaryPassword?: string;
+    employeeId: string;
+    verificationCode: string;
     newPassword: string;
     confirmPassword: string;
-  }): Promise<Extract<LoginResult, { status: 'AUTHENTICATED' }>>;
+  }): Promise<LoginResult>;
   requestPasswordReset(employeeId: string): Promise<{ message: string }>;
   resetPassword(input: {
     employeeId: string;

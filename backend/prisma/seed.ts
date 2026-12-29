@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { env, getRequiredDevTempPassword } from '../src/config/env';
+import { env } from '../src/config/env';
 import {
   SEED_APPROVAL_MAPPINGS,
   SEED_DEPARTMENTS,
@@ -12,7 +12,7 @@ import {
   normalizeDropdownOptionValue,
   WORKFLOW_STAGES
 } from '../src/types/domain';
-import { hashPasswordSync } from '../src/utils/passwordHash';
+import { UNACTIVATED_PASSWORD_HASH } from '../src/utils/passwordHash';
 
 const prisma = new PrismaClient();
 
@@ -36,8 +36,6 @@ async function main() {
     });
   }
 
-  const tempPasswordHash = hashPasswordSync(getRequiredDevTempPassword());
-
   for (const user of SEED_USERS) {
     await prisma.user.upsert({
       where: { employeeCode: user.employeeCode },
@@ -59,7 +57,7 @@ async function main() {
       create: {
         userId: user.id,
         employeeCode: user.employeeCode,
-        passwordHash: tempPasswordHash,
+        passwordHash: UNACTIVATED_PASSWORD_HASH,
         isActivated: false,
         activatedAt: null
       }

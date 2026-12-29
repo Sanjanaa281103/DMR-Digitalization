@@ -183,6 +183,11 @@ export async function updateUnactivatedTempPasswords(
 }
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      '[TEMP PASSWORD SCRIPT ERROR] Refusing to run legacy temp-password bulk helper when NODE_ENV=production.'
+    );
+  }
   const args = process.argv.slice(2);
   const apply = args.includes('--apply');
 

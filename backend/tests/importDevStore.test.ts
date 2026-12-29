@@ -176,7 +176,7 @@ function buildSampleSnapshot(): DevStoreSnapshot {
       {
         tokenHash: 'ephemeral-tok',
         userId: 'user-req-assy',
-        authMode: 'mock-dev',
+        authMode: 'password',
         purpose: 'SESSION',
         createdAt: now,
         expiresAt: now
@@ -187,7 +187,9 @@ function buildSampleSnapshot(): DevStoreSnapshot {
         id: 'rst-1',
         userId: 'user-req-assy',
         employeeCode: 'EMP1001',
+        purpose: 'RESET',
         tokenHash: 'rst-hash',
+        failedAttempts: 0,
         expiresAt: now,
         usedAt: null,
         createdAt: now

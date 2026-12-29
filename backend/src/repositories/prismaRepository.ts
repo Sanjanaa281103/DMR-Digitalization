@@ -1,8 +1,8 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { env, getRequiredDevTempPassword } from '../config/env';
+import { env } from '../config/env';
 import { formatChangeNoFromPeriod } from '../services/changeNoService';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
-import { hashPasswordSync } from '../utils/passwordHash';
+import { UNACTIVATED_PASSWORD_HASH } from '../utils/passwordHash';
 import {
   ApprovalMappingRecord,
   ApprovalPolicy,
@@ -10,6 +10,7 @@ import {
   AssignedApproverSummary,
   AuditEventRecord,
   AuthCredentialRecord,
+  AuthRateLimitResult,
   AuthSessionRecord,
   ChangeRequestRecord,
   cleanDropdownOptionLabel,
@@ -18,7 +19,6 @@ import {
   DropdownOptionRecord,
   MANAGED_DROPDOWN_FIELDS,
   ManagedDropdownFieldKey,
-  MockPartRecord,
   normalizeDropdownOptionValue,
   NotificationLogRecord,
   PasswordResetTokenRecord,
@@ -29,7 +29,8 @@ import {
   StageStatus,
   SystemRole,
   UserRecord,
-  UserWithDepartment
+  UserWithDepartment,
+  VerificationCodePurpose
 } from '../types/domain';
 import { AppError } from '../utils/errors';
 import {
@@ -223,10 +224,25 @@ export class PrismaRepository implements IDataRepository {
   }
 
   async getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null> {
-    const u = await this.prisma.user.findFirst({
-      where: { employeeCode: { equals: employeeCode.trim(), mode: 'insensitive' } },
+    const clean = employeeCode.trim();
+    let u = await this.prisma.user.findFirst({
+      where: { employeeCode: { equals: clean, mode: 'insensitive' } },
       include: { department: true }
     });
+    if (!u && /^\d+$/.test(clean) && typeof this.prisma.user.findMany === 'function') {
+      const stripZeros = (v: string) => v.replace(/^0+/, '') || '0';
+      const targetNumeric = stripZeros(clean);
+      const candidates = await this.prisma.user.findMany({
+        where: { employeeCode: { endsWith: targetNumeric } },
+        include: { department: true }
+      });
+      const matches = candidates.filter(
+        (cand) => /^\d+$/.test(cand.employeeCode.trim()) && stripZeros(cand.employeeCode.trim()) === targetNumeric
+      );
+      if (matches.length === 1) {
+        u = matches[0];
+      }
+    }
     if (!u) return null;
     return { ...u, systemRole: u.systemRole as SystemRole };
   }
@@ -414,7 +430,7 @@ export class PrismaRepository implements IDataRepository {
     await this.prisma.authSession.deleteMany({ where: { tokenHash } });
   }
 
-  async deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION' | 'ACTIVATION'): Promise<void> {
+  async deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION'): Promise<void> {
     await this.prisma.authSession.deleteMany({
       where: {
         userId,
@@ -429,7 +445,9 @@ export class PrismaRepository implements IDataRepository {
         id: token.id,
         userId: token.userId,
         employeeCode: token.employeeCode,
+        purpose: token.purpose,
         tokenHash: token.tokenHash,
+        failedAttempts: token.failedAttempts ?? 0,
         expiresAt: new Date(token.expiresAt),
         usedAt: token.usedAt ? new Date(token.usedAt) : null,
         createdAt: token.createdAt ? new Date(token.createdAt) : new Date()
@@ -439,11 +457,90 @@ export class PrismaRepository implements IDataRepository {
       id: t.id,
       userId: t.userId,
       employeeCode: t.employeeCode,
+      purpose: t.purpose as VerificationCodePurpose,
       tokenHash: t.tokenHash,
+      failedAttempts: t.failedAttempts,
       expiresAt: t.expiresAt.toISOString(),
       usedAt: t.usedAt ? t.usedAt.toISOString() : null,
       createdAt: t.createdAt.toISOString()
     };
+  }
+
+  async invalidateActiveVerificationTokens(
+    userId: string,
+    purpose: VerificationCodePurpose
+  ): Promise<void> {
+    await this.prisma.passwordResetToken.updateMany({
+      where: {
+        userId,
+        purpose,
+        usedAt: null
+      },
+      data: { usedAt: new Date() }
+    });
+  }
+
+  async findLatestActiveVerificationToken(
+    userId: string,
+    purpose: VerificationCodePurpose
+  ): Promise<PasswordResetTokenRecord | null> {
+    const t = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        userId,
+        purpose,
+        usedAt: null,
+        expiresAt: { gt: new Date() }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (!t) return null;
+    return {
+      id: t.id,
+      userId: t.userId,
+      employeeCode: t.employeeCode,
+      purpose: t.purpose as VerificationCodePurpose,
+      tokenHash: t.tokenHash,
+      failedAttempts: t.failedAttempts,
+      expiresAt: t.expiresAt.toISOString(),
+      usedAt: t.usedAt ? t.usedAt.toISOString() : null,
+      createdAt: t.createdAt.toISOString()
+    };
+  }
+
+  async incrementVerificationFailedAttempts(
+    id: string,
+    maxAttempts: number
+  ): Promise<{ failedAttempts: number; invalidated: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.passwordResetToken.update({
+        where: { id },
+        data: { failedAttempts: { increment: 1 } }
+      });
+      if (updated.failedAttempts >= maxAttempts && !updated.usedAt) {
+        await tx.passwordResetToken.updateMany({
+          where: { id, usedAt: null },
+          data: { usedAt: new Date() }
+        });
+        return { failedAttempts: updated.failedAttempts, invalidated: true };
+      }
+      return {
+        failedAttempts: updated.failedAttempts,
+        invalidated: Boolean(updated.usedAt)
+      };
+    });
+  }
+
+  async consumeVerificationTokenIfValid(id: string): Promise<boolean> {
+    const now = new Date();
+    const result = await this.prisma.passwordResetToken.updateMany({
+      where: {
+        id,
+        usedAt: null,
+        expiresAt: { gt: now }
+      },
+      data: { usedAt: now }
+    });
+    return result.count === 1;
   }
 
   async findValidPasswordResetToken(
@@ -464,7 +561,9 @@ export class PrismaRepository implements IDataRepository {
       id: t.id,
       userId: t.userId,
       employeeCode: t.employeeCode,
+      purpose: t.purpose as VerificationCodePurpose,
       tokenHash: t.tokenHash,
+      failedAttempts: t.failedAttempts,
       expiresAt: t.expiresAt.toISOString(),
       usedAt: t.usedAt ? t.usedAt.toISOString() : null,
       createdAt: t.createdAt.toISOString()
@@ -478,12 +577,49 @@ export class PrismaRepository implements IDataRepository {
     });
   }
 
-  async createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment> {
-    const u = await this.prisma.user.create({
-      data: input,
-      include: { department: true }
-    });
-    return { ...u, systemRole: u.systemRole as SystemRole };
+  async consumeAuthRateLimit(input: {
+    key: string;
+    maxAttempts: number;
+    windowMs: number;
+    now?: Date;
+  }): Promise<AuthRateLimitResult> {
+    const now = input.now ?? new Date();
+    const newExpiresAt = new Date(now.getTime() + input.windowMs);
+    const rows = await this.prisma.$queryRaw<
+      Array<{ count: number; windowStart: Date; expiresAt: Date }>
+    >(Prisma.sql`
+      INSERT INTO "AuthRateLimit" ("key", "count", "windowStart", "expiresAt", "updatedAt")
+      VALUES (${input.key}, 1, ${now}, ${newExpiresAt}, ${now})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "AuthRateLimit"."expiresAt" <= ${now} THEN 1
+          ELSE "AuthRateLimit"."count" + 1
+        END,
+        "windowStart" = CASE
+          WHEN "AuthRateLimit"."expiresAt" <= ${now} THEN ${now}
+          ELSE "AuthRateLimit"."windowStart"
+        END,
+        "expiresAt" = CASE
+          WHEN "AuthRateLimit"."expiresAt" <= ${now} THEN ${newExpiresAt}
+          ELSE "AuthRateLimit"."expiresAt"
+        END,
+        "updatedAt" = ${now}
+      RETURNING "count", "windowStart", "expiresAt"
+    `);
+
+    const row = rows[0];
+    const count = Number(row?.count ?? 1);
+    const expiresAt = row?.expiresAt ? new Date(row.expiresAt) : newExpiresAt;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((expiresAt.getTime() - now.getTime()) / 1000)
+    );
+    return {
+      allowed: count <= input.maxAttempts,
+      remaining: Math.max(0, input.maxAttempts - count),
+      retryAfterSeconds,
+      resetAt: expiresAt.toISOString()
+    };
   }
 
   async upsertDirectoryDepartment(input: {
@@ -590,17 +726,15 @@ export class PrismaRepository implements IDataRepository {
         where: { userId: savedUser.id }
       });
       if (!existingCred) {
-        if (env.AUTH_MODE === 'mock-dev') {
-          await tx.authCredential.create({
-            data: {
-              userId: savedUser.id,
-              employeeCode: savedUser.employeeCode,
-              passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
-              isActivated: false,
-              activatedAt: null
-            }
-          });
-        }
+        await tx.authCredential.create({
+          data: {
+            userId: savedUser.id,
+            employeeCode: savedUser.employeeCode,
+            passwordHash: UNACTIVATED_PASSWORD_HASH,
+            isActivated: false,
+            activatedAt: null
+          }
+        });
       } else if (existingCred.employeeCode !== savedUser.employeeCode) {
         await tx.authCredential.update({
           where: { userId: savedUser.id },
@@ -675,44 +809,6 @@ export class PrismaRepository implements IDataRepository {
       create: { departmentId, ...data }
     });
     return mapApprovalMapping(m);
-  }
-
-  async listMockParts(search?: string): Promise<MockPartRecord[]> {
-    const q = search?.trim();
-    return this.prisma.mockPart.findMany({
-      where: {
-        isActive: true,
-        ...(q
-          ? {
-              OR: [
-                { gpsPartNumber: { contains: q, mode: 'insensitive' } },
-                { descriptionSpec: { contains: q, mode: 'insensitive' } },
-                { category: { contains: q, mode: 'insensitive' } }
-              ]
-            }
-          : {})
-      },
-      orderBy: { gpsPartNumber: 'asc' }
-    });
-  }
-
-  async getMockPartByNumber(gpsPartNumber: string): Promise<MockPartRecord | null> {
-    return this.prisma.mockPart.findFirst({
-      where: { gpsPartNumber: { equals: gpsPartNumber.trim(), mode: 'insensitive' } }
-    });
-  }
-
-  async upsertMockPart(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord> {
-    return this.prisma.mockPart.upsert({
-      where: { gpsPartNumber: part.gpsPartNumber },
-      update: {
-        descriptionSpec: part.descriptionSpec,
-        category: part.category,
-        defaultUnit: part.defaultUnit,
-        isActive: part.isActive
-      },
-      create: part
-    });
   }
 
   private mapDropdownOption(row: any): DropdownOptionRecord {

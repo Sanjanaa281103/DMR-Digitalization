@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { IntegrationRegistry } from '../integrations/registry';
+import { IntegrationRegistry } from '../integrations/productionRegistry';
 import { UserWithDepartment } from '../types/domain';
 import { AppError } from '../utils/errors';
 

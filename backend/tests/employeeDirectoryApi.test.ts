@@ -1,14 +1,14 @@
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
-import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { EmployeePasswordAuthService } from '../src/integrations/auth/employeePasswordAuthService';
 import { MockEmployeeDirectoryService } from '../src/integrations/mock/mockEmployeeDirectory';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import { CompanyEmailNotificationService } from '../src/integrations/smtp/companyEmailNotificationService';
 import { buildSmtpConfig } from '../src/integrations/smtp/smtpConfig';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
+import { UNACTIVATED_PASSWORD_HASH } from '../src/utils/passwordHash';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -45,7 +45,7 @@ function createApiAppWithFetch(
     fetchFn: fetchMock as unknown as typeof fetch
   });
   integrations.directory = directory;
-  integrations.auth = new MockDevAuthService(repo, directory, integrations.notifications);
+  integrations.auth = new EmployeePasswordAuthService(repo, directory, integrations.notifications);
   return { repo, integrations, app: createApp(repo, integrations) };
 }
 
@@ -78,42 +78,36 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     expect(defaultRegistry.directory).toBeInstanceOf(MockEmployeeDirectoryService);
     expect(integrations.directory).toBeInstanceOf(ApiEmployeeDirectoryService);
 
-    // 1) Wrong password is rejected even for a valid API employee (Employee ID alone never authenticates)
+    // 1) Wrong or unactivated login is rejected uniformly (directory API never authenticates)
     const wrongPassRes = await request(app).post('/api/auth/login').send({
       employeeId: '00751',
-      password: 'NotTheTempPassword1'
+      password: 'NotThePassword1'
     });
     expect(wrongPassRes.status).toBe(401);
     expect(wrongPassRes.body.code).toBe('INVALID_CREDENTIALS');
 
-    // 2) Entering Employee ID without leading zeros ("751") resolves canonical "00751" and requires first-time activation
-    const firstLogin = await request(app).post('/api/auth/login').send({
-      employeeId: '751',
-      password: env.DEV_TEMP_PASSWORD
+    // 2) Requesting activation with leading zeros stripped ("751") resolves canonical "00751" with unactivated credential
+    const reqActRes = await request(app).post('/api/auth/activate/request').send({
+      employeeId: '751'
     });
-    expect(firstLogin.status).toBe(200);
-    expect(firstLogin.body.status).toBe('ACTIVATION_REQUIRED');
-    expect(firstLogin.body.employeeCode).toBe('00751');
-    expect(firstLogin.body.displayName).toBe('ARJUN R');
-    expect(firstLogin.body.activationToken).toBeTruthy();
+    expect(reqActRes.status).toBe(200);
+    expect(JSON.stringify(reqActRes.body)).not.toMatch(/[0-9A-F]{8}/);
 
-    // Activation token cannot access protected endpoints directly
-    const blockedMe = await request(app)
-      .get('/api/auth/me')
-      .set('Authorization', `Bearer ${firstLogin.body.activationToken}`);
-    expect(blockedMe.status).toBe(401);
+    const credSynced = await repo.getAuthCredentialByEmployeeCode('00751');
+    expect(credSynced).toBeTruthy();
+    expect(credSynced?.isActivated).toBe(false);
+    expect(credSynced?.passwordHash).toBe(UNACTIVATED_PASSWORD_HASH);
 
-    // Reusing temp password on activation is rejected
-    const reuseTemp = await request(app).post('/api/auth/activate').send({
-      activationToken: firstLogin.body.activationToken,
-      newPassword: env.DEV_TEMP_PASSWORD,
-      confirmPassword: env.DEV_TEMP_PASSWORD
-    });
-    expect(reuseTemp.status).toBe(400);
+    const activationLogs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+    const arjunMail = activationLogs.find((n) => n.messageBody.includes('00751'));
+    expect(arjunMail).toBeTruthy();
+    const codeMatch = arjunMail!.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+    expect(codeMatch).not.toBeNull();
 
-    // 3) Complete activation with personal password -> receives authenticated session & synced API profile
+    // 3) Complete activation with emailed verification code & individual password
     const activateRes = await request(app).post('/api/auth/activate').send({
-      activationToken: firstLogin.body.activationToken,
+      employeeId: '751',
+      verificationCode: codeMatch![1],
       newPassword: 'ArjunSecure2026',
       confirmPassword: 'ArjunSecure2026'
     });
@@ -156,12 +150,12 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       department: { code: '014', name: 'SAFETY & ENVIRONMENT' }
     });
 
-    // 5) Old temp password no longer works after activation; personal password works with "00751" or "751"
-    const oldTempAfter = await request(app).post('/api/auth/login').send({
+    // 5) Wrong password fails, while personal password succeeds with "00751" or "751"
+    const wrongAfter = await request(app).post('/api/auth/login').send({
       employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+      password: 'WrongPassword123'
     });
-    expect(oldTempAfter.status).toBe(401);
+    expect(wrongAfter.status).toBe(401);
 
     const loginWithLeadingZeros = await request(app).post('/api/auth/login').send({
       employeeId: '00751',
@@ -171,7 +165,14 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     expect(loginWithLeadingZeros.body.status).toBe('AUTHENTICATED');
     expect(loginWithLeadingZeros.body.user.employeeCode).toBe('00751');
 
-    // Verify GET request, Bearer header, and cache reuse across repeated logins (page 1 + page 2 stop = 2 calls total)
+    const loginWithoutLeadingZeros = await request(app).post('/api/auth/login').send({
+      employeeId: '751',
+      password: 'ArjunSecure2026'
+    });
+    expect(loginWithoutLeadingZeros.status).toBe(200);
+    expect(loginWithoutLeadingZeros.body.user.employeeCode).toBe('00751');
+
+    // Verify GET request, Bearer header, and cache reuse across activation & logins (page 1 + page 2 stop = 2 calls total)
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [calledUrl, calledInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(calledUrl).toContain('/API_EMP_DETAILS_DMR');
@@ -181,7 +182,7 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     );
   });
 
-  it('rejects unknown Employee IDs cleanly without creating DB users', async () => {
+  it('rejects unknown Employee IDs cleanly without creating DB users and avoids enumeration', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         data: [SAMPLE_ARJUN_RECORD]
@@ -189,12 +190,18 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     );
     const { repo, app } = createApiAppWithFetch(fetchMock);
 
-    const res = await request(app).post('/api/auth/login').send({
-      employeeId: '99999',
-      password: env.DEV_TEMP_PASSWORD
+    const actReqRes = await request(app).post('/api/auth/activate/request').send({
+      employeeId: '99999'
     });
-    expect(res.status).toBe(401);
-    expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    expect(actReqRes.status).toBe(200);
+    expect(await repo.getUserByEmployeeCode('99999')).toBeNull();
+
+    const loginRes = await request(app).post('/api/auth/login').send({
+      employeeId: '99999',
+      password: 'AnyPassword1'
+    });
+    expect(loginRes.status).toBe(401);
+    expect(loginRes.body.code).toBe('INVALID_CREDENTIALS');
     expect(await repo.getUserByEmployeeCode('99999')).toBeNull();
   });
 
@@ -222,14 +229,12 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       return jsonResponse({ data: [] });
     });
 
-    const { app } = createApiAppWithFetch(pagedFetch, { cacheTtlMs: 0 });
-    const res = await request(app).post('/api/auth/login').send({
-      employeeId: '25007',
-      password: env.DEV_TEMP_PASSWORD
+    const { repo, app } = createApiAppWithFetch(pagedFetch, { cacheTtlMs: 0 });
+    const res = await request(app).post('/api/auth/activate/request').send({
+      employeeId: '25007'
     });
     expect(res.status).toBe(200);
-    expect(res.body.status).toBe('ACTIVATION_REQUIRED');
-    expect(res.body.displayName).toBe('BHARAT GOWDA');
+    expect((await repo.getUserByEmployeeCode('25007'))?.displayName).toBe('BHARAT GOWDA');
     expect(pagedFetch).toHaveBeenCalledTimes(3);
 
     // Server ignoring `?page=N` and repeating the same payload does NOT trigger false duplicate errors
@@ -239,12 +244,11 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       })
     );
     const repeatSetup = createApiAppWithFetch(repeatFetch, { cacheTtlMs: 0 });
-    const repeatRes = await request(repeatSetup.app).post('/api/auth/login').send({
-      employeeId: '751',
-      password: env.DEV_TEMP_PASSWORD
+    const repeatRes = await request(repeatSetup.app).post('/api/auth/activate/request').send({
+      employeeId: '751'
     });
     expect(repeatRes.status).toBe(200);
-    expect(repeatRes.body.employeeCode).toBe('00751');
+    expect((await repeatSetup.repo.getUserByEmployeeCode('00751'))?.employeeCode).toBe('00751');
     expect(repeatFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -256,9 +260,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       })
     );
     const dupExact = createApiAppWithFetch(dupExactFetch);
-    const exactRes = await request(dupExact.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const exactRes = await request(dupExact.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(exactRes.status).toBe(409);
     expect(exactRes.body.code).toBe('DUPLICATE_EMPLOYEE_RECORD');
@@ -278,9 +281,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       })
     );
     const dupZero = createApiAppWithFetch(dupLeadingZeroFetch);
-    const zeroRes = await request(dupZero.app).post('/api/auth/login').send({
-      employeeId: '751',
-      password: env.DEV_TEMP_PASSWORD
+    const zeroRes = await request(dupZero.app).post('/api/auth/activate/request').send({
+      employeeId: '751'
     });
     expect(zeroRes.status).toBe(409);
     expect(zeroRes.body.code).toBe('DUPLICATE_EMPLOYEE_RECORD');
@@ -294,9 +296,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       vi.fn(async () => jsonResponse({ message: 'Server error' }, 500)),
       { apiKey: secret }
     );
-    const r500 = await request(err500.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const r500 = await request(err500.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(r500.status).toBe(502);
     expect(r500.body.code).toBe('DIRECTORY_UNAVAILABLE');
@@ -307,9 +308,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       vi.fn(async () => jsonResponse({ error: 'Unauthorized' }, 401)),
       { apiKey: secret }
     );
-    const r401 = await request(err401.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const r401 = await request(err401.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(r401.status).toBe(502);
     expect(r401.body.code).toBe('DIRECTORY_AUTH_ERROR');
@@ -323,9 +323,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
         throw timeoutErr;
       })
     );
-    const rTimeout = await request(errTimeout.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const rTimeout = await request(errTimeout.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(rTimeout.status).toBe(504);
     expect(rTimeout.body.code).toBe('DIRECTORY_TIMEOUT');
@@ -336,18 +335,16 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
         throw new Error('connect ECONNREFUSED directory-api.company.invalid:5081');
       })
     );
-    const rNet = await request(errNet.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const rNet = await request(errNet.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(rNet.status).toBe(502);
     expect(rNet.body.code).toBe('DIRECTORY_UNAVAILABLE');
 
     // Invalid response shape
     const errShape = createApiAppWithFetch(vi.fn(async () => jsonResponse({ ok: true })));
-    const rShape = await request(errShape.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const rShape = await request(errShape.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(rShape.status).toBe(502);
     expect(rShape.body.code).toBe('DIRECTORY_INVALID_RESPONSE');
@@ -360,9 +357,8 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
         })
       )
     );
-    const rRecord = await request(errRecord.app).post('/api/auth/login').send({
-      employeeId: '00751',
-      password: env.DEV_TEMP_PASSWORD
+    const rRecord = await request(errRecord.app).post('/api/auth/activate/request').send({
+      employeeId: '00751'
     });
     expect(rRecord.status).toBe(502);
     expect(rRecord.body.code).toBe('DIRECTORY_INVALID_RECORD');
@@ -431,14 +427,23 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
     });
     integrations.notifications = smtp;
     integrations.directory = directory;
-    integrations.auth = new MockDevAuthService(repo, directory, smtp);
+    integrations.auth = new EmployeePasswordAuthService(repo, directory, smtp);
 
     const app = createApp(repo, integrations);
 
     const activateApiUser = async (empId: string, pass: string) => {
+      const reqRes = await request(app).post('/api/auth/activate/request').send({
+        employeeId: empId
+      });
+      expect(reqRes.status).toBe(200);
+      const actLogs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+      const targetLog =
+        actLogs.find((n) => n.messageBody.includes(`Employee ID: ${empId}`)) ?? actLogs[0];
+      const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+      expect(match).not.toBeNull();
       const act = await request(app).post('/api/auth/activate').send({
         employeeId: empId,
-        temporaryPassword: env.DEV_TEMP_PASSWORD,
+        verificationCode: match![1],
         newPassword: pass,
         confirmPassword: pass
       });
@@ -575,11 +580,16 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       return jsonResponse({ data: [] });
     });
 
-    const { app } = createApiAppWithFetch(fetchMock);
+    const { repo, app } = createApiAppWithFetch(fetchMock);
 
+    await request(app).post('/api/auth/activate/request').send({ employeeId: '23790' });
+    const logs1 = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+    const code1 = logs1.find((n) => n.messageBody.includes('23790'))!.messageBody.match(
+      /Activation Code:\s*([A-Z0-9]{8})/
+    )![1];
     const act1 = await request(app).post('/api/auth/activate').send({
       employeeId: '23790',
-      temporaryPassword: env.DEV_TEMP_PASSWORD,
+      verificationCode: code1,
       newPassword: 'Password1',
       confirmPassword: 'Password1'
     });
@@ -594,9 +604,14 @@ describe('ApiEmployeeDirectoryService & Login Flow Integration', () => {
       name: 'INFORMATION SYSTEMS'
     });
 
+    await request(app).post('/api/auth/activate/request').send({ employeeId: '99001' });
+    const logs2 = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+    const code2 = logs2.find((n) => n.messageBody.includes('99001'))!.messageBody.match(
+      /Activation Code:\s*([A-Z0-9]{8})/
+    )![1];
     const act2 = await request(app).post('/api/auth/activate').send({
       employeeId: '99001',
-      temporaryPassword: env.DEV_TEMP_PASSWORD,
+      verificationCode: code2,
       newPassword: 'Password1',
       confirmPassword: 'Password1'
     });

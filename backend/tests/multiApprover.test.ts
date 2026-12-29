@@ -1,17 +1,25 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -22,16 +30,16 @@ async function activateAndGetToken(
 describe('Change 4: Mandatory Stage 3 Dual Approval (GPS TL & GPS GL) & Multi-Approver Routing', () => {
   it('supports TL-first then GL approval, tracks both separately, notifies DM only after both approve, and preserves Stage 5 ANY_ONE', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'ReqPass123');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'MgrPass123');
-    const hodToken = await activateAndGetToken(app, 'EMP1003', 'HodPass123');
-    const tlToken = await activateAndGetToken(app, 'EMP3001', 'TlPass123');
-    const glToken = await activateAndGetToken(app, 'EMP3004', 'GlPass123');
-    const dmToken = await activateAndGetToken(app, 'EMP3002', 'DmPass123');
-    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass123');
-    const gpsMgrToken = await activateAndGetToken(app, 'EMP3005', 'GpsMgrPass123');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'ReqPass123');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'MgrPass123');
+    const hodToken = await activateAndGetToken(app, repo, 'EMP1003', 'HodPass123');
+    const tlToken = await activateAndGetToken(app, repo, 'EMP3001', 'TlPass123');
+    const glToken = await activateAndGetToken(app, repo, 'EMP3004', 'GlPass123');
+    const dmToken = await activateAndGetToken(app, repo, 'EMP3002', 'DmPass123');
+    const gpsHodToken = await activateAndGetToken(app, repo, 'EMP3003', 'GpsHodPass123');
+    const gpsMgrToken = await activateAndGetToken(app, repo, 'EMP3005', 'GpsMgrPass123');
 
     const submitRes = await request(app)
       .post('/api/requests/submit')
@@ -214,14 +222,14 @@ describe('Change 4: Mandatory Stage 3 Dual Approval (GPS TL & GPS GL) & Multi-Ap
 
   it('supports GL-first then TL approval, simultaneous Stage 3 approvals, and rejection by either TL or GL', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'ReqPass456');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'MgrPass456');
-    const hodToken = await activateAndGetToken(app, 'EMP1003', 'HodPass456');
-    const tlToken = await activateAndGetToken(app, 'EMP3001', 'TlPass456');
-    const glToken = await activateAndGetToken(app, 'EMP3004', 'GlPass456');
-    const dmToken = await activateAndGetToken(app, 'EMP3002', 'DmPass456');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'ReqPass456');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'MgrPass456');
+    const hodToken = await activateAndGetToken(app, repo, 'EMP1003', 'HodPass456');
+    const tlToken = await activateAndGetToken(app, repo, 'EMP3001', 'TlPass456');
+    const glToken = await activateAndGetToken(app, repo, 'EMP3004', 'GlPass456');
+    const dmToken = await activateAndGetToken(app, repo, 'EMP3002', 'DmPass456');
 
     const makeStage3Request = async () => {
       const sub = await request(app)

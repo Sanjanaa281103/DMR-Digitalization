@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
-  Building2,
   Eye,
   EyeOff,
   Info,
@@ -20,16 +19,14 @@ import { ApiError, apiFetch, getStoredSessionToken } from '../services/apiClient
 
 type LoginView =
   | 'signin'
-  | 'activate-challenge'
-  | 'activate-direct'
+  | 'activate-request'
+  | 'activate-confirm'
   | 'forgot-password'
   | 'reset-password';
 
 interface AuthStatusResponse {
-  authMode: 'mock-dev' | 'sso-oidc';
-  productionAuthConnected: boolean;
-  ssoProvider: string;
-  mockEmployeeAuthEnabled: boolean;
+  authMode: 'password';
+  passwordAuthEnabled: boolean;
 }
 
 const INPUT_BASE =
@@ -71,7 +68,8 @@ const PasswordVisibilityToggle: React.FC<PasswordVisibilityToggleProps> = ({
 };
 
 export const LoginPage: React.FC = () => {
-  const { currentUser, loginWithCredentials, activateAccount, logout } = useAuth();
+  const { currentUser, loginWithCredentials, requestAccountActivation, activateAccount, logout } =
+    useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
@@ -84,24 +82,17 @@ export const LoginPage: React.FC = () => {
   const clearedForLocationRef = useRef<string | null>(null);
 
   const [view, setView] = useState<LoginView>('signin');
-  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
 
   // Sign-In state
   const [employeeId, setEmployeeId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Activation state
-  const [activationToken, setActivationToken] = useState('');
-  const [activationDisplayName, setActivationDisplayName] = useState('');
-  const [temporaryPassword, setTemporaryPassword] = useState('');
-  const [showTempPassword, setShowTempPassword] = useState(false);
+  // Activation & Password Reset state
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-  // Forgot / Reset Password state
   const [verificationCode, setVerificationCode] = useState('');
 
   // Feedback & loading
@@ -112,7 +103,6 @@ export const LoginPage: React.FC = () => {
 
   const resetPasswordVisibility = () => {
     setShowPassword(false);
-    setShowTempPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
   };
@@ -120,9 +110,6 @@ export const LoginPage: React.FC = () => {
   const resetFormFields = () => {
     setEmployeeId('');
     setPassword('');
-    setActivationToken('');
-    setActivationDisplayName('');
-    setTemporaryPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setVerificationCode('');
@@ -158,9 +145,7 @@ export const LoginPage: React.FC = () => {
       navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     }
 
-    apiFetch<AuthStatusResponse>('/auth/status')
-      .then((res) => setAuthStatus(res))
-      .catch(() => undefined);
+    apiFetch<AuthStatusResponse>('/auth/status').catch(() => undefined);
   }, [
     currentUser,
     hasExplicitRedirect,
@@ -212,19 +197,7 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const result = await loginWithCredentials(employeeId.trim(), password);
-      if (result.status === 'ACTIVATION_REQUIRED') {
-        setActivationToken(result.activationToken);
-        setActivationDisplayName(result.displayName);
-        setEmployeeId(result.employeeCode);
-        setPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-        resetPasswordVisibility();
-        setInfoMessage(result.message);
-        setView('activate-challenge');
-        return;
-      }
+      await loginWithCredentials(employeeId.trim(), password);
       navigate(safeRedirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
@@ -236,21 +209,57 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleRequestActivation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    if (!employeeId.trim()) {
+      setFieldErrors({ employeeId: 'Employee ID is required.' });
+      setError('Please enter your Employee ID.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await requestAccountActivation(employeeId.trim());
+      setInfoMessage(res.message);
+      setVerificationCode('');
+      setNewPassword('');
+      setConfirmPassword('');
+      resetPasswordVisibility();
+      setView('activate-confirm');
+    } catch (err) {
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+      }
+      setError(err instanceof Error ? err.message : 'Unable to process activation request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleActivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearFeedback();
+    const clientFieldErrors: Record<string, string> = {};
+    if (!employeeId.trim()) {
+      clientFieldErrors.employeeId = 'Employee ID is required.';
+    }
+    if (!verificationCode.trim()) {
+      clientFieldErrors.verificationCode = 'Verification code is required.';
+    }
+    if (Object.keys(clientFieldErrors).length > 0) {
+      setFieldErrors(clientFieldErrors);
+      setError('Please enter your Employee ID and verification code.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await activateAccount(
-        view === 'activate-challenge'
-          ? { activationToken, newPassword, confirmPassword }
-          : {
-            employeeId: employeeId.trim(),
-            temporaryPassword,
-            newPassword,
-            confirmPassword
-          }
-      );
+      await activateAccount({
+        employeeId: employeeId.trim(),
+        verificationCode: verificationCode.trim(),
+        newPassword,
+        confirmPassword
+      });
       navigate(safeRedirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
@@ -319,8 +328,6 @@ export const LoginPage: React.FC = () => {
       setSubmitting(false);
     }
   };
-
-  const isSsoMode = authStatus?.authMode === 'sso-oidc';
 
   return (
     <div className="relative min-h-screen bg-gradient-to-br from-[#f6fafe] via-[#edf4fc] to-[#e2eefb] flex flex-col items-center justify-center px-4 py-6 sm:px-6 overflow-hidden">
@@ -398,40 +405,9 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
-          {/* Production SSO Mode (when AUTH_MODE=sso-oidc) */}
-          {isSsoMode ? (
-            <div className="space-y-4">
-              <div>
-                <h2 className="text-[15px] font-bold text-navy-900 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-[#185fa8]" />
-                  Enterprise Single Sign-On
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Sign in with your organization&apos;s approved identity provider.
-                </p>
-              </div>
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
-                <div className="font-semibold text-navy-900">{authStatus?.ssoProvider}</div>
-                <p>
-                  {authStatus?.productionAuthConnected
-                    ? 'Company SSO is configured and ready.'
-                    : 'Production SSO sign-in is disabled until IT supplies the tenant issuer URL, client ID, and role claim mapping.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={!authStatus?.productionAuthConnected}
-                className={PRIMARY_BTN}
-              >
-                <ShieldCheck className="w-4 h-4" />
-                Sign In with Company SSO
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* VIEW 1: Employee Sign In */}
-              {view === 'signin' && (
-                <form
+          {/* VIEW 1: Employee Sign In */}
+          {view === 'signin' && (
+            <form
                   onSubmit={handleSignIn}
                   className="space-y-3"
                   autoComplete="off"
@@ -503,6 +479,7 @@ export const LoginPage: React.FC = () => {
                         name="password"
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="new-password"
+                        maxLength={128}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter your password"
@@ -531,10 +508,10 @@ export const LoginPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setTemporaryPassword('');
+                        setVerificationCode('');
                         setNewPassword('');
                         setConfirmPassword('');
-                        switchView('activate-direct');
+                        switchView('activate-request');
                       }}
                       className="font-semibold text-[#185fa8] hover:text-navy-900 hover:underline inline-flex items-center gap-1 focus:outline-none focus:underline"
                     >
@@ -545,10 +522,10 @@ export const LoginPage: React.FC = () => {
                 </form>
               )}
 
-              {/* VIEW 2 & 3: First-Time Account Activation */}
-              {(view === 'activate-challenge' || view === 'activate-direct') && (
+              {/* VIEW 2: Request Activation Verification Code */}
+              {view === 'activate-request' && (
                 <form
-                  onSubmit={handleActivateSubmit}
+                  onSubmit={handleRequestActivation}
                   className="space-y-4"
                   autoComplete="off"
                   noValidate
@@ -558,69 +535,138 @@ export const LoginPage: React.FC = () => {
                       First-Time Account Activation
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {view === 'activate-challenge'
-                        ? `Welcome, ${activationDisplayName} (${employeeId}). Set your individual password to continue.`
-                        : 'Verify your temporary password and set an individual password.'}
+                      Enter your Employee ID to receive a single-use verification code at your registered company email.
                     </p>
                   </div>
 
-                  {view === 'activate-direct' && (
-                    <>
-                      <div>
-                        <label
-                          htmlFor="act-employee-id"
-                          className="block text-xs font-semibold text-slate-700 mb-1.5"
-                        >
-                          Employee ID
-                        </label>
-                        <div className="relative">
-                          <User
-                            className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
-                            aria-hidden="true"
-                          />
-                          <input
-                            id="act-employee-id"
-                            type="text"
-                            autoComplete="off"
-                            value={employeeId}
-                            onChange={(e) => setEmployeeId(e.target.value)}
-                            placeholder="Enter Employee ID"
-                            className={`${INPUT_BASE} pl-10 pr-3.5 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
-                          />
-                        </div>
-                      </div>
+                  <div>
+                    <label
+                      htmlFor="act-req-employee-id"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Employee ID
+                    </label>
+                    <div className="relative">
+                      <User
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="act-req-employee-id"
+                        type="text"
+                        autoComplete="off"
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="Enter Employee ID"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
+                      />
+                    </div>
+                  </div>
 
-                      <div>
-                        <label
-                          htmlFor="act-temp-password"
-                          className="block text-xs font-semibold text-slate-700 mb-1.5"
-                        >
-                          Temporary Password
-                        </label>
-                        <div className="relative">
-                          <Lock
-                            className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
-                            aria-hidden="true"
-                          />
-                          <input
-                            id="act-temp-password"
-                            type={showTempPassword ? 'text' : 'password'}
-                            autoComplete="off"
-                            value={temporaryPassword}
-                            onChange={(e) => setTemporaryPassword(e.target.value)}
-                            placeholder="Enter your temporary password"
-                            className={`${INPUT_BASE} pl-10 pr-11 border-slate-200 bg-slate-50/50 hover:border-slate-300`}
-                          />
-                          <PasswordVisibilityToggle
-                            visible={showTempPassword}
-                            onToggle={() => setShowTempPassword((p) => !p)}
-                            showLabel="Show temporary password"
-                            hideLabel="Hide temporary password"
-                          />
-                        </div>
-                      </div>
-                    </>
-                  )}
+                  <button type="submit" disabled={submitting} className={PRIMARY_BTN}>
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Mail className="w-4 h-4" />
+                    )}
+                    {submitting ? 'Sending Code...' : 'Send Activation Code'}
+                  </button>
+
+                  <div className="flex items-center justify-between text-xs pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => switchView('signin')}
+                      className="inline-flex items-center gap-1 text-slate-600 hover:text-navy-900"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchView('activate-confirm')}
+                      className="font-semibold text-[#185fa8] hover:text-navy-900 hover:underline"
+                    >
+                      Already have a code?
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* VIEW 3: Verify Activation Code & Set Individual Password */}
+              {view === 'activate-confirm' && (
+                <form
+                  onSubmit={handleActivateSubmit}
+                  className="space-y-4"
+                  autoComplete="off"
+                  noValidate
+                >
+                  <div>
+                    <h2 className="text-[15px] font-bold text-navy-900">
+                      Complete Account Activation
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Enter the 8-character code emailed to you and create your individual password.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="act-employee-id"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Employee ID
+                    </label>
+                    <div className="relative">
+                      <User
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="act-employee-id"
+                        type="text"
+                        autoComplete="off"
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="Enter Employee ID"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 ${fieldErrors['employeeId']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
+                      />
+                    </div>
+                    {fieldErrors['employeeId'] && (
+                      <p className="text-xs text-red-700 mt-1">{fieldErrors['employeeId']}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="act-code"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Activation Verification Code
+                    </label>
+                    <div className="relative">
+                      <KeyRound
+                        className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="act-code"
+                        type="text"
+                        autoComplete="off"
+                        value={verificationCode}
+                        onChange={(e) => setVerificationCode(e.target.value)}
+                        placeholder="Enter 8-character code"
+                        className={`${INPUT_BASE} pl-10 pr-3.5 font-mono uppercase ${fieldErrors['verificationCode']
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          }`}
+                      />
+                    </div>
+                    {fieldErrors['verificationCode'] && (
+                      <p className="text-xs text-red-700 mt-1">{fieldErrors['verificationCode']}</p>
+                    )}
+                  </div>
 
                   <div>
                     <label
@@ -638,9 +684,10 @@ export const LoginPage: React.FC = () => {
                         id="act-new-password"
                         type={showNewPassword ? 'text' : 'password'}
                         autoComplete="new-password"
+                        maxLength={128}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="At least 8 chars, letters & numbers"
+                        placeholder="8-128 chars, letters & numbers"
                         className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['newPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
@@ -674,6 +721,7 @@ export const LoginPage: React.FC = () => {
                         id="act-confirm-password"
                         type={showConfirmPassword ? 'text' : 'password'}
                         autoComplete="new-password"
+                        maxLength={128}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
@@ -703,14 +751,23 @@ export const LoginPage: React.FC = () => {
                     {submitting ? 'Activating Account...' : 'Activate Account & Sign In'}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => switchView('signin')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-900 pt-1"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Back to Sign In
-                  </button>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => switchView('signin')}
+                      className="inline-flex items-center gap-1 text-slate-600 hover:text-navy-900"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Back to Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchView('activate-request')}
+                      className="font-semibold text-[#185fa8] hover:text-navy-900 hover:underline"
+                    >
+                      Resend Activation Code
+                    </button>
+                  </div>
                 </form>
               )}
 
@@ -796,14 +853,6 @@ export const LoginPage: React.FC = () => {
                     </p>
                   </div>
 
-                  {authStatus?.mockEmployeeAuthEnabled && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                      Enter the 8-character verification code from your password reset email (or
-                      ask an administrator to inspect Dev / Admin Setup email logs during local
-                      testing).
-                    </div>
-                  )}
-
                   <div>
                     <label
                       htmlFor="rp-employee-id"
@@ -867,9 +916,10 @@ export const LoginPage: React.FC = () => {
                         id="rp-new-password"
                         type={showNewPassword ? 'text' : 'password'}
                         autoComplete="new-password"
+                        maxLength={128}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="At least 8 chars, letters & numbers"
+                        placeholder="8-128 chars, letters & numbers"
                         className={`${INPUT_BASE} pl-10 pr-11 ${fieldErrors['newPassword']
                           ? 'border-red-400 bg-red-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
@@ -903,6 +953,7 @@ export const LoginPage: React.FC = () => {
                         id="rp-confirm-password"
                         type={showConfirmPassword ? 'text' : 'password'}
                         autoComplete="new-password"
+                        maxLength={128}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter your new password"
@@ -941,8 +992,6 @@ export const LoginPage: React.FC = () => {
                   </button>
                 </form>
               )}
-            </>
-          )}
         </div>
 
         {/* Compact Footer Strip */}

@@ -354,11 +354,14 @@ export interface AuthCredentialRecord {
   updatedAt: string;
 }
 
+export type AuthMode = 'password';
+export type VerificationCodePurpose = 'ACTIVATION' | 'RESET';
+
 export interface AuthSessionRecord {
   tokenHash: string;
   userId: string;
-  authMode: 'mock-dev' | 'sso-oidc';
-  purpose: 'SESSION' | 'ACTIVATION';
+  authMode: AuthMode;
+  purpose: 'SESSION';
   createdAt: string;
   expiresAt: string;
 }
@@ -367,10 +370,19 @@ export interface PasswordResetTokenRecord {
   id: string;
   userId: string;
   employeeCode: string;
+  purpose: VerificationCodePurpose;
   tokenHash: string;
+  failedAttempts: number;
   expiresAt: string;
   usedAt: string | null;
   createdAt: string;
+}
+
+export interface AuthRateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+  resetAt: string;
 }
 
 export interface NotificationLogRecord {
@@ -385,6 +397,7 @@ export interface NotificationLogRecord {
     | 'REJECTED'
     | 'RETURNED_FOR_CORRECTION'
     | 'FINAL_APPROVED'
+    | 'ACCOUNT_ACTIVATION'
     | 'PASSWORD_RESET';
   recipientEmail: string;
   recipientName: string;

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { env, getRequiredDevTempPassword } from '../config/env';
+import { env } from '../config/env';
 import { formatChangeNoFromPeriod } from '../services/changeNoService';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
@@ -11,6 +11,7 @@ import {
   AssignedApproverSummary,
   AuditEventRecord,
   AuthCredentialRecord,
+  AuthRateLimitResult,
   AuthSessionRecord,
   ChangePointItemRecord,
   ChangeRequestRecord,
@@ -27,10 +28,11 @@ import {
   resolveStageApproverIds,
   UserRecord,
   UserWithDepartment,
+  VerificationCodePurpose,
   WORKFLOW_STAGES
 } from '../types/domain';
 import { AppError } from '../utils/errors';
-import { hashPasswordSync } from '../utils/passwordHash';
+import { UNACTIVATED_PASSWORD_HASH } from '../utils/passwordHash';
 import {
   SEED_APPROVAL_MAPPINGS,
   SEED_DEPARTMENTS,
@@ -61,6 +63,7 @@ interface LocalDbState {
   requests: ChangeRequestRecord[];
   notifications: NotificationLogRecord[];
   auditEvents: AuditEventRecord[];
+  rateLimits?: Record<string, { count: number; windowStart: string; expiresAt: string }>;
 }
 
 function buildInitialState(): LocalDbState {
@@ -70,12 +73,11 @@ function buildInitialState(): LocalDbState {
   const sampleRefLabel = `Pending GPS TL/GL (${sampleReq1Id})`;
   const isoNow = now.toISOString();
 
-  // Seed unactivated credentials using hashed dev-only temporary password (never stored in plain text)
-  const tempPasswordHash = hashPasswordSync(getRequiredDevTempPassword());
+  // Seed unactivated credentials without any shared password (requires individual SMTP verification)
   const authCredentials: AuthCredentialRecord[] = SEED_USERS.map((u) => ({
     userId: u.id,
     employeeCode: u.employeeCode,
-    passwordHash: tempPasswordHash,
+    passwordHash: UNACTIVATED_PASSWORD_HASH,
     isActivated: false,
     activatedAt: null,
     updatedAt: isoNow
@@ -419,7 +421,7 @@ export class LocalDevRepository implements IDataRepository {
         this.state.authCredentials.push({
           userId: seedUser.id,
           employeeCode: seedUser.employeeCode,
-          passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
+          passwordHash: UNACTIVATED_PASSWORD_HASH,
           isActivated: false,
           activatedAt: null,
           updatedAt: nowIso
@@ -640,10 +642,21 @@ export class LocalDevRepository implements IDataRepository {
   }
 
   async getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null> {
-    const normalized = employeeCode.trim().toUpperCase();
-    const user = this.state.users.find(
+    const clean = employeeCode.trim();
+    const normalized = clean.toUpperCase();
+    let user = this.state.users.find(
       (u) => u.employeeCode.trim().toUpperCase() === normalized
     );
+    if (!user && /^\d+$/.test(clean)) {
+      const stripZeros = (v: string) => v.replace(/^0+/, '') || '0';
+      const targetNumeric = stripZeros(clean);
+      const numericMatches = this.state.users.filter(
+        (u) => /^\d+$/.test(u.employeeCode.trim()) && stripZeros(u.employeeCode.trim()) === targetNumeric
+      );
+      if (numericMatches.length === 1) {
+        user = numericMatches[0];
+      }
+    }
     if (!user) return null;
     const department = this.state.departments.find((d) => d.id === user.departmentId)!;
     return { ...structuredClone(user), department: structuredClone(department) };
@@ -652,11 +665,11 @@ export class LocalDevRepository implements IDataRepository {
   async createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment> {
     const user: UserRecord = { ...input, id: `user-${crypto.randomUUID().slice(0, 8)}` };
     this.state.users.push(user);
-    // Create unactivated credential for newly created mock employee
+    // Create unactivated credential without any shared temporary password
     this.state.authCredentials.push({
       userId: user.id,
       employeeCode: user.employeeCode,
-      passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
+      passwordHash: UNACTIVATED_PASSWORD_HASH,
       isActivated: false,
       activatedAt: null,
       updatedAt: new Date().toISOString()
@@ -764,7 +777,7 @@ export class LocalDevRepository implements IDataRepository {
       this.state.authCredentials.push({
         userId: user.id,
         employeeCode: user.employeeCode,
-        passwordHash: hashPasswordSync(getRequiredDevTempPassword()),
+        passwordHash: UNACTIVATED_PASSWORD_HASH,
         isActivated: false,
         activatedAt: null,
         updatedAt: nowIso
@@ -847,7 +860,7 @@ export class LocalDevRepository implements IDataRepository {
 
   async deleteAuthSessionsForUser(
     userId: string,
-    purpose?: 'SESSION' | 'ACTIVATION'
+    purpose?: 'SESSION'
   ): Promise<void> {
     this.state.authSessions = this.state.authSessions.filter((s) => {
       if (s.userId !== userId) return true;
@@ -860,9 +873,80 @@ export class LocalDevRepository implements IDataRepository {
   async createPasswordResetToken(
     token: PasswordResetTokenRecord
   ): Promise<PasswordResetTokenRecord> {
-    this.state.passwordResetTokens.push(structuredClone(token));
+    const normalized: PasswordResetTokenRecord = {
+      ...token,
+      purpose: token.purpose ?? 'RESET',
+      failedAttempts: token.failedAttempts ?? 0
+    };
+    this.state.passwordResetTokens.push(structuredClone(normalized));
     this.flush();
-    return structuredClone(token);
+    return structuredClone(normalized);
+  }
+
+  async invalidateActiveVerificationTokens(
+    userId: string,
+    purpose: VerificationCodePurpose
+  ): Promise<void> {
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    for (const token of this.state.passwordResetTokens) {
+      if (token.userId === userId && (token.purpose ?? 'RESET') === purpose && token.usedAt === null) {
+        token.usedAt = nowIso;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.flush();
+    }
+  }
+
+  async findLatestActiveVerificationToken(
+    userId: string,
+    purpose: VerificationCodePurpose
+  ): Promise<PasswordResetTokenRecord | null> {
+    const nowIso = new Date().toISOString();
+    const candidates = this.state.passwordResetTokens
+      .filter(
+        (t) =>
+          t.userId === userId &&
+          (t.purpose ?? 'RESET') === purpose &&
+          t.usedAt === null &&
+          t.expiresAt > nowIso
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return structuredClone(candidates[0] ?? null);
+  }
+
+  async incrementVerificationFailedAttempts(
+    id: string,
+    maxAttempts: number
+  ): Promise<{ failedAttempts: number; invalidated: boolean }> {
+    const found = this.state.passwordResetTokens.find((t) => t.id === id);
+    if (!found) {
+      return { failedAttempts: maxAttempts, invalidated: true };
+    }
+    found.failedAttempts = (found.failedAttempts ?? 0) + 1;
+    if (found.failedAttempts >= maxAttempts && found.usedAt === null) {
+      found.usedAt = new Date().toISOString();
+    }
+    this.flush();
+    return {
+      failedAttempts: found.failedAttempts,
+      invalidated: found.usedAt !== null
+    };
+  }
+
+  async consumeVerificationTokenIfValid(id: string): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+    const found = this.state.passwordResetTokens.find(
+      (t) => t.id === id && t.usedAt === null && t.expiresAt > nowIso
+    );
+    if (!found) {
+      return false;
+    }
+    found.usedAt = nowIso;
+    this.flush();
+    return true;
   }
 
   async findValidPasswordResetToken(
@@ -886,6 +970,45 @@ export class LocalDevRepository implements IDataRepository {
       found.usedAt = new Date().toISOString();
       this.flush();
     }
+  }
+
+  async consumeAuthRateLimit(input: {
+    key: string;
+    maxAttempts: number;
+    windowMs: number;
+    now?: Date;
+  }): Promise<AuthRateLimitResult> {
+    const now = input.now ?? new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const store = (this.state.rateLimits ??= {});
+    const existing = store[input.key];
+
+    if (!existing || new Date(existing.expiresAt).getTime() <= nowMs) {
+      const expiresAt = new Date(nowMs + input.windowMs).toISOString();
+      store[input.key] = {
+        count: 1,
+        windowStart: nowIso,
+        expiresAt
+      };
+      this.flush();
+      return {
+        allowed: 1 <= input.maxAttempts,
+        remaining: Math.max(0, input.maxAttempts - 1),
+        retryAfterSeconds: Math.max(1, Math.ceil(input.windowMs / 1000)),
+        resetAt: expiresAt
+      };
+    }
+
+    existing.count += 1;
+    this.flush();
+    const remainingMs = Math.max(1000, new Date(existing.expiresAt).getTime() - nowMs);
+    return {
+      allowed: existing.count <= input.maxAttempts,
+      remaining: Math.max(0, input.maxAttempts - existing.count),
+      retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+      resetAt: existing.expiresAt
+    };
   }
 
   async listApprovalMappings(): Promise<ApprovalMappingRecord[]> {
@@ -1558,7 +1681,9 @@ export class LocalDevRepository implements IDataRepository {
     if (filter?.eventType) {
       list = list.filter((n) => n.eventType === filter.eventType);
     }
-    return structuredClone(list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    return structuredClone(
+      list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    );
   }
 
   async createNotification(
@@ -1579,7 +1704,9 @@ export class LocalDevRepository implements IDataRepository {
     if (filter?.requestId) {
       list = list.filter((a) => a.requestId === filter.requestId);
     }
-    return structuredClone(list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    return structuredClone(
+      list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    );
   }
 
   async createAuditEvent(

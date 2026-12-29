@@ -2,17 +2,22 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
-import { createIntegrationRegistry, IntegrationRegistry } from './integrations/registry';
+import {
+  createProductionIntegrationRegistry,
+  IntegrationRegistry
+} from './integrations/productionRegistry';
+import { AuthRateLimitConfig } from './middleware/authRateLimit';
 import { errorHandler } from './middleware/errorHandler';
 import { IDataRepository } from './repositories/types';
 import { createApiRouter } from './routes';
 
 export function createApp(
   repo: IDataRepository,
-  integrations?: IntegrationRegistry
+  integrations?: IntegrationRegistry,
+  options?: { authRateLimit?: AuthRateLimitConfig }
 ): express.Express {
   const app = express();
-  const registry = integrations ?? createIntegrationRegistry(repo);
+  const registry = integrations ?? createProductionIntegrationRegistry(repo, env);
 
   app.use(helmet());
   app.use(
@@ -32,7 +37,7 @@ export function createApp(
     next();
   });
 
-  app.use('/api', createApiRouter(repo, registry));
+  app.use('/api', createApiRouter(repo, registry, options));
 
   app.use(errorHandler);
   return app;

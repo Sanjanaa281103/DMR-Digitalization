@@ -2,18 +2,26 @@ import zlib from 'zlib';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { formatPdfDownloadFilename, generateRequestPdfBuffer } from '../src/services/pdfService';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -26,7 +34,9 @@ function binaryParser(
   callback: (err: Error | null, body: Buffer) => void
 ) {
   const chunks: Buffer[] = [];
-  res.on('data', (chunk: Buffer) => chunks.push(chunk));
+  res.on('data', (chunk: Buffer | string) => {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  });
   res.on('end', () => callback(null, Buffer.concat(chunks)));
   res.on('error', (err: Error) => callback(err, Buffer.alloc(0)));
 }
@@ -45,21 +55,41 @@ function decodeWinAnsi(buf: Buffer): string {
 /**
  * Extracts readable text from PDFKit FlateDecode content streams
  * so tests can verify actual rendered content in generated PDFs.
+ * Slices exact byte ranges via `/Length` when available so binary payloads
+ * ending in `0x0D` (`\r`) never get truncated by `/\r?\nendstream/` matching.
  */
 function extractPdfText(pdfBuffer: Buffer): string {
   const raw = pdfBuffer.toString('latin1');
   const texts: string[] = [];
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  const dictStreamRegex = /<<((?:(?!<<)[\s\S])*?)>>\s*stream(?:\r\n|\n)/g;
   let match: RegExpExecArray | null;
 
-  while ((match = streamRegex.exec(raw)) !== null) {
-    const streamBytes = Buffer.from(match[1], 'latin1');
-    let decoded = '';
-    try {
-      decoded = zlib.inflateSync(streamBytes).toString('latin1');
-    } catch {
-      decoded = streamBytes.toString('latin1');
+  while ((match = dictStreamRegex.exec(raw)) !== null) {
+    const dict = match[1];
+    const bodyStart = match.index + match[0].length;
+    const lengthMatch = /\/Length\s+(\d+)\b/.exec(dict);
+
+    let streamBytes: Buffer;
+    if (lengthMatch) {
+      const declaredLength = Number(lengthMatch[1]);
+      streamBytes = pdfBuffer.subarray(bodyStart, bodyStart + declaredLength);
+      dictStreamRegex.lastIndex = bodyStart + declaredLength;
+    } else {
+      const endIdx = raw.indexOf('endstream', bodyStart);
+      if (endIdx < 0) break;
+      const trimmedEnd =
+        raw[endIdx - 2] === '\r' && raw[endIdx - 1] === '\n'
+          ? endIdx - 2
+          : raw[endIdx - 1] === '\n'
+            ? endIdx - 1
+            : endIdx;
+      streamBytes = pdfBuffer.subarray(bodyStart, trimmedEnd);
+      dictStreamRegex.lastIndex = endIdx + 'endstream'.length;
     }
+
+    const decoded = /\/Filter\s*\/FlateDecode\b/.test(dict)
+      ? zlib.inflateSync(streamBytes).toString('latin1')
+      : streamBytes.toString('latin1');
 
     const tjOrArrayRegex = /<([0-9A-Fa-f]+)>\s*Tj|\(([^()]*(?:\\.[^()]*)*)\)\s*Tj|\[(.*?)\]\s*TJ/g;
     let opMatch: RegExpExecArray | null;
@@ -101,11 +131,11 @@ function countPdfPages(pdfBuffer: Buffer): number {
 describe('DMR1213 Request PDF Download & Authorization', () => {
   it('enforces authentication and department authorization on PDF downloads', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const assyReqToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
-    const machReqToken = await activateAndGetToken(app, 'EMP2001', 'MachReqPass1');
-    const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
+    const assyReqToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass1');
+    const machReqToken = await activateAndGetToken(app, repo, 'EMP2001', 'MachReqPass1');
+    const gpsTlGlToken = await activateAndGetToken(app, repo, 'EMP3001', 'GpsTlGlPass1');
 
     const submitRes = await request(app)
       .post('/api/requests/submit')
@@ -183,15 +213,15 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
   it('generates accurate DMR1213 PDFs for pending (partial approval), approved, rejected, and draft requests', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
-    const hodToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass1');
-    const gpsTlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
-    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlPass1');
-    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass1');
-    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrPass1');
+    const hodToken = await activateAndGetToken(app, repo, 'EMP1003', 'AssyHodPass1');
+    const gpsTlToken = await activateAndGetToken(app, repo, 'EMP3001', 'GpsTlGlPass1');
+    const gpsGlToken = await activateAndGetToken(app, repo, 'EMP3004', 'GpsGlPass1');
+    const gpsDmToken = await activateAndGetToken(app, repo, 'EMP3002', 'GpsDmPass1');
+    const gpsHodToken = await activateAndGetToken(app, repo, 'EMP3003', 'GpsHodPass1');
 
     // A) Draft request PDF
     const draftRes = await request(app)
@@ -426,9 +456,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
   it('renders long multi-page tables with continuation headers and page numbers', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass1');
 
     const manyItems = Array.from({ length: 18 }, (_, idx) => ({
       gpsPartNumber: `MOCK-GPS-00${(idx % 8) + 1}`,
@@ -476,10 +506,10 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
   it('handles empty optional fields, empty draft items, and very long text cleanly', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrPass1');
 
     // 1. Minimal draft with empty optional/nullable fields and zero rows
     const emptyDraftRes = await request(app)
@@ -721,5 +751,30 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(formatPdfDownloadFilename(undefined)).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename('')).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename('   ')).toBe('DMR.pdf');
+  });
+
+  it('extractPdfText accurately decodes FlateDecode streams whose compressed bytes end in 0x0D (\\r)', () => {
+    let deflatedWithTrailingCr: Buffer | null = null;
+    for (let pad = 0; pad < 512; pad++) {
+      const compressed = zlib.deflateSync(
+        Buffer.from(`(REJECTED \\(STAGE 1\\)) Tj % ${'A'.repeat(pad)}`, 'latin1')
+      );
+      if (compressed[compressed.length - 1] === 0x0d) {
+        deflatedWithTrailingCr = compressed;
+        break;
+      }
+    }
+    expect(deflatedWithTrailingCr).not.toBeNull();
+
+    const syntheticPdf = Buffer.concat([
+      Buffer.from(
+        `%PDF-1.3\n1 0 obj\n<< /Length ${deflatedWithTrailingCr!.length} /Filter /FlateDecode >>\nstream\n`,
+        'latin1'
+      ),
+      deflatedWithTrailingCr!,
+      Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')
+    ]);
+
+    expect(extractPdfText(syntheticPdf)).toBe('REJECTED (STAGE 1)');
   });
 });

@@ -1,7 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
-import { env } from '../config/env';
-import { IntegrationRegistry } from '../integrations/registry';
+import { IntegrationRegistry } from '../integrations/productionRegistry';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
@@ -18,10 +17,13 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required.')
 });
 
+const activateRequestSchema = z.object({
+  employeeId: z.string().trim().min(1, 'Employee ID is required.')
+});
+
 const activateSchema = z.object({
-  activationToken: z.string().trim().optional(),
-  employeeId: z.string().trim().optional(),
-  temporaryPassword: z.string().optional(),
+  employeeId: z.string().trim().min(1, 'Employee ID is required.'),
+  verificationCode: z.string().trim().min(1, 'Verification code is required.'),
   newPassword: z.string().min(1, 'New password is required.'),
   confirmPassword: z.string().min(1, 'Please confirm your new password.')
 });
@@ -46,12 +48,29 @@ export class AuthController {
   authStatus = async (_req: Request, res: Response) => {
     res.json({
       authMode: this.integrations.auth.mode,
-      productionAuthConnected:
-        this.integrations.ssoConfigured && this.integrations.auth.mode === 'sso-oidc',
-      ssoProvider: 'Company SSO / Microsoft Entra ID (Not Connected)',
-      mockEmployeeAuthEnabled:
-        this.integrations.auth.mode === 'mock-dev' && env.NODE_ENV !== 'production'
+      passwordAuthEnabled: true
     });
+  };
+
+  requestActivation = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = activateRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new AppError(
+          400,
+          'Employee ID is required.',
+          'VALIDATION_ERROR',
+          zodErrorsToFieldMap(parsed.error)
+        );
+      }
+
+      const result = await this.integrations.auth.requestAccountActivation(
+        parsed.data.employeeId
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
   };
 
   login = async (req: Request, res: Response, next: NextFunction) => {
@@ -70,25 +89,21 @@ export class AuthController {
         parsed.data.employeeId,
         parsed.data.password
       );
-      if (result.status === 'AUTHENTICATED') {
-        const isApprover = await isUserAuthorizedApprover(
-          result.user,
-          this.integrations,
-          this.repo
-        );
-        res.json({
-          ...result,
-          user: {
-            ...result.user,
-            roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
-            isApprover,
-            canCreateRequest: canUserCreateRequests(result.user),
-            isGpsUser: isGpsPrivilegedUser(result.user)
-          }
-        });
-        return;
-      }
-      res.json(result);
+      const isApprover = await isUserAuthorizedApprover(
+        result.user,
+        this.integrations,
+        this.repo
+      );
+      res.json({
+        ...result,
+        user: {
+          ...result.user,
+          roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
+          isApprover,
+          canCreateRequest: canUserCreateRequests(result.user),
+          isGpsUser: isGpsPrivilegedUser(result.user)
+        }
+      });
     } catch (err) {
       next(err);
     }
@@ -182,7 +197,6 @@ export class AuthController {
       const isApprover = await isUserAuthorizedApprover(user, this.integrations, this.repo);
       res.json({
         authMode: this.integrations.auth.mode,
-        isDevelopmentOnly: this.integrations.auth.mode === 'mock-dev',
         user: {
           ...user,
           roleTitleDisplay: formatDesignationDisplay(user.roleTitle),

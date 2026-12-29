@@ -527,6 +527,15 @@ export async function importDevStoreData(
 }
 
 async function main() {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    process.env.DIRECTORY_ADAPTER === 'api' ||
+    process.env.PART_MASTER_ADAPTER === 'api'
+  ) {
+    throw new Error(
+      '[IMPORT] Refusing to import development dev-store.json data when NODE_ENV=production or live API adapters are enabled.'
+    );
+  }
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const fileArgIdx = args.indexOf('--file');

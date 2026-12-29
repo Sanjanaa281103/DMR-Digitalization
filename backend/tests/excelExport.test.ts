@@ -2,17 +2,25 @@ import ExcelJS from 'exceljs';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -33,11 +41,11 @@ function binaryParser(
 describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
   it('enforces auth, department scoping, date boundaries, filters, empty results, and exports ALL matching rows (not capped at 8)', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const assyReqToken = await activateAndGetToken(app, 'EMP1001', 'ExcelAssy1');
-    const machReqToken = await activateAndGetToken(app, 'EMP2001', 'ExcelMach1');
-    const gpsTlToken = await activateAndGetToken(app, 'EMP3001', 'ExcelGps1');
+    const assyReqToken = await activateAndGetToken(app, repo, 'EMP1001', 'ExcelAssy1');
+    const machReqToken = await activateAndGetToken(app, repo, 'EMP2001', 'ExcelMach1');
+    const gpsTlToken = await activateAndGetToken(app, repo, 'EMP3001', 'ExcelGps1');
 
     // Unauthenticated blocked
     const unauthRes = await request(app).get('/api/requests/export');

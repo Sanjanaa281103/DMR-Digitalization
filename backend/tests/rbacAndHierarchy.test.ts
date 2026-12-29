@@ -3,9 +3,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
-import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { EmployeePasswordAuthService } from '../src/integrations/auth/employeePasswordAuthService';
 import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
 import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
 import { createIntegrationRegistry } from '../src/integrations/registry';
@@ -187,18 +186,26 @@ function createOrgHarness(records = ORG_API_RECORDS) {
   integrations.directory = directory;
   integrations.notifications = notifications;
   integrations.partMaster = new MockGpsPartMasterService(repo);
-  integrations.auth = new MockDevAuthService(repo, directory, notifications);
+  integrations.auth = new EmployeePasswordAuthService(repo, directory, notifications);
   return { repo, integrations, app: createApp(repo, integrations) };
 }
 
 async function activateAndLogin(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   password: string
 ) {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword: password,
     confirmPassword: password
   });
@@ -259,9 +266,9 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
 
   it('verifies GPS employee login (ENGINEER (TL) • PC - GPS), keeps raw DB designation, prevents cross-user profile leakage, and rejects ambiguous leading zeros', async () => {
     const { repo, app } = createOrgHarness();
-    const rakesh = await activateAndLogin(app, '25259', 'RakeshPass#1');
-    const sanjay = await activateAndLogin(app, '00828', 'SanjayPass#1');
-    const arjun = await activateAndLogin(app, '751', 'ArjunPass#1'); // matches 00751
+    const rakesh = await activateAndLogin(app, repo, '25259', 'RakeshPass#1');
+    const sanjay = await activateAndLogin(app, repo, '00828', 'SanjayPass#1');
+    const arjun = await activateAndLogin(app, repo, '751', 'ArjunPass#1'); // matches 00751
 
     // Rakesh H P: OFFICER -> ENGINEER (TL), DEPARTMENT 137 -> PC - GPS
     expect(rakesh.user.employeeCode).toBe('25259');
@@ -315,9 +322,8 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
         MAILID: 'dup@company.invalid'
       }
     ]);
-    const dupRes = await request(dupHarness.app).post('/api/auth/login').send({
-      employeeId: '000751',
-      password: env.DEV_TEMP_PASSWORD
+    const dupRes = await request(dupHarness.app).post('/api/auth/activate/request').send({
+      employeeId: '000751'
     });
     expect(dupRes.status).toBe(409);
     expect(dupRes.body.code).toBe('DUPLICATE_EMPLOYEE_RECORD');
@@ -325,15 +331,15 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
 
   it('enforces PC & Logistics GPS organizational mapping, requester/manager/HOD/GPS dashboard visibility vs approval isolation, and exact counts parity', async () => {
     const { repo, app } = createOrgHarness();
-    const arjun = await activateAndLogin(app, '00751', 'PassWord#1');
-    const colleague = await activateAndLogin(app, '00752', 'PassWord#1');
-    const safetyMgr = await activateAndLogin(app, '25007', 'PassWord#1');
-    const chetanHod = await activateAndLogin(app, '25062', 'PassWord#1');
-    const rakeshGps = await activateAndLogin(app, '25259', 'PassWord#1');
-    const sanjayGps = await activateAndLogin(app, '00828', 'PassWord#1');
-    const pcReq = await activateAndLogin(app, '25189', 'PassWord#1'); // ROHAN M in PC AND LOGISTICS
-    const pcMgr = await activateAndLogin(app, '00991', 'PassWord#1'); // MANOJ S in PC AND LOGISTICS (HOD_NO = 25564)
-    const pcDgm = await activateAndLogin(app, '25564', 'PassWord#1'); // KARTHIK K DGM PC AND LOGISTICS
+    const arjun = await activateAndLogin(app, repo, '00751', 'PassWord#1');
+    const colleague = await activateAndLogin(app, repo, '00752', 'PassWord#1');
+    const safetyMgr = await activateAndLogin(app, repo, '25007', 'PassWord#1');
+    const chetanHod = await activateAndLogin(app, repo, '25062', 'PassWord#1');
+    const rakeshGps = await activateAndLogin(app, repo, '25259', 'PassWord#1');
+    const sanjayGps = await activateAndLogin(app, repo, '00828', 'PassWord#1');
+    const pcReq = await activateAndLogin(app, repo, '25189', 'PassWord#1'); // ROHAN M in PC AND LOGISTICS
+    const pcMgr = await activateAndLogin(app, repo, '00991', 'PassWord#1'); // MANOJ S in PC AND LOGISTICS (HOD_NO = 25564)
+    const pcDgm = await activateAndLogin(app, repo, '25564', 'PassWord#1'); // KARTHIK K DGM PC AND LOGISTICS
     expect(pcDgm.user.systemRole).toBe('HOD');
     void pcMgr;
 
@@ -455,7 +461,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     expect(sanjayDash.body.counts.pendingMyApprovalCount).toBe(1);
 
     // Unassigned Stage 4 DM (Vikram M 25054) CANNOT approve Stage 3 -> 403
-    const vikramGps = await activateAndLogin(app, '25054', 'PassWord#1');
+    const vikramGps = await activateAndLogin(app, repo, '25054', 'PassWord#1');
     const unauthS3 = await request(app)
       .post(`/api/requests/${reqId}/approve`)
       .set('Authorization', `Bearer ${vikramGps.token}`)
@@ -581,8 +587,8 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     const { repo, app } = createOrgHarness(pcGpsBlankHierarchyRecords);
 
     // 1. Sync PC AND LOGISTICS (130) first so the approved PC parent mapping (00991 -> Mgr, 25564 -> DGM HOD) exists
-    const pcReq = await activateAndLogin(app, '25189', 'PcParent#1');
-    const pcDgm = await activateAndLogin(app, '25564', 'PcParent#1');
+    const pcReq = await activateAndLogin(app, repo, '25189', 'PcParent#1');
+    const pcDgm = await activateAndLogin(app, repo, '25564', 'PcParent#1');
     const pcMgr = await repo.getUserByEmployeeCode('00991');
     expect(pcMgr).not.toBeNull();
     const pcParentMapping = await repo.getApprovalMappingByDepartmentId(pcReq.user.departmentId);
@@ -592,7 +598,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     });
 
     // 2. Login PC - GPS (137) employee whose API record has blank REPORTING_MANAGERNO and HOD_NO
-    const pcGpsLogin = await activateAndLogin(app, '25999', 'PcGpsPass#1');
+    const pcGpsLogin = await activateAndLogin(app, repo, '25999', 'PcGpsPass#1');
     expect(pcGpsLogin.user.department).toMatchObject({
       code: '137',
       name: 'PC - GPS',
@@ -608,7 +614,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     expect(pcGpsMapping?.gpsTlGlId).toBe(pcParentMapping?.gpsTlGlId);
 
     // 3. Login unrelated department (099 INFORMATION SYSTEMS) with equally blank REPORTING_MANAGERNO and HOD_NO
-    const unrelatedLogin = await activateAndLogin(app, '23790', 'Unrelated#1');
+    const unrelatedLogin = await activateAndLogin(app, repo, '23790', 'Unrelated#1');
     expect(unrelatedLogin.user.department).toMatchObject({
       code: '099',
       name: 'INFORMATION SYSTEMS',
@@ -622,7 +628,7 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
     expect(unrelatedMapping).toBeNull();
 
     // Unrelated dept cannot pick another unrelated dept manager (25007) -> 400; submits to own IS manager (23799) -> PC DGM (25564) cannot view it (403)
-    await activateAndLogin(app, '23799', 'IsMgrPass#1');
+    await activateAndLogin(app, repo, '23799', 'IsMgrPass#1');
     const crossDeptBlocked = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${unrelatedLogin.token}`)
@@ -734,13 +740,13 @@ describe('Section 12 Verification — Designation Hierarchy, PC/GPS Mapping, Ide
       }
     ];
 
-    const { app } = createOrgHarness(isTeamRecords);
-    const isTl = await activateAndLogin(app, '23791', 'IsTeam#1');
-    const isTraineeA = await activateAndLogin(app, '23792', 'IsTeam#1');
-    const isTraineeB = await activateAndLogin(app, '23793', 'IsTeam#1');
-    const otherDeptUser = await activateAndLogin(app, '00751', 'OtherDept#1'); // 014 SAFETY & ENVIRONMENT
-    const gpsUser = await activateAndLogin(app, '25259', 'GpsPass#1'); // 137 PC - GPS
-    await activateAndLogin(app, '23799', 'IsMgrPass#1');
+    const { repo, app } = createOrgHarness(isTeamRecords);
+    const isTl = await activateAndLogin(app, repo, '23791', 'IsTeam#1');
+    const isTraineeA = await activateAndLogin(app, repo, '23792', 'IsTeam#1');
+    const isTraineeB = await activateAndLogin(app, repo, '23793', 'IsTeam#1');
+    const otherDeptUser = await activateAndLogin(app, repo, '00751', 'OtherDept#1'); // 014 SAFETY & ENVIRONMENT
+    const gpsUser = await activateAndLogin(app, repo, '25259', 'GpsPass#1'); // 137 PC - GPS
+    await activateAndLogin(app, repo, '23799', 'IsMgrPass#1');
 
     // 1. Trainee A creates a draft -> must remain private ONLY to Trainee A
     const traineeADraft = await request(app)

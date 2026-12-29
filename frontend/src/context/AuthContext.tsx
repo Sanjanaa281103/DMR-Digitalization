@@ -16,33 +16,25 @@ const APPROVER_ROLES = new Set<SystemRole>([
   'GPS_HOD'
 ]);
 
-export type LoginResponse =
-  | {
-      status: 'AUTHENTICATED';
-      token: string;
-      authMode: 'mock-dev' | 'sso-oidc';
-      user: User;
-    }
-  | {
-      status: 'ACTIVATION_REQUIRED';
-      activationToken: string;
-      employeeCode: string;
-      displayName: string;
-      message: string;
-    };
+export interface LoginResponse {
+  status: 'AUTHENTICATED';
+  token: string;
+  authMode: 'password';
+  user: User;
+}
 
 interface AuthContextValue {
   currentUser: User | null;
   isApprover: boolean;
   canCreateRequest: boolean;
   isGpsUser: boolean;
-  authMode: 'mock-dev' | 'sso-oidc';
+  authMode: 'password';
   loading: boolean;
   loginWithCredentials: (employeeId: string, password: string) => Promise<LoginResponse>;
+  requestAccountActivation: (employeeId: string) => Promise<{ message: string }>;
   activateAccount: (input: {
-    activationToken?: string;
-    employeeId?: string;
-    temporaryPassword?: string;
+    employeeId: string;
+    verificationCode: string;
     newPassword: string;
     confirmPassword: string;
   }) => Promise<void>;
@@ -53,7 +45,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [authMode, setAuthMode] = useState<'mock-dev' | 'sso-oidc'>('mock-dev');
+  const [authMode, setAuthMode] = useState<'password'>('password');
   const [loading, setLoading] = useState(true);
 
   const hydrateSession = useCallback(async () => {
@@ -64,7 +56,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     try {
-      const res = await apiFetch<{ authMode: 'mock-dev' | 'sso-oidc'; user: User }>('/auth/me');
+      const res = await apiFetch<{ authMode: 'password'; user: User }>('/auth/me');
       if (getStoredSessionToken() !== token) {
         return;
       }
@@ -124,21 +116,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res;
   }, []);
 
+  const requestAccountActivation = useCallback(async (employeeId: string) => {
+    return apiFetch<{ message: string }>('/auth/activate/request', {
+      method: 'POST',
+      body: JSON.stringify({ employeeId })
+    });
+  }, []);
+
   const activateAccount = useCallback(
     async (input: {
-      activationToken?: string;
-      employeeId?: string;
-      temporaryPassword?: string;
+      employeeId: string;
+      verificationCode: string;
       newPassword: string;
       confirmPassword: string;
     }) => {
-      const res = await apiFetch<Extract<LoginResponse, { status: 'AUTHENTICATED' }>>(
-        '/auth/activate',
-        {
-          method: 'POST',
-          body: JSON.stringify(input)
-        }
-      );
+      const res = await apiFetch<LoginResponse>('/auth/activate', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      });
       setStoredSessionToken(res.token);
       setCurrentUser(res.user);
       setAuthMode(res.authMode);
@@ -192,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authMode,
         loading,
         loginWithCredentials,
+        requestAccountActivation,
         activateAccount,
         logout
       }}

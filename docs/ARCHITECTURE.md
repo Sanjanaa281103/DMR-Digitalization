@@ -5,7 +5,7 @@
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Frontend: React + TypeScript + Tailwind CSS (Vite)                      │
-│  Login (Entra SSO Notice + Dev Switcher) | Dashboard | My Requests      │
+│  Login (Employee ID + Password + SMTP Activation) | Dashboard | My Req  │
 │  Request Form (Sec A: Basic | Sec B: Table | Sec C: Dept & PIC Email)   │
 │  Approval Inbox | Details / 6-Stage Timeline / Audit / Email Previews   │
 └───────────────────────────────────┬─────────────────────────────────────┘
@@ -13,7 +13,7 @@
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Backend: Node.js + Express + TypeScript                                 │
-│  Middleware: Helmet, CORS, Auth (mock-dev | future Entra ID sso-oidc)   │
+│  Middleware: Helmet, CORS, DB AuthRateLimit, Password Auth (EmployeeID) │
 │  Services: RequestService, WorkflowService, ChangeNoService,            │
 │            AuditService, AdminSetupService                              │
 │  Validation: Zod Schemas (Draft vs Submit, Mandatory *, Excluded guard) │
@@ -22,11 +22,11 @@
                ▼                                        ▼
 ┌─────────────────────────────┐        ┌──────────────────────────────────┐
 │ Integration Interfaces      │        │ IDataRepository (Persistence)    │
-│ - IGpsPartMasterService     │        │ - LocalDevRepository (Docker-    │
-│ - IEmployeeDirectoryService │        │   free local-json / memory)      │
-│ - IApprovalMappingService   │        │ - PrismaRepository (IT-approved  │
-│ - IAuthService (Entra stub) │        │   Azure SQL / SQL Server / PG)   │
-│ - INotificationService      │        └──────────────────────────────────┘
+│ - IGpsPartMasterService (API) │        │ - PrismaRepository (PostgreSQL   │
+│ - IEmployeeDirectory (API)  │        │   via createProductionDataRepo)  │
+│ - RepositoryApprovalMapping │        │   (LocalDevRepository isolated   │
+│ - IAuthService (Password)   │        │    to non-production dev/tests)  │
+│ - INotificationService(SMTP)│        └──────────────────────────────────┘
 └─────────────────────────────┘
 ```
 

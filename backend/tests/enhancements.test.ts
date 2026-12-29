@@ -1,18 +1,26 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { isRequestDetailsFrozen } from '../src/types/domain';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -23,11 +31,11 @@ async function activateAndGetToken(
 describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
   it('filters Dashboard and My Requests consistently by From Date and To Date and rejects invalid ranges', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqDate1');
-    const reqMachToken = await activateAndGetToken(app, 'EMP2001', 'MachReqDate1');
-    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrDate1');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqDate1');
+    const reqMachToken = await activateAndGetToken(app, repo, 'EMP2001', 'MachReqDate1');
+    const mgrAssyToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrDate1');
 
     // Create an older submitted request (2026-11-10) and a newer draft (2026-12-05) and submitted (2026-12-15)
     const oldSub = await repo.createRequest({
@@ -191,17 +199,17 @@ describe('Date Filters, Stage 1-2 Approver Editing & Post-HOD Freeze', () => {
 
   it('allows Stage 1 Dept Manager and Stage 2 Dept HOD to edit permitted details, records audit logs, and freezes request atomically after Stage 2 approval', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqEdit1');
-    const reqMachToken = await activateAndGetToken(app, 'EMP2001', 'MachReqEdit1');
-    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrEdit1');
-    const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodEdit1');
-    const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlEdit1');
-    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlEdit1');
-    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmEdit1');
-    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodEdit1');
-    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminEdit1');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqEdit1');
+    const reqMachToken = await activateAndGetToken(app, repo, 'EMP2001', 'MachReqEdit1');
+    const mgrAssyToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrEdit1');
+    const hodAssyToken = await activateAndGetToken(app, repo, 'EMP1003', 'AssyHodEdit1');
+    const gpsTlGlToken = await activateAndGetToken(app, repo, 'EMP3001', 'GpsTlGlEdit1');
+    const gpsGlToken = await activateAndGetToken(app, repo, 'EMP3004', 'GpsGlEdit1');
+    const gpsDmToken = await activateAndGetToken(app, repo, 'EMP3002', 'GpsDmEdit1');
+    const gpsHodToken = await activateAndGetToken(app, repo, 'EMP3003', 'GpsHodEdit1');
+    const adminToken = await activateAndGetToken(app, repo, 'EMP9001', 'AdminEdit1');
 
     // Submit a new request from Engine Assembly
     const submitRes = await request(app)

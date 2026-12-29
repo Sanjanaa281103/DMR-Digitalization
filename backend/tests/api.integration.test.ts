@@ -1,17 +1,26 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
+import { hashPassword } from '../src/utils/passwordHash';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -21,30 +30,38 @@ async function activateAndGetToken(
 }
 
 describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () => {
-  it('reports production auth status separately from dev mock mode', async () => {
+  it('reports accurate auth status without exposing dev mock flags', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
     const statusRes = await request(app).get('/api/auth/status');
     expect(statusRes.status).toBe(200);
-    expect(statusRes.body.productionAuthConnected).toBe(false);
-    expect(statusRes.body.ssoProvider).toContain('Microsoft Entra ID');
-    expect(statusRes.body.mockEmployeeAuthEnabled).toBe(true);
+    expect(statusRes.body).toEqual({
+      authMode: 'password',
+      passwordAuthEnabled: true
+    });
+    expect(statusRes.body.mockEmployeeAuthEnabled).toBeUndefined();
+    expect(statusRes.body.ssoProvider).toBeUndefined();
   });
 
   it('enforces backend-session authentication, authorization, and full 5-stage GPS workflow via HTTP', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass1');
-    const reqMachToken = await activateAndGetToken(app, 'EMP2001', 'MachReqPass1');
-    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass1');
-    const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass1');
-    const gpsTlGlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlGlPass1');
-    const gpsGlToken = await activateAndGetToken(app, 'EMP3004', 'GpsGlPass1');
-    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass1');
-    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass1');
-    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass1');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass1');
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${reqAssyToken}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.isDevelopmentOnly).toBeUndefined();
+    const reqMachToken = await activateAndGetToken(app, repo, 'EMP2001', 'MachReqPass1');
+    const mgrAssyToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrPass1');
+    const hodAssyToken = await activateAndGetToken(app, repo, 'EMP1003', 'AssyHodPass1');
+    const gpsTlGlToken = await activateAndGetToken(app, repo, 'EMP3001', 'GpsTlGlPass1');
+    const gpsGlToken = await activateAndGetToken(app, repo, 'EMP3004', 'GpsGlPass1');
+    const gpsDmToken = await activateAndGetToken(app, repo, 'EMP3002', 'GpsDmPass1');
+    const gpsHodToken = await activateAndGetToken(app, repo, 'EMP3003', 'GpsHodPass1');
+    const adminToken = await activateAndGetToken(app, repo, 'EMP9001', 'AdminDevPass1');
 
     // 1. Unauthenticated access rejected
     const unauth = await request(app).get('/api/requests');
@@ -337,11 +354,11 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
 
   it('restricts Approval Inbox to authorized approvers, exposes rejected requests accurately, and sets no-store cache headers', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass2');
-    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass2');
-    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass2');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass2');
+    const mgrAssyToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrPass2');
+    const adminToken = await activateAndGetToken(app, repo, 'EMP9001', 'AdminDevPass2');
 
     // Non-approvers get isApprover=false and 403 on scope=inbox
     const reqMe = await request(app)
@@ -429,15 +446,15 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
 
   it('blocks drafts for GPS users and restricts Create Request / My Requests for GPS, Manager, HOD, and Admin roles', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyReqPass3');
-    const mgrAssyToken = await activateAndGetToken(app, 'EMP1002', 'AssyMgrPass3');
-    const hodAssyToken = await activateAndGetToken(app, 'EMP1003', 'AssyHodPass3');
-    const gpsTlToken = await activateAndGetToken(app, 'EMP3001', 'GpsTlPass3');
-    const gpsDmToken = await activateAndGetToken(app, 'EMP3002', 'GpsDmPass3');
-    const gpsHodToken = await activateAndGetToken(app, 'EMP3003', 'GpsHodPass3');
-    const adminToken = await activateAndGetToken(app, 'EMP9001', 'AdminDevPass3');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyReqPass3');
+    const mgrAssyToken = await activateAndGetToken(app, repo, 'EMP1002', 'AssyMgrPass3');
+    const hodAssyToken = await activateAndGetToken(app, repo, 'EMP1003', 'AssyHodPass3');
+    const gpsTlToken = await activateAndGetToken(app, repo, 'EMP3001', 'GpsTlPass3');
+    const gpsDmToken = await activateAndGetToken(app, repo, 'EMP3002', 'GpsDmPass3');
+    const gpsHodToken = await activateAndGetToken(app, repo, 'EMP3003', 'GpsHodPass3');
+    const adminToken = await activateAndGetToken(app, repo, 'EMP9001', 'AdminDevPass3');
 
     // Create a draft as requester EMP1001
     const draftRes = await request(app)
@@ -559,9 +576,9 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
 
   it('automatically derives Requester Department and PIC Email ID from authenticated employee profile and rejects missing profile or mapping data', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
-    const app = createApp(repo);
+    const app = createApp(repo, createIntegrationRegistry(repo));
 
-    const reqAssyToken = await activateAndGetToken(app, 'EMP1001', 'AssyProfilePass1');
+    const reqAssyToken = await activateAndGetToken(app, repo, 'EMP1001', 'AssyProfilePass1');
 
     // 1. Even if client body supplies different/spoofed department or email, server binds to authenticated employee profile
     const draftRes = await request(app)
@@ -628,7 +645,22 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       isActive: true,
       isMockUser: true
     });
-    const noEmailToken = await activateAndGetToken(app, noEmailUser.employeeCode, 'NoEmailPass1');
+    // Employee without registered email cannot self-activate via SMTP; simulate direct credential to test submit validation
+    const nowIso = new Date().toISOString();
+    await repo.upsertAuthCredential({
+      userId: noEmailUser.id,
+      employeeCode: noEmailUser.employeeCode,
+      passwordHash: await hashPassword('NoEmailPass1'),
+      isActivated: true,
+      activatedAt: nowIso,
+      updatedAt: nowIso
+    });
+    const noEmailLoginRes = await request(app).post('/api/auth/login').send({
+      employeeId: noEmailUser.employeeCode,
+      password: 'NoEmailPass1'
+    });
+    expect(noEmailLoginRes.status).toBe(200);
+    const noEmailToken = noEmailLoginRes.body.token as string;
     const noEmailSubmit = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${noEmailToken}`)
@@ -663,7 +695,7 @@ describe('HTTP API Integration, Auth Status & 5-Stage Authorization Tests', () =
       isActive: true,
       isMockUser: true
     });
-    const badDeptToken = await activateAndGetToken(app, badDeptUser.employeeCode, 'BadDeptPass1');
+    const badDeptToken = await activateAndGetToken(app, repo, badDeptUser.employeeCode, 'BadDeptPass1');
     const badDeptSubmit = await request(app)
       .post('/api/requests/submit')
       .set('Authorization', `Bearer ${badDeptToken}`)

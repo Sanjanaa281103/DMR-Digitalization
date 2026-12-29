@@ -3,8 +3,9 @@ import { AuthController } from '../controllers/authController';
 import { RequestController } from '../controllers/requestController';
 import { SupportController } from '../controllers/supportController';
 import { WorkflowController } from '../controllers/workflowController';
-import { IntegrationRegistry } from '../integrations/registry';
+import { IntegrationRegistry } from '../integrations/productionRegistry';
 import { AuthenticatedRequest, createAuthMiddleware } from '../middleware/auth';
+import { AuthRateLimitConfig, createAuthRateLimitMiddleware } from '../middleware/authRateLimit';
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
@@ -27,7 +28,8 @@ function requireAdmin(req: AuthenticatedRequest, _res: Response, next: NextFunct
 
 export function createApiRouter(
   repo: IDataRepository,
-  integrations: IntegrationRegistry
+  integrations: IntegrationRegistry,
+  options?: { authRateLimit?: AuthRateLimitConfig }
 ): Router {
   const router = Router();
   const requireAuth = createAuthMiddleware(integrations);
@@ -51,12 +53,33 @@ export function createApiRouter(
     });
   });
 
-  // Employee Authentication, First-Time Activation, Password Reset & Session Endpoints
+  // Employee Authentication, Self-Service SMTP Activation, Password Reset & Session Endpoints
   router.get('/auth/status', authController.authStatus);
-  router.post('/auth/login', authController.login);
-  router.post('/auth/activate', authController.activate);
-  router.post('/auth/forgot-password', authController.forgotPassword);
-  router.post('/auth/reset-password', authController.resetPassword);
+  router.post(
+    '/auth/login',
+    createAuthRateLimitMiddleware(repo, 'login', options?.authRateLimit),
+    authController.login
+  );
+  router.post(
+    '/auth/activate/request',
+    createAuthRateLimitMiddleware(repo, 'activateRequest', options?.authRateLimit),
+    authController.requestActivation
+  );
+  router.post(
+    '/auth/activate',
+    createAuthRateLimitMiddleware(repo, 'activateConfirm', options?.authRateLimit),
+    authController.activate
+  );
+  router.post(
+    '/auth/forgot-password',
+    createAuthRateLimitMiddleware(repo, 'forgotPassword', options?.authRateLimit),
+    authController.forgotPassword
+  );
+  router.post(
+    '/auth/reset-password',
+    createAuthRateLimitMiddleware(repo, 'resetPassword', options?.authRateLimit),
+    authController.resetPassword
+  );
   router.post('/auth/logout', requireAuth, authController.logout);
   router.get('/auth/me', requireAuth, authController.me);
 

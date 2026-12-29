@@ -1,9 +1,8 @@
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
-import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { EmployeePasswordAuthService } from '../src/integrations/auth/employeePasswordAuthService';
 import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import {
@@ -204,7 +203,7 @@ function createTestHarness() {
   integrations.directory = directory;
   integrations.notifications = notifications;
   integrations.partMaster = new MockGpsPartMasterService(repo);
-  integrations.auth = new MockDevAuthService(repo, directory, notifications);
+  integrations.auth = new EmployeePasswordAuthService(repo, directory, notifications);
 
   const app = createApp(repo, integrations);
   return { repo, app, sentMessages };
@@ -212,12 +211,20 @@ function createTestHarness() {
 
 async function activateAndLogin(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   password: string
 ): Promise<{ token: string; userId: string }> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const act = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword: password,
     confirmPassword: password
   });
@@ -250,8 +257,8 @@ function buildValidRequestBody(departmentId: string, picEmail: string, stageAppr
 
 describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', () => {
   it('searches employees by name and ID (including leading zeros) and exposes designation/department/MAILID', async () => {
-    const { app } = createTestHarness();
-    const requesterAuth = await activateAndLogin(app, '00050', 'ValidPass#1');
+    const { repo, app } = createTestHarness();
+    const requesterAuth = await activateAndLogin(app, repo, '00050', 'ValidPass#1');
 
     const byName = await request(app)
       .get('/api/employees?q=BOB')
@@ -284,7 +291,7 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
       true
     );
 
-    const devAuth = await activateAndLogin(app, 'E23790', 'ValidPass#1');
+    const devAuth = await activateAndLogin(app, repo, 'E23790', 'ValidPass#1');
     const devMe = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${devAuth.token}`);
@@ -376,14 +383,14 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
 
   it('assigns and notifies ONLY the selected manager in a multi-manager department and completes all 5 stages sequentially with test-mode redirection', async () => {
     const { repo, app, sentMessages } = createTestHarness();
-    const requesterAuth = await activateAndLogin(app, '00050', 'ValidPass#1');
-    const unselectedMgrAuth = await activateAndLogin(app, '00101', 'ValidPass#1');
-    const selectedMgrAuth = await activateAndLogin(app, '00102', 'ValidPass#1');
-    const hodAuth = await activateAndLogin(app, '00201', 'ValidPass#1');
-    const gpsTlAuth = await activateAndLogin(app, '00301', 'ValidPass#1');
-    const gpsGlAuth = await activateAndLogin(app, '00302', 'ValidPass#1');
-    const gpsDmAuth = await activateAndLogin(app, '00401', 'ValidPass#1');
-    const gpsHodAuth = await activateAndLogin(app, '00501', 'ValidPass#1');
+    const requesterAuth = await activateAndLogin(app, repo, '00050', 'ValidPass#1');
+    const unselectedMgrAuth = await activateAndLogin(app, repo, '00101', 'ValidPass#1');
+    const selectedMgrAuth = await activateAndLogin(app, repo, '00102', 'ValidPass#1');
+    const hodAuth = await activateAndLogin(app, repo, '00201', 'ValidPass#1');
+    const gpsTlAuth = await activateAndLogin(app, repo, '00301', 'ValidPass#1');
+    const gpsGlAuth = await activateAndLogin(app, repo, '00302', 'ValidPass#1');
+    const gpsDmAuth = await activateAndLogin(app, repo, '00401', 'ValidPass#1');
+    const gpsHodAuth = await activateAndLogin(app, repo, '00501', 'ValidPass#1');
 
     const meRes = await request(app)
       .get('/api/auth/me')
@@ -529,9 +536,9 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
 
   it('supports rejection and return-for-correction without next-approver selection and redirects emails to test recipient', async () => {
     const { repo, app, sentMessages } = createTestHarness();
-    const requesterAuth = await activateAndLogin(app, '00050', 'ValidPass#1');
-    const aliceAuth = await activateAndLogin(app, '00101', 'ValidPass#1');
-    const bobAuth = await activateAndLogin(app, '00102', 'ValidPass#1');
+    const requesterAuth = await activateAndLogin(app, repo, '00050', 'ValidPass#1');
+    const aliceAuth = await activateAndLogin(app, repo, '00101', 'ValidPass#1');
+    const bobAuth = await activateAndLogin(app, repo, '00102', 'ValidPass#1');
 
     const meRes = await request(app)
       .get('/api/auth/me')

@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
 import { ApiGpsPartMasterService } from '../src/integrations/api/apiPartMaster';
 import { MockGpsPartMasterService } from '../src/integrations/mock/mockPartMaster';
 import { createIntegrationRegistry } from '../src/integrations/registry';
@@ -16,12 +15,20 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -319,7 +326,7 @@ describe('ApiGpsPartMasterService & Real Part Master Integration', () => {
     });
 
     const app = createApp(repo, integrations);
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'PartApiPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'PartApiPass1');
 
     // Dropdown API endpoint returns mapped real parts without exposing API key
     const partsRes = await request(app)

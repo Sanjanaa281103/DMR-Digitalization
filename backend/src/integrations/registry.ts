@@ -1,55 +1,60 @@
-import { env } from '../config/env';
+import { AppEnv, env } from '../config/env';
 import { IDataRepository } from '../repositories/types';
+import { AppError } from '../utils/errors';
+import { ApiEmployeeDirectoryService } from './api/apiEmployeeDirectory';
+import { ApiGpsPartMasterService } from './api/apiPartMaster';
+import { RepositoryApprovalMappingService } from './approvalMappingService';
+import { EmployeePasswordAuthService } from './auth/employeePasswordAuthService';
 import {
-  IApprovalMappingService,
   IAuthService,
   IEmployeeDirectoryService,
   IGpsPartMasterService,
   INotificationService
 } from './interfaces';
-import { AppError } from '../utils/errors';
-import { ApiEmployeeDirectoryService } from './api/apiEmployeeDirectory';
-import { ApiGpsPartMasterService } from './api/apiPartMaster';
-import { RepositoryApprovalMappingService } from './approvalMappingService';
-import { MockDevAuthService } from './mock/mockAuthService';
 import { MockEmployeeDirectoryService } from './mock/mockEmployeeDirectory';
 import { MockNotificationService } from './mock/mockNotificationService';
-import { MockGpsPartMasterService } from './mock/mockPartMaster';
+import { IMockPartStore, MockGpsPartMasterService } from './mock/mockPartMaster';
+import {
+  createProductionIntegrationRegistry,
+  IntegrationRegistry
+} from './productionRegistry';
 import { CompanyEmailNotificationService } from './smtp/companyEmailNotificationService';
-import { validateSmtpTestMode } from './smtp/smtpConfig';
-import { EntraSsoAuthService } from './sso/entraSsoAuthService';
+import { buildSmtpConfig, validateSmtpTestMode } from './smtp/smtpConfig';
 
-export interface IntegrationRegistry {
-  partMaster: IGpsPartMasterService;
-  directory: IEmployeeDirectoryService;
-  approvalMapping: IApprovalMappingService;
-  auth: IAuthService;
-  notifications: INotificationService;
-  ssoConfigured: boolean;
-}
+export { createProductionIntegrationRegistry, type IntegrationRegistry };
 
-export function createIntegrationRegistry(repo: IDataRepository): IntegrationRegistry {
-  if (env.NODE_ENV === 'production' && env.AUTH_MODE === 'mock-dev') {
-    throw new Error(
-      'SECURITY ERROR: AUTH_MODE="mock-dev" cannot be used in production. Configure company SSO/OIDC.'
-    );
+/**
+ * Development/test integration registry.
+ * Production runtime entrypoints call `createProductionIntegrationRegistry` directly
+ * without loading any mock adapter modules.
+ */
+export function createIntegrationRegistry(
+  repo: IDataRepository,
+  currentEnv: AppEnv = env
+): IntegrationRegistry {
+  if (currentEnv.NODE_ENV === 'production') {
+    return createProductionIntegrationRegistry(repo, currentEnv);
   }
 
-  validateSmtpTestMode(env);
-
-  const ssoIssuerUrl = process.env.SSO_ISSUER_URL;
-  const ssoClientId = process.env.SSO_CLIENT_ID;
-  const ssoConfigured = Boolean(ssoIssuerUrl?.trim() && ssoClientId?.trim());
+  validateSmtpTestMode(currentEnv);
 
   const directory: IEmployeeDirectoryService =
-    env.DIRECTORY_ADAPTER === 'api'
-      ? new ApiEmployeeDirectoryService(repo)
+    currentEnv.DIRECTORY_ADAPTER === 'api'
+      ? new ApiEmployeeDirectoryService(repo, {
+          apiUrl: currentEnv.DIRECTORY_API_URL,
+          apiKey: currentEnv.DIRECTORY_API_KEY,
+          timeoutMs: currentEnv.DIRECTORY_API_TIMEOUT_MS,
+          cacheTtlMs: currentEnv.DIRECTORY_CACHE_TTL_MS
+        })
       : new MockEmployeeDirectoryService(repo);
+
   let notifications: INotificationService;
-  if (env.NOTIFICATION_ADAPTER === 'mock') {
+  if (currentEnv.NOTIFICATION_ADAPTER === 'mock') {
     notifications = new MockNotificationService(repo);
-  } else if (env.NOTIFICATION_ADAPTER === 'smtp') {
-    notifications = new CompanyEmailNotificationService(repo);
+  } else if (currentEnv.NOTIFICATION_ADAPTER === 'smtp') {
+    notifications = new CompanyEmailNotificationService(repo, {
+      config: buildSmtpConfig(currentEnv)
+    });
   } else {
     throw new AppError(
       501,
@@ -58,22 +63,37 @@ export function createIntegrationRegistry(repo: IDataRepository): IntegrationReg
     );
   }
 
-  const auth: IAuthService =
-    env.AUTH_MODE === 'sso-oidc'
-      ? new EntraSsoAuthService({ issuerUrl: ssoIssuerUrl, clientId: ssoClientId })
-      : new MockDevAuthService(repo, directory, notifications);
+  const auth: IAuthService = new EmployeePasswordAuthService(repo, directory, notifications);
 
-  const partMaster: IGpsPartMasterService =
-    env.PART_MASTER_ADAPTER === 'api'
-      ? new ApiGpsPartMasterService()
-      : new MockGpsPartMasterService(repo);
+  let partMaster: IGpsPartMasterService;
+  if (currentEnv.PART_MASTER_ADAPTER === 'api') {
+    partMaster = new ApiGpsPartMasterService({
+      apiUrl: currentEnv.PART_MASTER_API_URL,
+      apiKey: currentEnv.PART_MASTER_API_KEY,
+      timeoutMs: currentEnv.PART_MASTER_API_TIMEOUT_MS,
+      cacheTtlMs: currentEnv.PART_MASTER_CACHE_TTL_MS
+    });
+  } else {
+    const candidate = repo as unknown as Partial<IMockPartStore>;
+    if (
+      typeof candidate.listMockParts !== 'function' ||
+      typeof candidate.getMockPartByNumber !== 'function' ||
+      typeof candidate.upsertMockPart !== 'function'
+    ) {
+      throw new AppError(
+        500,
+        'PART_MASTER_ADAPTER="mock" requires LocalDevRepository and cannot be used with PostgreSQL repository.',
+        'PART_MASTER_CONFIG_ERROR'
+      );
+    }
+    partMaster = new MockGpsPartMasterService(candidate as IMockPartStore);
+  }
 
   return {
     partMaster,
     directory,
     approvalMapping: new RepositoryApprovalMappingService(repo),
     auth,
-    notifications,
-    ssoConfigured
+    notifications
   };
 }

@@ -4,18 +4,26 @@ import path from 'path';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { env } from '../src/config/env';
+import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { formatRequestTypeLabel } from '../src/types/domain';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -36,12 +44,12 @@ describe('Change 2 (Type Labels) & Change 3 (User-Managed Division & Line Dropdo
 
     try {
       const repo1 = new LocalDevRepository({ persistPath: tempStorePath });
-      const app1 = createApp(repo1);
+      const app1 = createApp(repo1, createIntegrationRegistry(repo1));
 
-      const assyReqToken = await activateAndGetToken(app1, 'EMP1001', 'AssyReqDd1');
-      const machReqToken = await activateAndGetToken(app1, 'EMP2001', 'MachReqDd1');
-      const mgrToken = await activateAndGetToken(app1, 'EMP1002', 'AssyMgrDd1');
-      const gpsTlToken = await activateAndGetToken(app1, 'EMP3001', 'GpsTlDd1');
+      const assyReqToken = await activateAndGetToken(app1, repo1, 'EMP1001', 'AssyReqDd1');
+      const machReqToken = await activateAndGetToken(app1, repo1, 'EMP2001', 'MachReqDd1');
+      const mgrToken = await activateAndGetToken(app1, repo1, 'EMP1002', 'AssyMgrDd1');
+      const gpsTlToken = await activateAndGetToken(app1, repo1, 'EMP3001', 'GpsTlDd1');
 
       // 1. Default options are present immediately
       const initRes = await request(app1)
@@ -129,7 +137,7 @@ describe('Change 2 (Type Labels) & Change 3 (User-Managed Division & Line Dropdo
 
       // 5. Simulate backend restart -> options persist and are visible to ANOTHER user (EMP2001)
       const repo2 = new LocalDevRepository({ persistPath: tempStorePath });
-      const app2 = createApp(repo2);
+      const app2 = createApp(repo2, createIntegrationRegistry(repo2));
 
       const listAfterRestart = await request(app2)
         .get('/api/dropdown-options')
@@ -219,7 +227,7 @@ describe('Change 2 (Type Labels) & Change 3 (User-Managed Division & Line Dropdo
       expect(delCreatorRes.body.option.isActive).toBe(false);
 
       // Admin can delete any custom option added by another user
-      const adminToken = await activateAndGetToken(app2, 'EMP9001', 'AdminDd1');
+      const adminToken = await activateAndGetToken(app2, repo2, 'EMP9001', 'AdminDd1');
       const delAdminRes = await request(app2)
         .delete(`/api/dropdown-options/${customLine.id}`)
         .set('Authorization', `Bearer ${adminToken}`);
@@ -227,7 +235,7 @@ describe('Change 2 (Type Labels) & Change 3 (User-Managed Division & Line Dropdo
 
       // Deletion persists across restart and old submitted request still keeps its value
       const repo3 = new LocalDevRepository({ persistPath: tempStorePath });
-      const app3 = createApp(repo3);
+      const app3 = createApp(repo3, createIntegrationRegistry(repo3));
       const listAfterDelete = await request(app3)
         .get('/api/dropdown-options')
         .set('Authorization', `Bearer ${machReqToken}`);

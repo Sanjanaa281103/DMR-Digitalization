@@ -12,12 +12,11 @@ This checklist tracks all infrastructure, security, and integration items that r
 - [ ] Provision Dev, QA/UAT, and Production database instances and backup/retention policy (note `DMR1213.pdf` states **Retention period: 5 years**).
 - [ ] Configure Managed Identity or Key Vault secret injection for `DATABASE_URL`.
 
-## 2. Authentication & Single Sign-On (SSO)
-- [ ] Confirm corporate Identity Provider (Microsoft Entra ID / Azure AD, Okta, or internal OIDC/SAML).
-- [ ] **Important**: An employee directory API returning Employee IDs and emails must **never** be treated as password authentication. Production authentication must use the company's approved Identity Provider / SSO or IT-approved auth service.
-- [ ] Ensure shared or temporary development passwords are never enabled in production (`AUTH_MODE=mock-dev` is already blocked at startup when `NODE_ENV=production`).
-- [ ] Register application Client ID, Redirect URIs, and token validation JWKS/Issuer URL.
-- [ ] Implement `EntraSsoAuthService` (`IAuthService`) and set `AUTH_MODE=sso-oidc`.
+## 2. Authentication (Employee ID + Password + SMTP Verification)
+- [x] `AUTH_MODE=password` with `EmployeePasswordAuthService` uses `scrypt` password hashing, opaque server-side sessions, DB-backed rate limiting, and expiring single-use SMTP verification codes (5-attempt DB lockout).
+- [x] **Important**: Directory synchronization (`IEmployeeDirectoryService`) creates unactivated accounts only and never activates or authenticates users. Shared temporary passwords are removed.
+- [ ] Configure Express `trust proxy` if deploying behind Nginx / IIS / reverse proxy so rate-limit IP tracking reflects real client IPs (`X-Forwarded-For`).
+- [ ] Set `NODE_ENV=production`, `DATA_STORE=prisma`, `NOTIFICATION_ADAPTER=smtp`, `DIRECTORY_ADAPTER=api`, `PART_MASTER_ADAPTER=api`, and `SMTP_TEST_MODE=false` in the hosted production environment.
 
 ## 3. GPS Part Master Integration
 - [ ] Provide API endpoint, authentication method, rate limits, and exact field mapping for GPS Part Number & Item Description/Specification lookup.

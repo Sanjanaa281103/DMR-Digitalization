@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { env } from '../src/config/env';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
-import { MockDevAuthService } from '../src/integrations/mock/mockAuthService';
+import { EmployeePasswordAuthService } from '../src/integrations/auth/employeePasswordAuthService';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import {
   CompanyEmailNotificationService,
@@ -19,12 +19,20 @@ const AUTHORIZED_TEST_RECIPIENT = 'test-recipient@company.example';
 
 async function activateAndGetToken(
   app: ReturnType<typeof createApp>,
+  repo: LocalDevRepository,
   employeeId: string,
   newPassword: string
 ): Promise<string> {
+  const reqRes = await request(app).post('/api/auth/activate/request').send({ employeeId });
+  expect(reqRes.status).toBe(200);
+  const logs = await repo.listNotifications({ eventType: 'ACCOUNT_ACTIVATION' });
+  const targetLog =
+    logs.find((n) => n.messageBody.includes(`Employee ID: ${employeeId}`)) ?? logs[0];
+  const match = targetLog?.messageBody.match(/Activation Code:\s*([A-Z0-9]{8})/);
+  expect(match).not.toBeNull();
   const res = await request(app).post('/api/auth/activate').send({
     employeeId,
-    temporaryPassword: env.DEV_TEMP_PASSWORD,
+    verificationCode: match![1],
     newPassword,
     confirmPassword: newPassword
   });
@@ -509,7 +517,7 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(rejectFlowCalls.some((c) => c[0].text.includes('Stage 3 —'))).toBe(false);
 
     // Verify listLogs() exposes SMTP logs via GET /api/notifications?requestId=...
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'SmtpReqPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'SmtpReqPass1');
     const apiNotifs = await request(app)
       .get(`/api/notifications?requestId=${submitted.id}`)
       .set('Authorization', `Bearer ${reqToken}`);
@@ -546,8 +554,8 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     integrations.notifications = smtp;
     const app = createApp(repo, integrations);
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'FailSafeReq1');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'FailSafeMgr1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'FailSafeReq1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'FailSafeMgr1');
 
     // Submit succeeds (201) despite SMTP failure, and logs FAILED notifications
     const submitRes = await request(app)
@@ -607,12 +615,12 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     integrations.notifications = smtp;
     const app = createApp(repo, integrations);
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'SwitchReqPass1');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'SwitchMgrPass1');
-    const hodToken = await activateAndGetToken(app, 'EMP1003', 'SwitchHodPass1');
-    const tlToken = await activateAndGetToken(app, 'EMP3001', 'SwitchTlPass1');
-    const glToken = await activateAndGetToken(app, 'EMP3004', 'SwitchGlPass1');
-    await activateAndGetToken(app, 'EMP3002', 'SwitchRaviPass1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'SwitchReqPass1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'SwitchMgrPass1');
+    const hodToken = await activateAndGetToken(app, repo, 'EMP1003', 'SwitchHodPass1');
+    const tlToken = await activateAndGetToken(app, repo, 'EMP3001', 'SwitchTlPass1');
+    const glToken = await activateAndGetToken(app, repo, 'EMP3004', 'SwitchGlPass1');
+    await activateAndGetToken(app, repo, 'EMP3002', 'SwitchRaviPass1');
 
     // Submit and advance to Stage 4 (GPS DM - Ravi Verma)
     const submitRes = await request(app)
@@ -774,8 +782,8 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     integrations.notifications = smtp;
     const app = createApp(repo, integrations);
 
-    const reqToken = await activateAndGetToken(app, 'EMP1001', 'NonBlockReq1');
-    const mgrToken = await activateAndGetToken(app, 'EMP1002', 'NonBlockMgr1');
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'NonBlockReq1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'NonBlockMgr1');
 
     const prevVitest = process.env.VITEST;
     const prevNodeEnv = process.env.NODE_ENV;
@@ -992,17 +1000,18 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     const integrations = createIntegrationRegistry(repo);
     integrations.directory = directory;
     integrations.notifications = liveSmtp;
-    integrations.auth = new MockDevAuthService(repo, directory, liveSmtp);
+    integrations.auth = new EmployeePasswordAuthService(repo, directory, liveSmtp);
     const app = createApp(repo, integrations);
 
-    const reqToken = await activateAndGetToken(app, '10101', 'LiveFlow#1');
-    const mgr1Token = await activateAndGetToken(app, '10201', 'LiveFlow#1');
-    const mgr2Token = await activateAndGetToken(app, '10202', 'LiveFlow#1');
-    const hodToken = await activateAndGetToken(app, '10301', 'LiveFlow#1');
-    const tlToken = await activateAndGetToken(app, '10401', 'LiveFlow#1');
-    const glToken = await activateAndGetToken(app, '10402', 'LiveFlow#1');
-    const dmToken = await activateAndGetToken(app, '10501', 'LiveFlow#1');
-    const gpsHodToken = await activateAndGetToken(app, '10601', 'LiveFlow#1');
+    const reqToken = await activateAndGetToken(app, repo, '10101', 'LiveFlow#1');
+    const mgr1Token = await activateAndGetToken(app, repo, '10201', 'LiveFlow#1');
+    const mgr2Token = await activateAndGetToken(app, repo, '10202', 'LiveFlow#1');
+    const hodToken = await activateAndGetToken(app, repo, '10301', 'LiveFlow#1');
+    const tlToken = await activateAndGetToken(app, repo, '10401', 'LiveFlow#1');
+    const glToken = await activateAndGetToken(app, repo, '10402', 'LiveFlow#1');
+    const dmToken = await activateAndGetToken(app, repo, '10501', 'LiveFlow#1');
+    const gpsHodToken = await activateAndGetToken(app, repo, '10601', 'LiveFlow#1');
+    sendMail.mockClear();
 
     // 1. Failed submit (invalid missing Stage 1 approver / missing MAILID employee 10999) triggers ZERO emails
     const badSubmit = await request(app)

@@ -4,19 +4,20 @@ import {
   ApprovalStageRecordDto,
   AuditEventRecord,
   AuthCredentialRecord,
+  AuthRateLimitResult,
   AuthSessionRecord,
   ChangePointItemRecord,
   ChangeRequestRecord,
   DepartmentRecord,
   DropdownOptionRecord,
   ManagedDropdownFieldKey,
-  MockPartRecord,
   NotificationLogRecord,
   PasswordResetTokenRecord,
   StageApprovalDecision,
   SystemRole,
   UserRecord,
-  UserWithDepartment
+  UserWithDepartment,
+  VerificationCodePurpose
 } from '../types/domain';
 
 export interface CreateRequestInput {
@@ -138,7 +139,6 @@ export interface IDataRepository {
   listUsersByIds?(ids: string[]): Promise<UserWithDepartment[]>;
   getUserById(id: string): Promise<UserWithDepartment | null>;
   getUserByEmployeeCode(employeeCode: string): Promise<UserWithDepartment | null>;
-  createMockUser(input: Omit<UserRecord, 'id'>): Promise<UserWithDepartment>;
   upsertDirectoryDepartment(input: {
     code: string;
     name: string;
@@ -165,13 +165,29 @@ export interface IDataRepository {
     isActivated: boolean;
   } | null>;
   deleteAuthSessionByTokenHash(tokenHash: string): Promise<void>;
-  deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION' | 'ACTIVATION'): Promise<void>;
+  deleteAuthSessionsForUser(userId: string, purpose?: 'SESSION'): Promise<void>;
   createPasswordResetToken(token: PasswordResetTokenRecord): Promise<PasswordResetTokenRecord>;
+  invalidateActiveVerificationTokens(userId: string, purpose: VerificationCodePurpose): Promise<void>;
+  findLatestActiveVerificationToken(
+    userId: string,
+    purpose: VerificationCodePurpose
+  ): Promise<PasswordResetTokenRecord | null>;
+  incrementVerificationFailedAttempts(
+    id: string,
+    maxAttempts: number
+  ): Promise<{ failedAttempts: number; invalidated: boolean }>;
+  consumeVerificationTokenIfValid(id: string): Promise<boolean>;
   findValidPasswordResetToken(
     userId: string,
     tokenHash: string
   ): Promise<PasswordResetTokenRecord | null>;
   markPasswordResetTokenUsed(id: string): Promise<void>;
+  consumeAuthRateLimit(input: {
+    key: string;
+    maxAttempts: number;
+    windowMs: number;
+    now?: Date;
+  }): Promise<AuthRateLimitResult>;
 
   // Approval Mappings
   listApprovalMappings(): Promise<ApprovalMappingRecord[]>;
@@ -190,11 +206,6 @@ export interface IDataRepository {
       stage5ApprovalPolicy?: ApprovalPolicy;
     }
   ): Promise<ApprovalMappingRecord>;
-
-  // Mock Parts Catalog
-  listMockParts(search?: string): Promise<MockPartRecord[]>;
-  getMockPartByNumber(gpsPartNumber: string): Promise<MockPartRecord | null>;
-  upsertMockPart(part: Omit<MockPartRecord, 'id'>): Promise<MockPartRecord>;
 
   // User-Managed Dropdown Options (Division & Line)
   listDropdownOptions(fieldKey?: ManagedDropdownFieldKey): Promise<DropdownOptionRecord[]>;

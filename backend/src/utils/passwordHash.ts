@@ -36,7 +36,12 @@ export function hashPasswordSync(password: string): string {
   return `scrypt$${salt}$${derived.toString('hex')}`;
 }
 
+export const UNACTIVATED_PASSWORD_HASH = '!UNACTIVATED!';
+
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  if (!storedHash || storedHash === UNACTIVATED_PASSWORD_HASH) {
+    return false;
+  }
   const parts = storedHash.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') {
     return false;
@@ -70,6 +75,6 @@ export function generateOpaqueToken(bytes: number = 32): string {
 }
 
 export function generateVerificationCode(): string {
-  // 8-character uppercase alphanumeric code for dev mock password-reset previews
+  // 8-character uppercase hex code (32 bits CSPRNG entropy) for single-use verification emails
   return crypto.randomBytes(4).toString('hex').toUpperCase();
 }

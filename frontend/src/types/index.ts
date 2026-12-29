@@ -193,15 +193,6 @@ export interface PartCatalogItem {
   source: 'mock' | 'company-api';
 }
 
-export interface MockPart {
-  id: string;
-  gpsPartNumber: string;
-  descriptionSpec: string;
-  category: string;
-  defaultUnit: string;
-  isActive: boolean;
-}
-
 export interface ChangePointRow {
   id?: string;
   slNo: number;

@@ -1,4 +1,4 @@
-import { IntegrationRegistry } from '../integrations/registry';
+import { IntegrationRegistry } from '../integrations/productionRegistry';
 import { IDataRepository } from '../repositories/types';
 import {
   ChangeRequestRecord,
