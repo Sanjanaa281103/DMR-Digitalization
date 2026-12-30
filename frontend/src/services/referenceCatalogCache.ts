@@ -29,6 +29,7 @@ export interface GetCachedEmployeesOptions {
   role?: 'TL' | 'GL';
   requesterDeptId?: string;
   query?: string;
+  includeAll?: boolean;
 }
 
 const employeesCache = new Map<
@@ -69,7 +70,8 @@ export async function getCachedEmployees(
   const roleKey = options?.role ?? 'any';
   const deptKey = options?.requesterDeptId?.trim() ?? '';
   const queryKey = options?.query?.trim() ?? '';
-  const cacheKey = `${stageKey}|${roleKey}|${deptKey}|${queryKey.toLowerCase()}`;
+  const includeAllKey = options?.includeAll ? 'all' : 'std';
+  const cacheKey = `${stageKey}|${roleKey}|${deptKey}|${queryKey.toLowerCase()}|${includeAllKey}`;
 
   const cached = employeesCache.get(cacheKey);
   if (!options?.forceRefresh && isEntryValid(cached, token)) {
@@ -92,6 +94,9 @@ export async function getCachedEmployees(
   }
   if (queryKey) {
     params.set('q', queryKey);
+  }
+  if (options?.includeAll) {
+    params.set('includeAll', 'true');
   }
   const qs = params.toString();
   const path = qs ? `/employees?${qs}` : '/employees';

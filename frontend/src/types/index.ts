@@ -164,6 +164,8 @@ export interface User {
   isApprover?: boolean;
   canCreateRequest?: boolean;
   isGpsUser?: boolean;
+  isDeveloper?: boolean;
+  canBypassEligibility?: boolean;
   department: Department;
 }
 

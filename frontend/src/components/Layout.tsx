@@ -6,6 +6,7 @@ import {
   FolderKanban,
   Inbox,
   Settings,
+  Wrench,
   LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -35,6 +36,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       : []),
     ...(currentUser?.systemRole === 'ADMIN'
       ? [{ to: '/admin-setup', label: 'Admin Setup', icon: Settings }]
+      : []),
+    ...(currentUser?.isDeveloper
+      ? [{ to: '/dev-tools', label: 'Dev Tools', icon: Wrench }]
       : [])
   ];
 

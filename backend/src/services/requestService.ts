@@ -20,6 +20,10 @@ import {
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
+import {
+  canBypassApproverEligibility,
+  isConfiguredDeveloperEmployee
+} from './developerAccess';
 import { resolveAccessibleDepartmentIdsForApprover } from './designationHierarchy';
 import { ApprovalStageNumber, assertUserEligibleForStage } from './stageEligibility';
 import {
@@ -172,7 +176,10 @@ export function isGpsPrivilegedUser(user: UserWithDepartment): boolean {
 }
 
 export function canUserCreateRequests(user: UserWithDepartment): boolean {
-  return user.systemRole === 'REQUESTER' && !isGpsDepartmentUser(user);
+  return (
+    (user.systemRole === 'REQUESTER' && !isGpsDepartmentUser(user)) ||
+    isConfiguredDeveloperEmployee(user)
+  );
 }
 
 export async function isUserAuthorizedApprover(
@@ -1223,20 +1230,50 @@ export class RequestService {
         { stage: 4, fieldKey: 'stageApprovers.4', user: selectedS4 },
         { stage: 5, fieldKey: 'stageApprovers.5', user: selectedS5 }
       ];
+      const eligibilityOverrides: Array<{
+        stageNumber: ApprovalStageNumber;
+        stage3Role?: 'TL' | 'GL';
+        fieldKey: string;
+        employeeCode: string;
+        employeeName: string;
+        designation: string;
+        reason: string;
+      }> = [];
       if (selectedStages.some((entry) => entry.user !== null)) {
+        const allowDevOverride = canBypassApproverEligibility(actor);
         const allEmployees = await this.integrations.directory.searchEmployees();
         for (const entry of selectedStages) {
           if (!entry.user) continue;
-          await assertUserEligibleForStage({
-            user: entry.user,
-            stageNumber: entry.stage,
-            stage3Role: entry.stage3Role,
-            integrations: this.integrations,
-            requesterDepartment: dept,
-            allEmployees,
-            allDepartments: allDepts,
-            fieldName: entry.fieldKey
-          });
+          try {
+            await assertUserEligibleForStage({
+              user: entry.user,
+              stageNumber: entry.stage,
+              stage3Role: entry.stage3Role,
+              integrations: this.integrations,
+              requesterDepartment: dept,
+              allEmployees,
+              allDepartments: allDepts,
+              fieldName: entry.fieldKey
+            });
+          } catch (err) {
+            if (
+              allowDevOverride &&
+              err instanceof AppError &&
+              err.code === 'INELIGIBLE_STAGE_APPROVER'
+            ) {
+              eligibilityOverrides.push({
+                stageNumber: entry.stage,
+                ...(entry.stage3Role ? { stage3Role: entry.stage3Role } : {}),
+                fieldKey: entry.fieldKey,
+                employeeCode: entry.user.employeeCode,
+                employeeName: entry.user.displayName,
+                designation: entry.user.roleTitle,
+                reason: err.message
+              });
+              continue;
+            }
+            throw err;
+          }
         }
       }
 
@@ -1548,9 +1585,33 @@ export class RequestService {
         metadata: {
           stage1ApproverId: deptManagerUser.id,
           departmentId: dept.id,
-          requesterPicEmail: submitted.requesterPicEmail
+          requesterPicEmail: submitted.requesterPicEmail,
+          eligibilityOverrideCount: eligibilityOverrides.length
         }
       });
+
+      if (eligibilityOverrides.length > 0) {
+        const stageSummary = eligibilityOverrides
+          .map(
+            (o) =>
+              `Stage ${o.stageNumber}${o.stage3Role ? ` (${o.stage3Role})` : ''}: ${o.employeeName} (${o.employeeCode}, ${o.designation})`
+          )
+          .join('; ');
+        await this.auditService.record({
+          requestId: submitted.id,
+          changeNo: submitted.changeNo,
+          actor,
+          action: 'ELIGIBILITY_OVERRIDE_FOR_TESTING',
+          summary: `Authorized developer testing override applied by ${actor.displayName} (${actor.employeeCode}): ${stageSummary}. All sequential approval stages remain mandatory.`,
+          metadata: {
+            reason: 'Authorized non-production developer testing override',
+            actorId: actor.id,
+            actorEmployeeCode: actor.employeeCode,
+            actorRole: actor.systemRole,
+            overrides: eligibilityOverrides
+          }
+        });
+      }
 
       // Dispatch submission confirmation & Stage 1 approval email without blocking the HTTP response in live runtime
       await runNotificationTasks([

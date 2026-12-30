@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminSetupPage } from './pages/AdminSetupPage';
 import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DevToolsPage } from './pages/DevToolsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MyRequestsPage } from './pages/MyRequestsPage';
 import { RequestDetailPage } from './pages/RequestDetailPage';
@@ -192,6 +193,14 @@ export const App: React.FC = () => {
                 <AdminRoute>
                   <AdminSetupPage />
                 </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dev-tools"
+            element={
+              <ProtectedRoute>
+                <DevToolsPage />
               </ProtectedRoute>
             }
           />

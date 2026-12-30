@@ -54,67 +54,60 @@ const APPROVAL_STAGE_CARDS: ReadonlyArray<{
   ariaLabel: string;
   placeholder: string;
   required: boolean;
-  badgeText?: string;
-  isFinal?: boolean;
 }> = [
   {
     id: 'stage-1-approver',
     key: '1',
     stageLabel: 'Stage 1',
-    roleTitle: 'User Manager Approval',
-    ariaLabel: 'Stage 1 – User Manager Approval',
-    placeholder: 'Search name or ID...',
-    required: true,
-    badgeText: 'Required'
+    roleTitle: 'User Manager',
+    ariaLabel: 'Stage 1 – User Manager',
+    placeholder: 'Enter name',
+    required: true
   },
   {
     id: 'stage-2-approver',
     key: '2',
     stageLabel: 'Stage 2',
-    roleTitle: 'User HOD Approval',
-    ariaLabel: 'Stage 2 – User HOD Approval',
-    placeholder: 'Search name or ID...',
+    roleTitle: 'User HOD',
+    ariaLabel: 'Stage 2 – User HOD',
+    placeholder: 'Enter name',
     required: false
   },
   {
     id: 'stage-3-tl-approver',
     key: '3_TL',
     stageLabel: 'Stage 3A',
-    roleTitle: 'GPS TL Approval',
-    ariaLabel: 'Stage 3A – GPS TL Approval',
-    placeholder: 'Search GPS TL or ID...',
-    required: false,
-    badgeText: 'Dual'
+    roleTitle: 'GPS TL',
+    ariaLabel: 'Stage 3A – GPS TL',
+    placeholder: 'Enter name',
+    required: false
   },
   {
     id: 'stage-3-gl-approver',
     key: '3_GL',
     stageLabel: 'Stage 3B',
-    roleTitle: 'GPS GL Approval',
-    ariaLabel: 'Stage 3B – GPS GL Approval',
-    placeholder: 'Search GPS GL or ID...',
-    required: false,
-    badgeText: 'Dual'
+    roleTitle: 'GPS GL',
+    ariaLabel: 'Stage 3B – GPS GL',
+    placeholder: 'Enter name',
+    required: false
   },
   {
     id: 'stage-4-approver',
     key: '4',
     stageLabel: 'Stage 4',
-    roleTitle: 'GPS Deputy Manager (DM) Approval',
-    ariaLabel: 'Stage 4 – GPS Deputy Manager (DM) Approval',
-    placeholder: 'Search name or ID...',
+    roleTitle: 'GPS Deputy Manager (DM)',
+    ariaLabel: 'Stage 4 – GPS Deputy Manager (DM)',
+    placeholder: 'Enter name',
     required: false
   },
   {
     id: 'stage-5-approver',
     key: '5',
     stageLabel: 'Stage 5',
-    roleTitle: 'GPS Manager/HOD Approval',
-    ariaLabel: 'Stage 5 – GPS Manager/HOD Approval',
-    placeholder: 'Search name or ID...',
-    required: false,
-    badgeText: 'Final',
-    isFinal: true
+    roleTitle: 'GPS Manager/HOD',
+    ariaLabel: 'Stage 5 – GPS Manager/HOD',
+    placeholder: 'Enter name',
+    required: false
   }
 ];
 
@@ -185,6 +178,10 @@ export const RequestFormPage: React.FC = () => {
     '4': '',
     '5': ''
   });
+  const [stageApproverDetails, setStageApproverDetails] = useState<
+    Partial<Record<StageApproverSlotKey, DirectoryEmployeeOption>>
+  >({});
+  const canBypassEligibility = Boolean(currentUser?.canBypassEligibility);
   const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(generateIdempotencyKey);
   const [loadedRequestStatus, setLoadedRequestStatus] = useState<ChangeRequest['status'] | null>(null);
   const [requestType, setRequestType] = useState<string>('');
@@ -246,6 +243,7 @@ export const RequestFormPage: React.FC = () => {
       setRequesterDeptId(deptId);
       setRequesterPicEmail(email);
       setStageApprovers(emptyStageApprovers());
+      setStageApproverDetails({});
       setRows([createEmptyRow()]);
     setDirty(false);
     setBannerError(null);
@@ -262,9 +260,9 @@ export const RequestFormPage: React.FC = () => {
     loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
   );
 
-  // Temporary testing lookup: fetch real employee record for 23790 from configured Employee Directory API
+  // Temporary testing lookup: only runs for authorized non-production developers
   useEffect(() => {
-    if (!ENABLE_TEST_STAGE_APPROVER_23790) {
+    if (!ENABLE_TEST_STAGE_APPROVER_23790 || !canBypassEligibility) {
       setResolvedTestApprover(null);
       setTestApproverStatus('idle');
       return;
@@ -288,7 +286,7 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canBypassEligibility]);
 
   // Department-scoped approver options (Stages 1 & 2 refresh when requesterDeptId changes)
   useEffect(() => {
@@ -297,10 +295,18 @@ export const RequestFormPage: React.FC = () => {
     const effectiveDeptId = requesterDeptId || currentUser?.departmentId?.trim() || '';
     const emptyList = Promise.resolve({ adapter: '', employees: [] as DirectoryEmployeeOption[] });
 
-    Promise.all([
-      effectiveDeptId ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId }) : emptyList,
-      effectiveDeptId ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId }) : emptyList
-    ])
+    const s1Req = canBypassEligibility
+      ? getCachedEmployees({ includeAll: true })
+      : effectiveDeptId
+      ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId })
+      : emptyList;
+    const s2Req = canBypassEligibility
+      ? getCachedEmployees({ includeAll: true })
+      : effectiveDeptId
+      ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId })
+      : emptyList;
+
+    Promise.all([s1Req, s2Req])
       .then(([s1, s2]) => {
         if (active) {
           setStageEmployees((prev) => ({
@@ -326,19 +332,28 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [requesterDeptId, currentUser?.departmentId]);
+  }, [requesterDeptId, currentUser?.departmentId, canBypassEligibility]);
 
   // Department-independent GPS approver options (Stages 3A, 3B, 4, and 5 load once)
   useEffect(() => {
     let active = true;
     setLoadingGlobalEmployees(true);
 
-    Promise.all([
-      getCachedEmployees({ stage: 3, role: 'TL' }),
-      getCachedEmployees({ stage: 3, role: 'GL' }),
-      getCachedEmployees({ stage: 4 }),
-      getCachedEmployees({ stage: 5 })
-    ])
+    const requests = canBypassEligibility
+      ? [
+          getCachedEmployees({ includeAll: true }),
+          getCachedEmployees({ includeAll: true }),
+          getCachedEmployees({ includeAll: true }),
+          getCachedEmployees({ includeAll: true })
+        ]
+      : [
+          getCachedEmployees({ stage: 3, role: 'TL' }),
+          getCachedEmployees({ stage: 3, role: 'GL' }),
+          getCachedEmployees({ stage: 4 }),
+          getCachedEmployees({ stage: 5 })
+        ];
+
+    Promise.all(requests)
       .then(([s3Tl, s3Gl, s4, s5]) => {
         if (active) {
           setStageEmployees((prev) => ({
@@ -368,7 +383,7 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canBypassEligibility]);
 
   const effectiveStageEmployees = useMemo<
     Record<StageApproverSlotKey, DirectoryEmployeeOption[]>
@@ -1029,18 +1044,16 @@ export const RequestFormPage: React.FC = () => {
             </div>
 
             {selectedDept ? (
-              <div className="p-4 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-3.5">
+              <div className="p-3 sm:p-3.5 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold flex items-center gap-1.5 text-[#0f2b5c]">
                     <GitBranch className="w-4 h-4 text-[#0d9488]" />
                     Sequential Approval Chain for {selectedDept.name}
                   </div>
-                  <span className="text-[11px] text-slate-600">
-                    Search by Employee Name or ID (Stage 1 required; both Stage 3A GPS TL and Stage 3B GPS GL must approve before Stage 4).
-                  </span>
                 </div>
                 {import.meta.env.DEV &&
                   ENABLE_TEST_STAGE_APPROVER_23790 &&
+                  canBypassEligibility &&
                   (testApproverStatus === 'not_found' || testApproverStatus === 'error') && (
                     <div
                       role="status"
@@ -1056,89 +1069,93 @@ export const RequestFormPage: React.FC = () => {
                       </span>
                     </div>
                   )}
-                <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 lg:flex lg:flex-nowrap lg:overflow-x-auto lg:gap-2.5 lg:pb-1.5 items-stretch">
-                  {APPROVAL_STAGE_CARDS.map((item) => {
-                    const errMsg = fieldErrors[`stageApprovers.${item.key}`];
-                    const optionsForStage = effectiveStageEmployees[item.key];
-                    const selectedCode = stageApprovers[item.key];
-                    const selectedOption = selectedCode.trim()
-                      ? optionsForStage.find(
-                          (emp) =>
-                            normalizeEmployeeIdForMatch(emp.employeeCode) ===
-                            normalizeEmployeeIdForMatch(selectedCode)
-                        )
-                      : undefined;
-                    return (
-                      <li
-                        key={item.key}
-                        className={`h-full min-w-0 lg:flex-1 lg:min-w-[180px] bg-white rounded-xl border border-blue-200/90 border-t-2 p-3 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-2 ${
-                          errMsg ? 'border-red-300 border-t-red-500' : 'border-t-[#185fa8]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-1.5 min-h-[2.45rem]">
-                          <div className="text-[11px] font-bold leading-snug text-[#0b1f44]">
+                <div className="overflow-x-auto pb-0.5">
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 items-stretch min-w-0 lg:min-w-[920px]">
+                    {APPROVAL_STAGE_CARDS.map((item) => {
+                      const errMsg = fieldErrors[`stageApprovers.${item.key}`];
+                      const optionsForStage = effectiveStageEmployees[item.key];
+                      const selectedCode = stageApprovers[item.key];
+                      const selectedOption = selectedCode.trim()
+                        ? stageApproverDetails[item.key] ??
+                          optionsForStage.find(
+                            (emp) =>
+                              normalizeEmployeeIdForMatch(emp.employeeCode) ===
+                              normalizeEmployeeIdForMatch(selectedCode)
+                          )
+                        : undefined;
+                      return (
+                        <li
+                          key={item.key}
+                          className={`h-full min-w-0 bg-white rounded-xl border border-blue-200/90 border-t-2 p-2.5 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-1.5 ${
+                            errMsg ? 'border-red-300 border-t-red-500' : 'border-t-[#185fa8]'
+                          }`}
+                        >
+                          <div className="min-h-[2.3rem] text-[11px] font-bold leading-tight text-[#0b1f44]">
                             <span className="text-[#185fa8] block">{item.stageLabel}</span>
                             <span>{item.roleTitle}</span>
-                            {item.required && (
-                              <span className="text-red-600 font-bold ml-0.5">*</span>
-                            )}
                           </div>
-                          {item.badgeText && (
-                            <span
-                              className={`shrink-0 text-[9.5px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
-                                item.required || item.isFinal
-                                  ? 'bg-blue-50 text-[#185fa8] border-blue-200'
-                                  : 'bg-slate-50 text-slate-600 border-slate-200'
-                              }`}
-                            >
-                              {item.badgeText}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-auto space-y-1">
-                          <EmployeeApproverCombobox
-                            id={item.id}
-                            ariaLabel={item.ariaLabel}
-                            value={selectedCode}
-                            employees={optionsForStage}
-                            loadingEmployees={loadingEmployees}
-                            disabled={isReadOnlyLocked}
-                            allowClear={!item.required}
-                            hasError={Boolean(errMsg)}
-                            placeholder={item.placeholder}
-                            onSelect={(code) => {
-                              setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
-                              setDirty(true);
-                              if (
-                                fieldErrors[`stageApprovers.${item.key}`] ||
-                                ((item.key === '3_TL' || item.key === '3_GL') &&
-                                  (fieldErrors['stageApprovers.3_TL'] ||
-                                    fieldErrors['stageApprovers.3_GL']))
-                              ) {
-                                setFieldErrors((prev) => {
-                                  const next = { ...prev };
-                                  delete next[`stageApprovers.${item.key}`];
-                                  if (item.key === '3_TL' || item.key === '3_GL') {
-                                    delete next['stageApprovers.3_TL'];
-                                    delete next['stageApprovers.3_GL'];
+                          <div className="mt-auto space-y-1">
+                            <EmployeeApproverCombobox
+                              id={item.id}
+                              ariaLabel={item.ariaLabel}
+                              value={selectedCode}
+                              employees={optionsForStage}
+                              loadingEmployees={loadingEmployees}
+                              disabled={isReadOnlyLocked}
+                              allowClear={!item.required}
+                              hasError={Boolean(errMsg)}
+                              placeholder={item.placeholder}
+                              onSelect={(code) => {
+                                setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
+                                if (!code) {
+                                  setStageApproverDetails((prev) => {
+                                    const next = { ...prev };
+                                    delete next[item.key];
+                                    return next;
+                                  });
+                                }
+                                setDirty(true);
+                                if (
+                                  fieldErrors[`stageApprovers.${item.key}`] ||
+                                  ((item.key === '3_TL' || item.key === '3_GL') &&
+                                    (fieldErrors['stageApprovers.3_TL'] ||
+                                      fieldErrors['stageApprovers.3_GL']))
+                                ) {
+                                  setFieldErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[`stageApprovers.${item.key}`];
+                                    if (item.key === '3_TL' || item.key === '3_GL') {
+                                      delete next['stageApprovers.3_TL'];
+                                      delete next['stageApprovers.3_GL'];
+                                    }
+                                    return next;
+                                  });
+                                }
+                              }}
+                              onSelectEmployee={(emp) => {
+                                setStageApproverDetails((prev) => {
+                                  if (!emp) {
+                                    const next = { ...prev };
+                                    delete next[item.key];
+                                    return next;
                                   }
-                                  return next;
+                                  return { ...prev, [item.key]: emp };
                                 });
-                              }
-                            }}
-                          />
-                          <div
-                            className="min-h-[0.95rem] text-[10px] text-slate-500 truncate"
-                            title={selectedOption?.email ?? ''}
-                          >
-                            {selectedOption?.email ?? ''}
+                              }}
+                            />
+                            <div
+                              className="min-h-[0.9rem] text-[10px] text-slate-500 truncate"
+                              title={selectedOption?.email ?? ''}
+                            >
+                              {selectedOption?.email ?? ''}
+                            </div>
+                            {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                           </div>
-                          {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
               </div>
             ) : (
               (mappingUnavailableError || fieldErrors['approvalMapping']) && (

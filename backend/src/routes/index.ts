@@ -1,5 +1,6 @@
 import { NextFunction, Response, Router } from 'express';
 import { AuthController } from '../controllers/authController';
+import { DevToolsController } from '../controllers/devToolsController';
 import { RequestController } from '../controllers/requestController';
 import { SupportController } from '../controllers/supportController';
 import { WorkflowController } from '../controllers/workflowController';
@@ -9,6 +10,7 @@ import { AuthRateLimitConfig, createAuthRateLimitMiddleware } from '../middlewar
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
+import { canAccessDevTools } from '../services/developerAccess';
 import { RequestService } from '../services/requestService';
 import { WorkflowService } from '../services/workflowService';
 import { AppError } from '../utils/errors';
@@ -20,6 +22,19 @@ function requireAdmin(req: AuthenticatedRequest, _res: Response, next: NextFunct
         403,
         'Forbidden: Development/Admin Setup modifications require ADMIN role.',
         'ADMIN_REQUIRED'
+      )
+    );
+  }
+  return next();
+}
+
+function requireDeveloper(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+  if (!req.currentUser || !canAccessDevTools(req.currentUser)) {
+    return next(
+      new AppError(
+        403,
+        'Forbidden: Developer Testing Tools are restricted to authorized non-production developers.',
+        'DEVELOPER_ACCESS_REQUIRED'
       )
     );
   }
@@ -40,6 +55,7 @@ export function createApiRouter(
   const adminService = new AdminSetupService(repo, integrations);
 
   const authController = new AuthController(integrations, repo);
+  const devToolsController = new DevToolsController(repo, integrations, auditService);
   const requestController = new RequestController(requestService);
   const workflowController = new WorkflowController(workflowService);
   const supportController = new SupportController(integrations, auditService, adminService, repo);
@@ -134,6 +150,21 @@ export function createApiRouter(
   // Admin Setup (strictly restricted to ADMIN role on server)
   router.get('/admin/setup', requireAuth, requireAdmin, supportController.getAdminSetup);
   router.put('/admin/mappings/:departmentId', requireAuth, requireAdmin, supportController.updateMapping);
+
+  // Non-Production Developer Testing Tools (strictly blocked in production & for ordinary users)
+  router.get('/dev-tools/overview', requireAuth, requireDeveloper, devToolsController.getOverview);
+  router.post(
+    '/dev-tools/notifications/:id/retry',
+    requireAuth,
+    requireDeveloper,
+    devToolsController.retryNotification
+  );
+  router.post(
+    '/dev-tools/test-email',
+    requireAuth,
+    requireDeveloper,
+    devToolsController.sendTestEmail
+  );
 
   return router;
 }

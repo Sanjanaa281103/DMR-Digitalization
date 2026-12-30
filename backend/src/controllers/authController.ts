@@ -5,6 +5,10 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { formatDesignationDisplay } from '../services/designationHierarchy';
 import {
+  canAccessDevTools,
+  canBypassApproverEligibility
+} from '../services/developerAccess';
+import {
   canUserCreateRequests,
   isGpsPrivilegedUser,
   isUserAuthorizedApprover
@@ -103,7 +107,9 @@ export class AuthController {
           roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
           isApprover,
           canCreateRequest: canUserCreateRequests(result.user),
-          isGpsUser: isGpsPrivilegedUser(result.user)
+          isGpsUser: isGpsPrivilegedUser(result.user),
+          isDeveloper: canAccessDevTools(result.user),
+          canBypassEligibility: canBypassApproverEligibility(result.user)
         }
       });
     } catch (err) {
@@ -137,7 +143,9 @@ export class AuthController {
           roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
           isApprover,
           canCreateRequest: canUserCreateRequests(result.user),
-          isGpsUser: isGpsPrivilegedUser(result.user)
+          isGpsUser: isGpsPrivilegedUser(result.user),
+          isDeveloper: canAccessDevTools(result.user),
+          canBypassEligibility: canBypassApproverEligibility(result.user)
         }
       });
     } catch (err) {
@@ -206,7 +214,9 @@ export class AuthController {
           roleTitleDisplay: formatDesignationDisplay(user.roleTitle),
           isApprover,
           canCreateRequest: canUserCreateRequests(user),
-          isGpsUser: isGpsPrivilegedUser(user)
+          isGpsUser: isGpsPrivilegedUser(user),
+          isDeveloper: canAccessDevTools(user),
+          canBypassEligibility: canBypassApproverEligibility(user)
         }
       });
     } catch (err) {

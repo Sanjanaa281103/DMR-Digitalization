@@ -5,6 +5,7 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { IDataRepository } from '../repositories/types';
 import { AdminSetupService } from '../services/adminSetupService';
 import { AuditService } from '../services/auditService';
+import { canBypassApproverEligibility } from '../services/developerAccess';
 import { canUserCreateRequests, canUserViewRequest } from '../services/requestService';
 import {
   ApprovalStageNumber,
@@ -34,8 +35,12 @@ export class SupportController {
       const rawStage = typeof req.query.stage === 'string' ? req.query.stage.trim() : '';
       const rawDeptParam =
         typeof req.query.requesterDeptId === 'string' ? req.query.requesterDeptId.trim() : '';
+      const includeAllRequested =
+        typeof req.query.includeAll === 'string' && req.query.includeAll.trim().toLowerCase() === 'true';
+      const actor = (req as AuthenticatedRequest).currentUser;
 
-      if (!rawStage) {
+      // Only non-production authorized developers may bypass stage eligibility filtering in search
+      if (!rawStage || (includeAllRequested && canBypassApproverEligibility(actor))) {
         const employees = await this.integrations.directory.searchEmployees(q);
         res.json({
           adapter: this.integrations.directory.adapterName,

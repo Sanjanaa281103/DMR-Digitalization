@@ -46,6 +46,9 @@ const envSchema = z
     SMTP_OAUTH_REFRESH_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_TOKEN: z.string().optional(),
     SMTP_OAUTH_ACCESS_URL: z.string().optional(),
+    // Non-production developer testing access (comma-separated employee IDs; NEVER active in production)
+    DEVELOPER_EMPLOYEE_CODES: z.string().default(''),
+    // Safe Single-Recipient SMTP Testing (MUST stay false in production; blocked when NODE_ENV=production)
     SMTP_TEST_MODE: z.string().optional(),
     SMTP_TEST_RECIPIENT: z.string().optional()
   });

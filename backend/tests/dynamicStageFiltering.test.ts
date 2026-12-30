@@ -650,20 +650,21 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     );
     const helper = await import('../../frontend/src/utils/testStageApprover');
 
-    // All 6 stage cards appear in exact order with Stage 3A & Stage 3B separated
+    // All 6 stage cards appear in exact order with Stage 3A & Stage 3B separated, no badges/helper clutter, "Enter name" placeholder
     const expectedHeadings = [
       "stageLabel: 'Stage 1'",
-      "roleTitle: 'User Manager Approval'",
+      "roleTitle: 'User Manager'",
+      "placeholder: 'Enter name'",
       "stageLabel: 'Stage 2'",
-      "roleTitle: 'User HOD Approval'",
+      "roleTitle: 'User HOD'",
       "stageLabel: 'Stage 3A'",
-      "roleTitle: 'GPS TL Approval'",
+      "roleTitle: 'GPS TL'",
       "stageLabel: 'Stage 3B'",
-      "roleTitle: 'GPS GL Approval'",
+      "roleTitle: 'GPS GL'",
       "stageLabel: 'Stage 4'",
-      "roleTitle: 'GPS Deputy Manager (DM) Approval'",
+      "roleTitle: 'GPS Deputy Manager (DM)'",
       "stageLabel: 'Stage 5'",
-      "roleTitle: 'GPS Manager/HOD Approval'"
+      "roleTitle: 'GPS Manager/HOD'"
     ];
     let lastPos = -1;
     for (const marker of expectedHeadings) {
@@ -671,6 +672,10 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       expect(pos, `Missing or out-of-order UI card marker: ${marker}`).toBeGreaterThan(lastPos);
       lastPos = pos;
     }
+    expect(formSrc).not.toContain('Search by Employee Name or ID');
+    expect(formSrc).not.toContain("badgeText: 'Required'");
+    expect(formSrc).not.toContain("badgeText: 'Dual'");
+    expect(formSrc).not.toContain("badgeText: 'Final'");
 
     // All 6 dropdown lists pass through withResolvedTestStageApprover
     expect(formSrc).toContain("'1': withResolvedTestStageApprover(stageEmployees['1'], resolvedTestApprover)");

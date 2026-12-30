@@ -15,6 +15,7 @@ interface EmployeeApproverComboboxProps {
   allowClear?: boolean;
   placeholder?: string;
   onSelect: (employeeCode: string) => void;
+  onSelectEmployee?: (employee: DirectoryEmployeeOption | null) => void;
 }
 
 const MAX_RENDERED_OPTIONS = 100;
@@ -41,8 +42,9 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   hasError = false,
   disabled = false,
   allowClear = true,
-  placeholder = 'Search by name or employee ID...',
-  onSelect
+  placeholder = 'Enter name',
+  onSelect,
+  onSelectEmployee
 }) => {
   const selectedEmployee = useMemo(() => {
     const rawValue = value.trim().toUpperCase();
@@ -55,7 +57,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
 
   const formatDisplay = useCallback(
     (emp?: DirectoryEmployeeOption, fallbackCode?: string) =>
-      emp ? `${emp.displayName} (${emp.employeeCode})` : fallbackCode || '',
+      emp ? emp.displayName : fallbackCode || '',
     []
   );
 
@@ -172,12 +174,14 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
 
   const handleSelectOption = (emp: DirectoryEmployeeOption) => {
     onSelect(emp.employeeCode);
+    onSelectEmployee?.(emp);
     setQuery(formatDisplay(emp));
     setOpen(false);
   };
 
   const handleClear = () => {
     onSelect('');
+    onSelectEmployee?.(null);
     setQuery('');
     setOpen(false);
   };
@@ -269,9 +273,6 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
                     {emp.designationDisplay ?? formatDesignationDisplay(emp.designation)} &bull;{' '}
                     {emp.departmentName || emp.departmentCode}
                   </div>
-                  {emp.email && (
-                    <div className="text-[10.5px] text-slate-500 truncate mt-0.5">{emp.email}</div>
-                  )}
                 </button>
               </li>
             );
@@ -290,7 +291,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   return (
     <div ref={containerRef} className="relative">
       <div className="relative flex items-center">
-        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none" />
         <input
           id={id}
           type="text"
@@ -301,6 +302,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
           aria-autocomplete="list"
           aria-controls={open ? listboxId : undefined}
           aria-label={ariaLabel}
+          title={selectedEmployee ? `${selectedEmployee.displayName} (${selectedEmployee.employeeCode})` : undefined}
           value={query}
           onFocus={() => {
             if (disabled) return;
@@ -317,12 +319,13 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
             setOpen(true);
             if (!next.trim()) {
               onSelect('');
+              onSelectEmployee?.(null);
             }
           }}
           placeholder={placeholder}
-          className={`w-full h-9 rounded-lg border pl-8 ${
-            value && allowClear && !disabled ? 'pr-12' : 'pr-7'
-          } text-xs sm:text-[13px] text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#1565a8]/20 focus:border-[#1565a8] hover:border-slate-400 disabled:bg-slate-100 disabled:cursor-not-allowed ${
+          className={`w-full h-9 rounded-lg border pl-7 ${
+            value && allowClear && !disabled ? 'pr-10' : 'pr-6'
+          } text-xs text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#1565a8]/20 focus:border-[#1565a8] hover:border-slate-400 disabled:bg-slate-100 disabled:cursor-not-allowed ${
             hasError ? 'border-red-500 bg-red-50' : 'border-slate-300 bg-white'
           }`}
         />
@@ -332,7 +335,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
             tabIndex={-1}
             onClick={handleClear}
             aria-label={`Clear ${ariaLabel}`}
-            className="absolute right-6 text-slate-400 hover:text-slate-700 p-0.5"
+            className="absolute right-5 text-slate-400 hover:text-slate-700 p-0.5"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -352,7 +355,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
             });
           }}
           aria-label={`Toggle ${ariaLabel} list`}
-          className="absolute right-1.5 text-slate-400 hover:text-navy-800 disabled:opacity-50"
+          className="absolute right-1 text-slate-400 hover:text-navy-800 disabled:opacity-50"
         >
           <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>

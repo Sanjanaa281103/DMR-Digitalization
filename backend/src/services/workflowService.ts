@@ -15,6 +15,7 @@ import {
 } from '../validators/requestSchemas';
 import { AuditService } from './auditService';
 import { ChangeNoService } from './changeNoService';
+import { canBypassApproverEligibility } from './developerAccess';
 import {
   ApprovalStageNumber,
   assertUserEligibleForStage,
@@ -205,13 +206,37 @@ export class WorkflowService {
             { nextApproverEmployeeCode: 'Select a valid active employee for the next stage.' }
           );
         }
-        await assertUserEligibleForStage({
-          user: nextStagePreAssignUser,
-          stageNumber: nextStageNum as ApprovalStageNumber,
-          integrations: this.integrations,
-          requesterDepartment: null,
-          fieldName: 'nextApproverEmployeeCode'
-        });
+        try {
+          await assertUserEligibleForStage({
+            user: nextStagePreAssignUser,
+            stageNumber: nextStageNum as ApprovalStageNumber,
+            integrations: this.integrations,
+            requesterDepartment: null,
+            fieldName: 'nextApproverEmployeeCode'
+          });
+        } catch (err) {
+          if (
+            canBypassApproverEligibility(actor) &&
+            err instanceof AppError &&
+            err.code === 'INELIGIBLE_STAGE_APPROVER'
+          ) {
+            await this.auditService.record({
+              requestId: request.id,
+              changeNo: request.changeNo,
+              actor,
+              action: 'ELIGIBILITY_OVERRIDE_FOR_TESTING',
+              summary: `Authorized developer testing override on Stage ${nextStageNum} pre-assignment by ${actor.displayName} (${actor.employeeCode}): ${nextStagePreAssignUser.displayName} (${nextStagePreAssignUser.employeeCode}, ${nextStagePreAssignUser.roleTitle}).`,
+              metadata: {
+                reason: 'Authorized non-production developer testing override',
+                stageNumber: nextStageNum,
+                employeeCode: nextStagePreAssignUser.employeeCode,
+                originalError: err.message
+              }
+            });
+          } else {
+            throw err;
+          }
+        }
       }
 
       const partialUpdated = await this.repo.recordPartialStageApproval({
@@ -320,21 +345,48 @@ export class WorkflowService {
             );
           }
 
+          const checkStage3 = async (
+            user: UserWithDepartment,
+            stage3Role: 'TL' | 'GL',
+            fieldName: string
+          ) => {
+            try {
+              await assertUserEligibleForStage({
+                user,
+                stageNumber: 3,
+                stage3Role,
+                integrations: this.integrations,
+                fieldName
+              });
+            } catch (err) {
+              if (
+                canBypassApproverEligibility(actor) &&
+                err instanceof AppError &&
+                err.code === 'INELIGIBLE_STAGE_APPROVER'
+              ) {
+                await this.auditService.record({
+                  requestId: request.id,
+                  changeNo: request.changeNo,
+                  actor,
+                  action: 'ELIGIBILITY_OVERRIDE_FOR_TESTING',
+                  summary: `Authorized developer testing override on Stage 3 (${stage3Role}) selection by ${actor.displayName} (${actor.employeeCode}): ${user.displayName} (${user.employeeCode}, ${user.roleTitle}).`,
+                  metadata: {
+                    reason: 'Authorized non-production developer testing override',
+                    stageNumber: 3,
+                    stage3Role,
+                    employeeCode: user.employeeCode,
+                    originalError: err.message
+                  }
+                });
+                return;
+              }
+              throw err;
+            }
+          };
+
           await Promise.all([
-            assertUserEligibleForStage({
-              user: tlUser,
-              stageNumber: 3,
-              stage3Role: 'TL',
-              integrations: this.integrations,
-              fieldName: 'nextGpsTlEmployeeCode'
-            }),
-            assertUserEligibleForStage({
-              user: glUser,
-              stageNumber: 3,
-              stage3Role: 'GL',
-              integrations: this.integrations,
-              fieldName: 'nextGpsGlEmployeeCode'
-            })
+            checkStage3(tlUser, 'TL', 'nextGpsTlEmployeeCode'),
+            checkStage3(glUser, 'GL', 'nextGpsGlEmployeeCode')
           ]);
 
           selectedNextUsers = [tlUser, glUser];
@@ -357,13 +409,37 @@ export class WorkflowService {
           nextStageNumber <= 2 && request.requesterDeptId
             ? await this.integrations.directory.getDepartmentById(request.requesterDeptId)
             : null;
-        await assertUserEligibleForStage({
-          user: selectedNextUser,
-          stageNumber: nextStageNumber as ApprovalStageNumber,
-          integrations: this.integrations,
-          requesterDepartment: requesterDept,
-          fieldName: 'nextApproverEmployeeCode'
-        });
+        try {
+          await assertUserEligibleForStage({
+            user: selectedNextUser,
+            stageNumber: nextStageNumber as ApprovalStageNumber,
+            integrations: this.integrations,
+            requesterDepartment: requesterDept,
+            fieldName: 'nextApproverEmployeeCode'
+          });
+        } catch (err) {
+          if (
+            canBypassApproverEligibility(actor) &&
+            err instanceof AppError &&
+            err.code === 'INELIGIBLE_STAGE_APPROVER'
+          ) {
+            await this.auditService.record({
+              requestId: request.id,
+              changeNo: request.changeNo,
+              actor,
+              action: 'ELIGIBILITY_OVERRIDE_FOR_TESTING',
+              summary: `Authorized developer testing override on Stage ${nextStageNumber} selection by ${actor.displayName} (${actor.employeeCode}): ${selectedNextUser.displayName} (${selectedNextUser.employeeCode}, ${selectedNextUser.roleTitle}).`,
+              metadata: {
+                reason: 'Authorized non-production developer testing override',
+                stageNumber: nextStageNumber,
+                employeeCode: selectedNextUser.employeeCode,
+                originalError: err.message
+              }
+            });
+          } else {
+            throw err;
+          }
+        }
         selectedNextUsers = [selectedNextUser];
         nextStagePolicy = 'ANY_ONE';
       }
