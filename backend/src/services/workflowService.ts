@@ -587,7 +587,7 @@ export class WorkflowService {
               '',
               'Please open the application using the link below to view the latest status.',
               '',
-              `Open DMR Digitalization: ${linkInfo.url}`,
+              `DMR Sheet: ${linkInfo.url}`,
               '',
               'Thank you,',
               'IS DIGITALISATION'
@@ -676,7 +676,7 @@ export class WorkflowService {
             '',
             'Please open the application using the link below to view the completed request.',
             '',
-            `Open DMR Digitalization: ${linkInfo.url}`,
+            `DMR Sheet: ${linkInfo.url}`,
             '',
             'Thank you,',
             'IS DIGITALISATION'
@@ -824,7 +824,7 @@ export class WorkflowService {
             '',
             'Please open the application using the link below to view the details.',
             '',
-            `Open DMR Digitalization: ${linkInfo.url}`,
+            `DMR Sheet: ${linkInfo.url}`,
             '',
             'Thank you,',
             'IS DIGITALISATION'

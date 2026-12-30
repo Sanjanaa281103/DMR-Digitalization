@@ -220,7 +220,7 @@ export class DevToolsController {
           `Triggered By: ${actor.displayName} (${actor.employeeCode})`,
           `Reference: ${changeNo}`,
           '',
-          `Open DMR Digitalization: ${linkInfo.url}`
+          `DMR Sheet: ${linkInfo.url}`
         ].join('\n')
       });
 

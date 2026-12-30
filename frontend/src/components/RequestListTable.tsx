@@ -15,11 +15,11 @@ export const SHARED_REQUEST_TABLE_CLASS =
  * identically on the dashboard (trailing action columns both total 20%).
  */
 export const SHARED_REQUEST_TABLE_COLS = {
-  changeNo: 'w-[15.5%]',
-  requestType: 'w-[10.5%]',
-  department: 'w-[12.5%]',
+  changeNo: 'w-[17%]',
+  requestType: 'w-[10%]',
+  department: 'w-[18.5%]',
   items: 'w-[5.5%]',
-  status: 'w-[21.5%]',
+  status: 'w-[14.5%]',
   date: 'w-[14.5%]',
   approvalActions: 'w-[20%]',
   listActions: 'w-[8.5%]',
@@ -215,6 +215,7 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
                       status={req.status}
                       currentStage={req.currentStage}
                       approvalStages={req.approvalStages}
+                      showLabel={false}
                     />
                   </div>
                 </td>

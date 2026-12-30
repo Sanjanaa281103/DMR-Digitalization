@@ -122,6 +122,7 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                       status={req.status}
                       currentStage={req.currentStage}
                       approvalStages={req.approvalStages}
+                      showLabel={false}
                     />
                   </div>
                 </td>

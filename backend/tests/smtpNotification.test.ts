@@ -456,8 +456,10 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
         const expectedPart = mail.text.includes(encodeURIComponent(`/requests/${submitted.id}`))
           ? 'MOCK-GPS-001'
           : 'MOCK-GPS-002';
-        expect(mail.text).toContain('2. Change Point Information');
-        expect(mail.html).toContain('2. Change Point Information');
+        expect(mail.text).toContain('Change Point Information');
+        expect(mail.text).not.toContain('2. Change Point Information');
+        expect(mail.html).toContain('Change Point Information');
+        expect(mail.html).not.toContain('2. Change Point Information');
         expect(mail.text).toContain(`Thank you,\n${requester.displayName}`);
         expect(mail.text).not.toContain('IS DIGITALISATION');
         expect(mail.text).toContain(expectedPart);
@@ -471,7 +473,7 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       expect(mail.text).not.toContain('Current Stage:');
       expect(mail.text).not.toContain('Completed Stage:');
       expect(mail.text).not.toContain('Rejected At:');
-      expect(mail.html).toContain('Open DMR Digitalization</a>');
+      expect(mail.html).toContain('DMR Sheet</a>');
     }
 
     // Verify submission confirmation matches requested clean wording without Requestor/Current Stage/Type rows
@@ -1326,8 +1328,9 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(stage1Mail.html).not.toContain(`Thank you,<br />${stage1Approver.displayName}`);
 
     // Section heading and exact 6 table headers
-    const headingCount = (stage1Mail.html.match(/2\. Change Point Information/g) ?? []).length;
+    const headingCount = (stage1Mail.html.match(/Change Point Information/g) ?? []).length;
     expect(headingCount).toBe(1);
+    expect(stage1Mail.html).not.toContain('2. Change Point Information');
     expect(stage1Mail.html).toContain('>Sl. No.<');
     expect(stage1Mail.html).toContain('>GPS Part Number<');
     expect(stage1Mail.html).toContain('>Item Description &amp; Specification<');

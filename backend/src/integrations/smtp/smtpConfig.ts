@@ -158,7 +158,7 @@ export function buildSmtpConfig(source: SmtpEnvSource = env): ValidatedSmtpConfi
   }
 
   const fromName =
-    String(source.SMTP_FROM_NAME ?? '').trim() || 'DMR1213 GPS Change Management';
+    String(source.SMTP_FROM_NAME ?? '').trim() || 'Data Modification Request';
 
   const rawAuthMethod = String(source.SMTP_AUTH_METHOD ?? '')
     .trim()

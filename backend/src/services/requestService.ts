@@ -1631,7 +1631,7 @@ export class RequestService {
               '',
               'Please open the application using the link below to view the request status.',
               '',
-              `Open DMR Digitalization: ${linkInfo.url}`,
+              `DMR Sheet: ${linkInfo.url}`,
               '',
               'Thank you,',
               'IS DIGITALISATION'

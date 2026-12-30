@@ -521,7 +521,8 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     for (const msg of sentMessages) {
       expect(msg.to).toBe(AUTHORIZED_TEST_RECIPIENT);
       if (msg.subject.includes('DMR Approval Required')) {
-        expect(msg.text).toContain('2. Change Point Information');
+        expect(msg.text).toContain('Change Point Information');
+        expect(msg.text).not.toContain('2. Change Point Information');
         expect(msg.text).toContain('Thank you,\nRAVI REQUESTER');
       } else {
         expect(msg.text).toContain('IS DIGITALISATION');

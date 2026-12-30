@@ -239,7 +239,8 @@ export const ApprovalProgressTracker: React.FC<{
   status: RequestStatus;
   currentStage?: number;
   approvalStages?: ApprovalStage[];
-}> = ({ status, currentStage = 0, approvalStages }) => {
+  showLabel?: boolean;
+}> = ({ status, currentStage = 0, approvalStages, showLabel = true }) => {
   const dots = resolveSixStepDots(status, currentStage, approvalStages);
   const stageDots = dots.slice(1);
   const rejectedStage = stageDots.find((d) => d.visual === 'rejected');
@@ -307,13 +308,13 @@ export const ApprovalProgressTracker: React.FC<{
         })}
       </div>
 
-      {status === 'FINAL_APPROVED' && (
+      {showLabel && status === 'FINAL_APPROVED' && (
         <span className="inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap shrink-0">
           Approved
         </span>
       )}
 
-      {(status === 'REJECTED' || status === 'RETURNED_FOR_CORRECTION') && (
+      {showLabel && (status === 'REJECTED' || status === 'RETURNED_FOR_CORRECTION') && (
         <span
           title={
             rejectedStage
@@ -328,7 +329,7 @@ export const ApprovalProgressTracker: React.FC<{
         </span>
       )}
 
-      {status === 'IN_APPROVAL' && (
+      {showLabel && status === 'IN_APPROVAL' && (
         <span
           title={currentDot ? `Stage ${currentDot.stageNumber}: ${currentDot.statusLabel}` : groupSummary}
           className={`inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none border whitespace-nowrap shrink-0 ${
@@ -348,7 +349,8 @@ export const RequestStatusBadge: React.FC<{
   status: RequestStatus;
   currentStage?: number;
   approvalStages?: ApprovalStage[];
-}> = ({ status, currentStage, approvalStages }) => {
+  showLabel?: boolean;
+}> = ({ status, currentStage, approvalStages, showLabel = true }) => {
   if (
     status === 'IN_APPROVAL' ||
     status === 'FINAL_APPROVED' ||
@@ -360,6 +362,7 @@ export const RequestStatusBadge: React.FC<{
         status={status}
         currentStage={currentStage}
         approvalStages={approvalStages}
+        showLabel={showLabel}
       />
     );
   }

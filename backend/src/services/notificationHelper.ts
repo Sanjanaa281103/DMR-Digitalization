@@ -7,7 +7,7 @@ import {
   UserWithDepartment
 } from '../types/domain';
 
-export const CHANGE_POINT_SECTION_HEADING = '2. Change Point Information';
+export const CHANGE_POINT_SECTION_HEADING = 'Change Point Information';
 
 export function formatEmailCellValue(value: string | null | undefined): string {
   const trimmed = (value ?? '').trim();
@@ -130,7 +130,7 @@ export async function sendApprovalRequestPreview(
     '',
     ...changePointLines,
     '',
-    `Open DMR Digitalization: ${linkInfo.url}`,
+    `DMR Sheet: ${linkInfo.url}`,
     '',
     'Thank you,',
     requesterFullName
