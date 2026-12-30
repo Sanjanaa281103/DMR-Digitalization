@@ -165,7 +165,7 @@ export const RequestFormPage: React.FC = () => {
   const [testApproverAdapter, setTestApproverAdapter] = useState<string>('');
   const [testApproverStatus, setTestApproverStatus] = useState<
     'idle' | 'loading' | 'found' | 'not_found' | 'error'
-  >(ENABLE_TEST_STAGE_APPROVER_23790 ? 'loading' : 'idle');
+  >('idle');
   const loadingEmployees =
     loadingDeptEmployees || loadingGlobalEmployees || testApproverStatus === 'loading';
   const [stageApprovers, setStageApprovers] = useState<
@@ -182,6 +182,7 @@ export const RequestFormPage: React.FC = () => {
     Partial<Record<StageApproverSlotKey, DirectoryEmployeeOption>>
   >({});
   const canBypassEligibility = Boolean(currentUser?.canBypassEligibility);
+  const devEmployeeCode = currentUser?.employeeCode?.trim() ?? '';
   const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(generateIdempotencyKey);
   const [loadedRequestStatus, setLoadedRequestStatus] = useState<ChangeRequest['status'] | null>(null);
   const [requestType, setRequestType] = useState<string>('');
@@ -260,20 +261,21 @@ export const RequestFormPage: React.FC = () => {
     loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
   );
 
-  // Temporary testing lookup: only runs for authorized non-production developers
+  // Temporary testing lookup: fetches only the logged-in non-production developer's real record
+  // so each stage keeps its normal eligible approvers plus the developer's own entry.
   useEffect(() => {
-    if (!ENABLE_TEST_STAGE_APPROVER_23790 || !canBypassEligibility) {
+    if (!ENABLE_TEST_STAGE_APPROVER_23790 || !canBypassEligibility || !devEmployeeCode) {
       setResolvedTestApprover(null);
       setTestApproverStatus('idle');
       return;
     }
     let active = true;
     setTestApproverStatus('loading');
-    getCachedEmployees({ query: TEST_STAGE_APPROVER_EMPLOYEE_ID })
+    getCachedEmployees({ query: devEmployeeCode })
       .then((res) => {
         if (!active) return;
         setTestApproverAdapter(res.adapter || '');
-        const matched = findRealTestStageApprover(res.employees);
+        const matched = findRealTestStageApprover(res.employees, devEmployeeCode);
         setResolvedTestApprover(matched);
         setTestApproverStatus(matched ? 'found' : 'not_found');
       })
@@ -286,7 +288,7 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [canBypassEligibility]);
+  }, [canBypassEligibility, devEmployeeCode]);
 
   // Department-scoped approver options (Stages 1 & 2 refresh when requesterDeptId changes)
   useEffect(() => {
@@ -295,14 +297,10 @@ export const RequestFormPage: React.FC = () => {
     const effectiveDeptId = requesterDeptId || currentUser?.departmentId?.trim() || '';
     const emptyList = Promise.resolve({ adapter: '', employees: [] as DirectoryEmployeeOption[] });
 
-    const s1Req = canBypassEligibility
-      ? getCachedEmployees({ includeAll: true })
-      : effectiveDeptId
+    const s1Req = effectiveDeptId
       ? getCachedEmployees({ stage: 1, requesterDeptId: effectiveDeptId })
       : emptyList;
-    const s2Req = canBypassEligibility
-      ? getCachedEmployees({ includeAll: true })
-      : effectiveDeptId
+    const s2Req = effectiveDeptId
       ? getCachedEmployees({ stage: 2, requesterDeptId: effectiveDeptId })
       : emptyList;
 
@@ -332,28 +330,19 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [requesterDeptId, currentUser?.departmentId, canBypassEligibility]);
+  }, [requesterDeptId, currentUser?.departmentId]);
 
   // Department-independent GPS approver options (Stages 3A, 3B, 4, and 5 load once)
   useEffect(() => {
     let active = true;
     setLoadingGlobalEmployees(true);
 
-    const requests = canBypassEligibility
-      ? [
-          getCachedEmployees({ includeAll: true }),
-          getCachedEmployees({ includeAll: true }),
-          getCachedEmployees({ includeAll: true }),
-          getCachedEmployees({ includeAll: true })
-        ]
-      : [
-          getCachedEmployees({ stage: 3, role: 'TL' }),
-          getCachedEmployees({ stage: 3, role: 'GL' }),
-          getCachedEmployees({ stage: 4 }),
-          getCachedEmployees({ stage: 5 })
-        ];
-
-    Promise.all(requests)
+    Promise.all([
+      getCachedEmployees({ stage: 3, role: 'TL' }),
+      getCachedEmployees({ stage: 3, role: 'GL' }),
+      getCachedEmployees({ stage: 4 }),
+      getCachedEmployees({ stage: 5 })
+    ])
       .then(([s3Tl, s3Gl, s4, s5]) => {
         if (active) {
           setStageEmployees((prev) => ({
@@ -383,7 +372,7 @@ export const RequestFormPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [canBypassEligibility]);
+  }, []);
 
   const effectiveStageEmployees = useMemo<
     Record<StageApproverSlotKey, DirectoryEmployeeOption[]>
@@ -1062,8 +1051,8 @@ export const RequestFormPage: React.FC = () => {
                       <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
                       <span>
                         {testApproverStatus === 'error'
-                          ? `Unable to look up test employee ${TEST_STAGE_APPROVER_EMPLOYEE_ID} from the configured Employee Directory API. No dummy employee details are shown.`
-                          : `Employee ${TEST_STAGE_APPROVER_EMPLOYEE_ID} was not returned by the configured Employee Directory source${
+                          ? `Unable to look up developer employee ${devEmployeeCode || TEST_STAGE_APPROVER_EMPLOYEE_ID} from the configured Employee Directory API. No dummy employee details are shown.`
+                          : `Employee ${devEmployeeCode || TEST_STAGE_APPROVER_EMPLOYEE_ID} was not returned by the configured Employee Directory source${
                               testApproverAdapter ? ` (${testApproverAdapter})` : ''
                             }. No dummy employee details are shown.`}
                       </span>

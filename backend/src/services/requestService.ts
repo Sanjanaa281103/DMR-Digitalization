@@ -1643,7 +1643,8 @@ export class RequestService {
             stageNumber: 1,
             stageName: WORKFLOW_STAGES[0].stageName,
             approver: deptManagerUser,
-            previousApprovalStatus: `Submitted by ${actor.displayName} at ${nowIso}`
+            previousApprovalStatus: `Submitted by ${actor.displayName} at ${nowIso}`,
+            requesterName: submitted.requesterName?.trim() || actor.displayName
           })
       ]);
 

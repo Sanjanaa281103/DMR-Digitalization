@@ -44,16 +44,22 @@ export function matchesTestStageApproverCode(code: string | null | undefined): b
  * return it. Never fabricates fallback employee details.
  */
 export function findRealTestStageApprover(
-  employees: DirectoryEmployeeOption[]
+  employees: DirectoryEmployeeOption[],
+  targetEmployeeCode?: string
 ): DirectoryEmployeeOption | null {
   if (!ENABLE_TEST_STAGE_APPROVER_23790) {
     return null;
   }
-  const exact = employees.find(
-    (emp) => emp.employeeCode.trim().toUpperCase() === TEST_STAGE_APPROVER_EMPLOYEE_ID
-  );
+  const rawTarget = (targetEmployeeCode ?? TEST_STAGE_APPROVER_EMPLOYEE_ID).trim().toUpperCase();
+  const normTarget = normalizeEmployeeIdForMatch(rawTarget);
+  if (!normTarget) {
+    return null;
+  }
+  const exact = employees.find((emp) => emp.employeeCode.trim().toUpperCase() === rawTarget);
   if (exact) return exact;
-  return employees.find((emp) => matchesTestStageApproverCode(emp.employeeCode)) ?? null;
+  return (
+    employees.find((emp) => normalizeEmployeeIdForMatch(emp.employeeCode) === normTarget) ?? null
+  );
 }
 
 /**

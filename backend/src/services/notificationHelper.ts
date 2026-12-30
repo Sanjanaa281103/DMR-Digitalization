@@ -1,10 +1,18 @@
 import { env } from '../config/env';
 import { IntegrationRegistry } from '../integrations/productionRegistry';
 import {
+  ChangePointItemRecord,
   ChangeRequestRecord,
   NotificationLogRecord,
   UserWithDepartment
 } from '../types/domain';
+
+export const CHANGE_POINT_SECTION_HEADING = '2. Change Point Information';
+
+export function formatEmailCellValue(value: string | null | undefined): string {
+  const trimmed = (value ?? '').trim();
+  return trimmed.length > 0 ? trimmed : '-';
+}
 
 export function buildRequestPreviewUrl(requestId: string): { url: string; label: string } {
   const base = (env.APP_BASE_URL || env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
@@ -39,6 +47,7 @@ export async function dispatchNotificationOnce(
     recipientName: string;
     subject: string;
     messageBody: string;
+    changePointItems?: ChangePointItemRecord[];
   }
 ): Promise<NotificationLogRecord | null> {
   const existing = await integrations.notifications.listLogs({
@@ -72,10 +81,45 @@ export async function sendApprovalRequestPreview(
     stageName: string;
     approver: UserWithDepartment;
     previousApprovalStatus: string;
+    requesterName?: string;
   }
 ): Promise<NotificationLogRecord | null> {
   const { request, stageNumber, approver } = params;
   const linkInfo = buildRequestPreviewUrl(request.id);
+
+  // Dynamically resolve the full name of the employee who originally raised the request
+  let requesterFullName =
+    params.requesterName?.trim() || request.requesterName?.trim() || '';
+  if (!requesterFullName && request.requesterId) {
+    const originalRequester = await integrations.directory
+      .getUserById(request.requesterId)
+      .catch(() => null);
+    requesterFullName = originalRequester?.displayName?.trim() ?? '';
+  }
+  if (!requesterFullName) {
+    requesterFullName = request.requesterEmployeeCode?.trim() || 'Requester';
+  }
+
+  const sortedItems = (request.items ?? [])
+    .slice()
+    .sort((a, b) => a.slNo - b.slNo);
+
+  const changePointLines = [
+    CHANGE_POINT_SECTION_HEADING,
+    ...(sortedItems.length > 0
+      ? sortedItems.map((item, idx) => {
+          const slNo = item.slNo > 0 ? item.slNo : idx + 1;
+          return [
+            `Sl. No.: ${slNo}`,
+            `GPS Part Number: ${formatEmailCellValue(item.gpsPartNumber)}`,
+            `Item Description & Specification: ${formatEmailCellValue(item.itemDescriptionSpec)}`,
+            `Present: ${formatEmailCellValue(item.presentValue)}`,
+            `Proposed: ${formatEmailCellValue(item.proposedValue)}`,
+            `Remarks: ${formatEmailCellValue(item.remarks)}`
+          ].join(' | ');
+        })
+      : ['No Change Point Information rows provided.'])
+  ];
 
   const messageBody = [
     `Hello ${approver.displayName},`,
@@ -84,10 +128,12 @@ export async function sendApprovalRequestPreview(
     '',
     'Please open the application using the link below to review the request and take the appropriate action.',
     '',
+    ...changePointLines,
+    '',
     `Open DMR Digitalization: ${linkInfo.url}`,
     '',
     'Thank you,',
-    'IS DIGITALISATION'
+    requesterFullName
   ].join('\n');
 
   return dispatchNotificationOnce(integrations, {
@@ -98,7 +144,8 @@ export async function sendApprovalRequestPreview(
     recipientEmail: approver.email,
     recipientName: approver.displayName,
     subject: 'DMR Approval Required',
-    messageBody
+    messageBody,
+    changePointItems: sortedItems
   });
 }
 

@@ -1,4 +1,5 @@
-import { WORKFLOW_STAGES } from '../../types/domain';
+import { CHANGE_POINT_SECTION_HEADING, formatEmailCellValue } from '../../services/notificationHelper';
+import { ChangePointItemRecord, WORKFLOW_STAGES } from '../../types/domain';
 import { DispatchNotificationPayload } from '../interfaces';
 
 export function escapeHtml(value: string): string {
@@ -36,6 +37,84 @@ function extractRequestUrl(messageBody: string): string | null {
   return match?.[1] ?? null;
 }
 
+function parseChangePointTextFallback(lines: string[]): ChangePointItemRecord[] {
+  const parsed: ChangePointItemRecord[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith('Sl. No.:')) continue;
+    const parts = line.split(' | ');
+    const extractField = (prefix: string): string => {
+      const found = parts.find((p) => p.startsWith(prefix));
+      return found ? found.slice(prefix.length).trim() : '-';
+    };
+    const slNoNum = Number.parseInt(extractField('Sl. No.:'), 10);
+    parsed.push({
+      id: `fallback-${i}`,
+      requestId: '',
+      slNo: Number.isFinite(slNoNum) && slNoNum > 0 ? slNoNum : parsed.length + 1,
+      gpsPartNumber: extractField('GPS Part Number:'),
+      itemDescriptionSpec: extractField('Item Description & Specification:'),
+      presentValue: extractField('Present:'),
+      proposedValue: extractField('Proposed:'),
+      remarks: extractField('Remarks:')
+    });
+  }
+  return parsed;
+}
+
+function renderChangePointInformationHtml(items: ChangePointItemRecord[]): string {
+  const sorted = items.slice().sort((a, b) => a.slNo - b.slNo);
+  const cellStyle =
+    'padding:7px 8px;border:1px solid #cbd5e1;vertical-align:top;word-wrap:break-word;overflow-wrap:break-word;color:#1e293b;';
+  const headerCellStyle =
+    'padding:8px;border:1px solid #cbd5e1;background-color:#f1f5f9;font-weight:700;color:#0f3554;vertical-align:middle;';
+
+  const bodyRowsHtml =
+    sorted.length > 0
+      ? sorted
+          .map((item, idx) => {
+            const slNo = item.slNo > 0 ? String(item.slNo) : String(idx + 1);
+            const rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+            return `<tr style="background-color:${rowBg};">
+              <td align="center" style="${cellStyle}text-align:center;">${escapeHtml(slNo)}</td>
+              <td align="left" style="${cellStyle}font-family:Consolas,'Courier New',monospace;">${escapeHtml(formatEmailCellValue(item.gpsPartNumber))}</td>
+              <td align="left" style="${cellStyle}">${escapeHtml(formatEmailCellValue(item.itemDescriptionSpec))}</td>
+              <td align="left" style="${cellStyle}">${escapeHtml(formatEmailCellValue(item.presentValue))}</td>
+              <td align="left" style="${cellStyle}">${escapeHtml(formatEmailCellValue(item.proposedValue))}</td>
+              <td align="left" style="${cellStyle}">${escapeHtml(formatEmailCellValue(item.remarks))}</td>
+            </tr>`;
+          })
+          .join('\n')
+      : `<tr><td colspan="6" align="center" style="${cellStyle}text-align:center;color:#64748b;">-</td></tr>`;
+
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:16px 0;border:1px solid #cbd5e1;background-color:#ffffff;">
+      <tr>
+        <td style="padding:9px 12px;background-color:#e8eff8;border-bottom:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;font-weight:700;color:#0f2b5c;">
+          ${escapeHtml(CHANGE_POINT_SECTION_HEADING)}
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:10px;">
+          <table cellpadding="6" cellspacing="0" border="1" width="100%" style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;line-height:1.45;color:#1e293b;">
+            <thead>
+              <tr>
+                <th align="center" width="7%" style="${headerCellStyle}width:7%;text-align:center;">Sl. No.</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">GPS Part Number</th>
+                <th align="left" width="26%" style="${headerCellStyle}width:26%;text-align:left;">Item Description &amp; Specification</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">Present</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">Proposed</th>
+                <th align="left" width="16%" style="${headerCellStyle}width:16%;text-align:left;">Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bodyRowsHtml}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </table>`;
+}
+
 export function renderSmtpEmail(params: {
   payload: DispatchNotificationPayload;
   effectiveRecipientEmail: string;
@@ -60,6 +139,7 @@ export function renderSmtpEmail(params: {
   const htmlBlocks: string[] = [];
   let paragraphLines: string[] = [];
   let detailLines: string[] = [];
+  let emittedChangePointTable = false;
 
   const flushParagraph = () => {
     if (paragraphLines.length === 0) return;
@@ -75,10 +155,28 @@ export function renderSmtpEmail(params: {
     detailLines = [];
   };
 
-  for (const line of bodyLines) {
+  for (let i = 0; i < bodyLines.length; i += 1) {
+    const line = bodyLines[i];
     if (!line.trim()) {
       flushParagraph();
       flushDetails();
+      continue;
+    }
+
+    if (line.trim() === CHANGE_POINT_SECTION_HEADING) {
+      flushParagraph();
+      flushDetails();
+      const sectionLines: string[] = [];
+      while (i + 1 < bodyLines.length && bodyLines[i + 1].trim() !== '') {
+        i += 1;
+        sectionLines.push(bodyLines[i]);
+      }
+      const itemsToRender =
+        payload.changePointItems !== undefined
+          ? payload.changePointItems
+          : parseChangePointTextFallback(sectionLines);
+      htmlBlocks.push(renderChangePointInformationHtml(itemsToRender));
+      emittedChangePointTable = true;
       continue;
     }
 
@@ -108,11 +206,17 @@ export function renderSmtpEmail(params: {
   flushParagraph();
   flushDetails();
 
+  if (!emittedChangePointTable && payload.changePointItems !== undefined) {
+    htmlBlocks.push(renderChangePointInformationHtml(payload.changePointItems));
+    emittedChangePointTable = true;
+  }
+
+  const containerMaxWidth = emittedChangePointTable ? '760px' : '600px';
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:16px;background-color:#ffffff;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1e293b;">
-  <div style="max-width:600px;">
+  <div style="max-width:${containerMaxWidth};width:100%;">
     ${htmlBlocks.join('\n    ')}
   </div>
 </body>

@@ -42,6 +42,11 @@ import {
   normalizeDropdownKey
 } from '../types';
 import {
+  ENABLE_TEST_STAGE_APPROVER_23790,
+  findRealTestStageApprover,
+  withResolvedTestStageApprover
+} from '../utils/testStageApprover';
+import {
   canApproverEditRequest,
   isRequestDetailsFrozen,
   RequestEditableFields,
@@ -198,21 +203,29 @@ export const RequestDetailPage: React.FC = () => {
   useEffect(() => {
     if (!requiresNextApproverSelection || !nextApprovalStage) return;
     let active = true;
-    const allowIncludeAll = Boolean(currentUser?.canBypassEligibility);
+    const includeDevSelf = Boolean(
+      ENABLE_TEST_STAGE_APPROVER_23790 &&
+        currentUser?.canBypassEligibility &&
+        currentUser.employeeCode?.trim()
+    );
+    const devCode = includeDevSelf ? currentUser!.employeeCode.trim() : '';
+    const devLookup = includeDevSelf
+      ? getCachedEmployees({ query: devCode })
+          .then((res) => findRealTestStageApprover(res.employees, devCode))
+          .catch(() => null)
+      : Promise.resolve(null);
+
     setLoadingEmployees(true);
     if (nextApprovalStage.stageNumber === 3) {
       Promise.all([
-        allowIncludeAll
-          ? getCachedEmployees({ includeAll: true })
-          : getCachedEmployees({ stage: 3, role: 'TL' }),
-        allowIncludeAll
-          ? getCachedEmployees({ includeAll: true })
-          : getCachedEmployees({ stage: 3, role: 'GL' })
+        getCachedEmployees({ stage: 3, role: 'TL' }),
+        getCachedEmployees({ stage: 3, role: 'GL' }),
+        devLookup
       ])
-        .then(([tlRes, glRes]) => {
+        .then(([tlRes, glRes, devEmp]) => {
           if (active) {
-            setStage3TlEmployees(tlRes.employees);
-            setStage3GlEmployees(glRes.employees);
+            setStage3TlEmployees(withResolvedTestStageApprover(tlRes.employees, devEmp));
+            setStage3GlEmployees(withResolvedTestStageApprover(glRes.employees, devEmp));
             setEmployees([]);
           }
         })
@@ -226,15 +239,15 @@ export const RequestDetailPage: React.FC = () => {
           if (active) setLoadingEmployees(false);
         });
     } else {
-      (allowIncludeAll
-        ? getCachedEmployees({ includeAll: true })
-        : getCachedEmployees({
-            stage: nextApprovalStage.stageNumber,
-            requesterDeptId: request?.requesterDeptId
-          })
-      )
-        .then((res) => {
-          if (active) setEmployees(res.employees);
+      Promise.all([
+        getCachedEmployees({
+          stage: nextApprovalStage.stageNumber,
+          requesterDeptId: request?.requesterDeptId
+        }),
+        devLookup
+      ])
+        .then(([res, devEmp]) => {
+          if (active) setEmployees(withResolvedTestStageApprover(res.employees, devEmp));
         })
         .catch(() => {
           if (active) setEmployees([]);
@@ -251,7 +264,8 @@ export const RequestDetailPage: React.FC = () => {
     request?.id,
     request?.requesterDeptId,
     nextApprovalStage?.stageNumber,
-    currentUser?.canBypassEligibility
+    currentUser?.canBypassEligibility,
+    currentUser?.employeeCode
   ]);
 
   const preselectedNextCode =

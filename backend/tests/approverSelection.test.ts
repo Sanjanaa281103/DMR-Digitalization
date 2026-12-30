@@ -514,11 +514,18 @@ describe('Searchable Per-Stage Approver Selection & SMTP Test-Mode Isolation', (
     expect(s5Approve.status).toBe(200);
     expect(s5Approve.body.request.status).toBe('FINAL_APPROVED');
 
-    // Every outgoing SMTP email went ONLY to AUTHORIZED_TEST_RECIPIENT with simplified IS DIGITALISATION template
+    // Every outgoing SMTP email went ONLY to AUTHORIZED_TEST_RECIPIENT:
+    // Approval emails include Change Point Information and requestor signature (RAVI REQUESTER);
+    // Requester status emails retain IS DIGITALISATION signature.
     expect(sentMessages.length).toBeGreaterThanOrEqual(6);
     for (const msg of sentMessages) {
       expect(msg.to).toBe(AUTHORIZED_TEST_RECIPIENT);
-      expect(msg.text).toContain('IS DIGITALISATION');
+      if (msg.subject.includes('DMR Approval Required')) {
+        expect(msg.text).toContain('2. Change Point Information');
+        expect(msg.text).toContain('Thank you,\nRAVI REQUESTER');
+      } else {
+        expect(msg.text).toContain('IS DIGITALISATION');
+      }
       expect(msg.text).not.toContain('Current Stage:');
       expect(msg.text).not.toContain('Completed Stage:');
       expect(msg.subject).not.toContain('Change');

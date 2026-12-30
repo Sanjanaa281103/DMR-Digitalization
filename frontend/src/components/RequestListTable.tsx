@@ -6,6 +6,26 @@ import { downloadRequestPdf } from '../services/apiClient';
 import { formatChangeNoDisplay, RequestStatusBadge } from './StatusBadge';
 import { ChangeRequest, formatRequestTypeLabel, formatShortRequestTypeLabel } from '../types';
 
+export const SHARED_REQUEST_TABLE_CLASS =
+  'w-full min-w-[1140px] table-fixed divide-y divide-slate-200 text-sm';
+
+/**
+ * Shared column widths across ApprovalQueueTable and RequestListTable so
+ * Change No., Request Type, Department, Items, Status, and Date align
+ * identically on the dashboard (trailing action columns both total 20%).
+ */
+export const SHARED_REQUEST_TABLE_COLS = {
+  changeNo: 'w-[15.5%]',
+  requestType: 'w-[10.5%]',
+  department: 'w-[12.5%]',
+  items: 'w-[5.5%]',
+  status: 'w-[21.5%]',
+  date: 'w-[14.5%]',
+  approvalActions: 'w-[20%]',
+  listActions: 'w-[8.5%]',
+  listPdf: 'w-[11.5%]'
+} as const;
+
 export function getRequestTypeConfig(type: string | null | undefined): {
   pillClasses: string;
   dotClasses: string;
@@ -71,22 +91,22 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
           </button>
         </div>
       )}
-      <table className="w-full min-w-[1140px] table-fixed divide-y divide-slate-200 text-sm">
+      <table className={SHARED_REQUEST_TABLE_CLASS}>
         <colgroup>
-          <col className="w-[15.5%]" />
-          <col className="w-[10.5%]" />
-          <col className="w-[12.5%]" />
-          <col className="w-[5.5%]" />
-          <col className="w-[21.5%]" />
-          <col className="w-[14.5%]" />
-          <col className="w-[8.5%]" />
-          <col className="w-[11.5%]" />
+          <col className={SHARED_REQUEST_TABLE_COLS.changeNo} />
+          <col className={SHARED_REQUEST_TABLE_COLS.requestType} />
+          <col className={SHARED_REQUEST_TABLE_COLS.department} />
+          <col className={SHARED_REQUEST_TABLE_COLS.items} />
+          <col className={SHARED_REQUEST_TABLE_COLS.status} />
+          <col className={SHARED_REQUEST_TABLE_COLS.date} />
+          <col className={SHARED_REQUEST_TABLE_COLS.listActions} />
+          <col className={SHARED_REQUEST_TABLE_COLS.listPdf} />
         </colgroup>
         <thead className="bg-gradient-to-r from-[#EEF5FB] to-[#EAF6F5] text-[#0F3554] text-xs uppercase tracking-wider border-b border-[#D2E4EE]">
           <tr>
             <th
               scope="col"
-              className="pl-5 pr-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="pl-5 pr-2 py-3.5 align-middle text-left font-bold whitespace-nowrap"
             >
               Change No.
             </th>
@@ -122,13 +142,13 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
             </th>
             <th
               scope="col"
-              className="px-2 py-3.5 align-middle text-center font-bold whitespace-nowrap"
+              className="px-1.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Actions
             </th>
             <th
               scope="col"
-              className="pl-2 pr-4 py-3.5 align-middle text-center font-bold whitespace-nowrap"
+              className="pl-1.5 pr-4 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Download PDF
             </th>
@@ -149,9 +169,9 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
             return (
               <tr
                 key={req.id}
-                className="bg-white hover:bg-slate-50/80 transition-colors"
+                className="h-[57px] bg-white hover:bg-slate-50/80 transition-colors"
               >
-                <td className="pl-5 pr-2.5 py-3 align-middle whitespace-nowrap truncate">
+                <td className="pl-5 pr-2 py-3 align-middle whitespace-nowrap truncate">
                   <Link
                     to={targetPath}
                     title={changeNoDisplay}
@@ -201,7 +221,7 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
                 <td className="px-2.5 py-3 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
                   {updatedDisplay}
                 </td>
-                <td className="px-2 py-3 align-middle text-center whitespace-nowrap">
+                <td className="px-1.5 py-3 align-middle text-center whitespace-nowrap">
                   <Link
                     to={targetPath}
                     className="w-[84px] h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-[#1e73c6] to-[#125296] hover:from-[#1963ab] hover:to-[#0d4078] text-white text-xs font-semibold leading-none shadow-[0_2px_6px_-1px_rgba(18,82,150,0.35),inset_0_1px_0_rgba(255,255,255,0.2)] hover:shadow transition-all duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185fa8]/35"
@@ -219,7 +239,7 @@ export const RequestListTable: React.FC<RequestListTableProps> = ({ requests }) 
                     )}
                   </Link>
                 </td>
-                <td className="pl-2 pr-4 py-3 align-middle text-center whitespace-nowrap">
+                <td className="pl-1.5 pr-4 py-3 align-middle text-center whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => handleDownloadPdf(req)}

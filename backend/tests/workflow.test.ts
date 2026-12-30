@@ -133,7 +133,11 @@ describe('Drafts, Department & GPS Routing, 5-Stage Sequential Workflow & Email 
     expect(stage1ReqNotif.messageBody).not.toContain('Requestor:');
     expect(stage1ReqNotif.messageBody).not.toContain('Current Stage:');
     expect(stage1ReqNotif.messageBody).toContain('A DMR change request is awaiting your review.');
-    expect(stage1ReqNotif.messageBody).toContain('IS DIGITALISATION');
+    expect(stage1ReqNotif.messageBody).toContain('2. Change Point Information');
+    expect(stage1ReqNotif.messageBody).toContain('MOCK-GPS-001');
+    expect(stage1ReqNotif.messageBody).toContain('MOCK-GPS-003');
+    expect(stage1ReqNotif.messageBody).toContain(`Thank you,\n${requester.displayName}`);
+    expect(stage1ReqNotif.messageBody).not.toContain('IS DIGITALISATION');
     expect(stage1ReqNotif.messageBody).toContain(machMgr.displayName);
     expect(stage1ReqNotif.messageBody).toContain(`/login?redirect=${encodeURIComponent(`/requests/${submitted.id}`)}`);
 

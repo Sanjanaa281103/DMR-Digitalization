@@ -418,7 +418,9 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     );
     expect(rejected.status).toBe('REJECTED');
 
-    // Verify EVERY single email sent went exclusively to the authorized test recipient with clean simple content
+    // Verify EVERY single email sent went exclusively to the authorized test recipient:
+    // - Approval request emails show 2. Change Point Information + original requestor's signature
+    // - Requester status emails preserve IS DIGITALISATION signature without duplicate item dumps
     expect(sendMail.mock.calls.length).toBeGreaterThanOrEqual(15);
     for (const call of sendMail.mock.calls) {
       const mail = call[0];
@@ -448,11 +450,23 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
       expect(mail.text).not.toContain(afterS3.changeNo!);
       expect(mail.html).not.toContain(afterS3.changeNo!);
       expect(mail.text).not.toContain('Request Reference:');
-      expect(mail.text).not.toContain('MOCK-GPS-001');
-      expect(mail.text).not.toContain('MOCK-GPS-002');
       expect(mail.text).not.toContain('[DEV PREVIEW]');
       expect(mail.text).toContain('/login?redirect=%2Frequests%2F');
-      expect(mail.text).toContain('IS DIGITALISATION');
+      if (mail.subject.includes('DMR Approval Required')) {
+        const expectedPart = mail.text.includes(encodeURIComponent(`/requests/${submitted.id}`))
+          ? 'MOCK-GPS-001'
+          : 'MOCK-GPS-002';
+        expect(mail.text).toContain('2. Change Point Information');
+        expect(mail.html).toContain('2. Change Point Information');
+        expect(mail.text).toContain(`Thank you,\n${requester.displayName}`);
+        expect(mail.text).not.toContain('IS DIGITALISATION');
+        expect(mail.text).toContain(expectedPart);
+        expect(mail.html).toContain(expectedPart);
+      } else {
+        expect(mail.text).toContain('IS DIGITALISATION');
+        expect(mail.text).not.toContain('MOCK-GPS-001');
+        expect(mail.text).not.toContain('MOCK-GPS-002');
+      }
       expect(mail.text).not.toContain('DMR Digitalization Team');
       expect(mail.text).not.toContain('Current Stage:');
       expect(mail.text).not.toContain('Completed Stage:');
@@ -1203,5 +1217,203 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(badTestLog.status).toBe('FAILED');
     expect(badTestLog.messageBody).toContain('Missing or invalid intended recipient email address');
     expect(testSendMail).not.toHaveBeenCalled();
+  });
+
+  it('includes all Change Point Information rows (1 and 5 rows), dashes for blanks, escaped HTML, and original requestor signature across approval stages', async () => {
+    const repo = new LocalDevRepository({ persistPath: null });
+    const sendMail = vi.fn(async (_opts: any) => ({ messageId: '<cp-table@office365>' }));
+    const smtp = new CompanyEmailNotificationService(repo, {
+      config: buildSmtpConfig({
+        NODE_ENV: 'development',
+        SMTP_HOST: 'smtp.office365.com',
+        SMTP_PORT: '587',
+        SMTP_SECURE: 'false',
+        SMTP_REQUIRE_TLS: 'true',
+        SMTP_FROM_ADDRESS: 'dmr-noreply@company.example',
+        SMTP_AUTH_METHOD: 'relay',
+        SMTP_TEST_MODE: 'true',
+        SMTP_TEST_RECIPIENT: AUTHORIZED_TEST_RECIPIENT
+      }),
+      transporter: { sendMail }
+    });
+    const integrations = createIntegrationRegistry(repo);
+    integrations.notifications = smtp;
+    const app = createApp(repo, integrations);
+
+    const reqToken = await activateAndGetToken(app, repo, 'EMP1001', 'MultiRowPass1');
+    const mgrToken = await activateAndGetToken(app, repo, 'EMP1002', 'MultiRowPass1');
+    await activateAndGetToken(app, repo, 'EMP1003', 'MultiRowPass1');
+
+    const requester = (await repo.getUserByEmployeeCode('EMP1001'))!;
+    const stage1Approver = (await repo.getUserByEmployeeCode('EMP1002'))!;
+    const stage2Approver = (await repo.getUserByEmployeeCode('EMP1003'))!;
+    sendMail.mockClear();
+
+    // 1. Submit request with 5 Change Point Information rows (including empty remarks and HTML payload)
+    const fiveItems = [
+      {
+        gpsPartNumber: 'MOCK-GPS-001',
+        itemDescriptionSpec: 'BRACKET ASSY & PIN <script>alert("xss")</script>',
+        presentValue: '10 Nos',
+        proposedValue: '20 Nos',
+        remarks: 'Very long remarks verifying line wrapping and <img src=x onerror=alert(1)> safety'
+      },
+      {
+        gpsPartNumber: 'MOCK-GPS-002',
+        itemDescriptionSpec: 'WASHER SPRING',
+        presentValue: '5 Nos',
+        proposedValue: '15 Nos',
+        remarks: ''
+      },
+      {
+        gpsPartNumber: 'MOCK-GPS-003',
+        itemDescriptionSpec: 'BOLT HEX M8X25',
+        presentValue: '4 Nos',
+        proposedValue: '8 Nos',
+        remarks: 'Line stop prevention'
+      },
+      {
+        gpsPartNumber: 'MOCK-GPS-004',
+        itemDescriptionSpec: 'COLLAR GUIDE BUSH',
+        presentValue: '2 Nos',
+        proposedValue: '4 Nos'
+      },
+      {
+        gpsPartNumber: 'MOCK-GPS-005',
+        itemDescriptionSpec: 'GASKET SILICONE SEAL',
+        presentValue: '1 No',
+        proposedValue: '3 Nos',
+        remarks: 'Row 5 final item'
+      }
+    ];
+
+    const multiSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-20',
+        purpose: 'Multi-row email verification',
+        changingPoint: 'Standard stock revision',
+        items: fiveItems
+      });
+    expect(multiSubmit.status).toBe(201);
+    const multiId = multiSubmit.body.request.id as string;
+
+    // Approve Stage 1 so Stage 2 notification is sent too
+    const multiApproveS1 = await request(app)
+      .post(`/api/requests/${multiId}/approve`)
+      .set('Authorization', `Bearer ${mgrToken}`)
+      .send({ expectedStage: 1, comments: 'Approved S1' });
+    expect(multiApproveS1.status).toBe(200);
+
+    const stage1Mail = sendMail.mock.calls
+      .map((c) => c[0])
+      .find(
+        (m) =>
+          m.subject === '[SMTP TEST] DMR Approval Required' &&
+          m.text.includes(`Hello ${stage1Approver.displayName},`) &&
+          m.text.includes(encodeURIComponent(`/requests/${multiId}`))
+      )!;
+    expect(stage1Mail).toBeDefined();
+
+    // Signature shows requester full name, never generic IS DIGITALISATION or recipient name
+    expect(stage1Mail.text).toContain(`Thank you,\n${requester.displayName}`);
+    expect(stage1Mail.text).not.toContain('IS DIGITALISATION');
+    expect(stage1Mail.html).toContain(`Thank you,<br />${requester.displayName}`);
+    expect(stage1Mail.html).not.toContain(`Thank you,<br />${stage1Approver.displayName}`);
+
+    // Section heading and exact 6 table headers
+    const headingCount = (stage1Mail.html.match(/2\. Change Point Information/g) ?? []).length;
+    expect(headingCount).toBe(1);
+    expect(stage1Mail.html).toContain('>Sl. No.<');
+    expect(stage1Mail.html).toContain('>GPS Part Number<');
+    expect(stage1Mail.html).toContain('>Item Description &amp; Specification<');
+    expect(stage1Mail.html).toContain('>Present<');
+    expect(stage1Mail.html).toContain('>Proposed<');
+    expect(stage1Mail.html).toContain('>Remarks<');
+
+    // All 5 rows rendered, empty remarks replaced with '-', and dangerous HTML escaped
+    for (const partNo of [
+      'MOCK-GPS-001',
+      'MOCK-GPS-002',
+      'MOCK-GPS-003',
+      'MOCK-GPS-004',
+      'MOCK-GPS-005'
+    ]) {
+      expect(stage1Mail.text).toContain(partNo);
+      expect(stage1Mail.html).toContain(partNo);
+    }
+    expect(stage1Mail.html).toContain('Row 5 final item');
+    expect(stage1Mail.html).toContain('>-<');
+    expect(stage1Mail.html).toContain(
+      'BRACKET ASSY &amp; PIN &lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'
+    );
+    expect(stage1Mail.html).toContain(
+      '&lt;img src=x onerror=alert(1)&gt;'
+    );
+    expect(stage1Mail.html).not.toContain('<script>');
+    expect(stage1Mail.html).not.toContain('<img ');
+
+    // Count tbody <tr> rows inside the Change Point table
+    const tbodyMatch = /<tbody>([\s\S]*?)<\/tbody>/.exec(stage1Mail.html);
+    expect(tbodyMatch).not.toBeNull();
+    const renderedRows = tbodyMatch![1].match(/<tr\b/g) ?? [];
+    expect(renderedRows).toHaveLength(5);
+
+    // Stage 2 approval email STILL signs with original requestor's name (NOT Stage 1 approver & NOT Stage 2 recipient)
+    const stage2Mail = sendMail.mock.calls
+      .map((c) => c[0])
+      .find(
+        (m) =>
+          m.subject === '[SMTP TEST] DMR Approval Required' &&
+          m.text.includes(`Hello ${stage2Approver.displayName},`) &&
+          m.text.includes(encodeURIComponent(`/requests/${multiId}`))
+      )!;
+    expect(stage2Mail).toBeDefined();
+    expect(stage2Mail.text).toContain(`Thank you,\n${requester.displayName}`);
+    expect(stage2Mail.text).not.toContain(`Thank you,\n${stage1Approver.displayName}`);
+    expect(stage2Mail.text).not.toContain(`Thank you,\n${stage2Approver.displayName}`);
+    expect(stage2Mail.html).toContain('MOCK-GPS-005');
+
+    // 2. Single-row request renders exactly 1 row dynamically
+    sendMail.mockClear();
+    const singleSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${reqToken}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Head',
+        operation: 'OP-30',
+        purpose: 'Single-row email verification',
+        changingPoint: 'Spec revision',
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SINGLE ITEM SPEC',
+            presentValue: '1 No',
+            proposedValue: '2 Nos',
+            remarks: 'Single row note'
+          }
+        ]
+      });
+    expect(singleSubmit.status).toBe(201);
+    const singleId = singleSubmit.body.request.id as string;
+    const singleMail = sendMail.mock.calls
+      .map((c) => c[0])
+      .find(
+        (m) =>
+          m.subject === '[SMTP TEST] DMR Approval Required' &&
+          m.text.includes(encodeURIComponent(`/requests/${singleId}`))
+      )!;
+    expect(singleMail).toBeDefined();
+    const singleTbody = /<tbody>([\s\S]*?)<\/tbody>/.exec(singleMail.html);
+    expect(singleTbody).not.toBeNull();
+    expect(singleTbody![1].match(/<tr\b/g) ?? []).toHaveLength(1);
+    expect(singleMail.html).toContain('SINGLE ITEM SPEC');
+    expect(singleMail.text).toContain(`Thank you,\n${requester.displayName}`);
   });
 });

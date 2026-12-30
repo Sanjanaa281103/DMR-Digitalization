@@ -1,6 +1,7 @@
 import {
   ApprovalMappingRecord,
   ApprovalPolicy,
+  ChangePointItemRecord,
   DepartmentRecord,
   NotificationLogRecord,
   UserWithDepartment
@@ -114,6 +115,7 @@ export interface DispatchNotificationPayload {
   recipientName: string;
   subject: string;
   messageBody: string;
+  changePointItems?: ChangePointItemRecord[];
 }
 
 export interface INotificationService {
