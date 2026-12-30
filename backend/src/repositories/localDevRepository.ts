@@ -66,6 +66,7 @@ interface LocalDbState {
   notifications: NotificationLogRecord[];
   auditEvents: AuditEventRecord[];
   rateLimits?: Record<string, { count: number; windowStart: string; expiresAt: string }>;
+  idempotencyKeys?: Record<string, { requestId: string; expiresAt: string }>;
 }
 
 function buildInitialState(): LocalDbState {
@@ -1300,11 +1301,48 @@ export class LocalDevRepository implements IDataRepository {
       }
     }
 
-    if (sessionsDeleted > 0 || tokensDeleted > 0 || rateLimitsDeleted > 0) {
+    let idempotencyKeysDeleted = 0;
+    if (this.state.idempotencyKeys) {
+      for (const [key, entry] of Object.entries(this.state.idempotencyKeys)) {
+        if (new Date(entry.expiresAt).getTime() <= nowMs) {
+          delete this.state.idempotencyKeys[key];
+          idempotencyKeysDeleted += 1;
+        }
+      }
+    }
+
+    if (
+      sessionsDeleted > 0 ||
+      tokensDeleted > 0 ||
+      rateLimitsDeleted > 0 ||
+      idempotencyKeysDeleted > 0
+    ) {
       this.flush();
     }
 
-    return { sessionsDeleted, tokensDeleted, rateLimitsDeleted };
+    return { sessionsDeleted, tokensDeleted, rateLimitsDeleted, idempotencyKeysDeleted };
+  }
+
+  async getIdempotencyRequestId(key: string, now: Date = new Date()): Promise<string | null> {
+    const store = this.state.idempotencyKeys;
+    if (!store) return null;
+    const entry = store[key];
+    if (!entry) return null;
+    if (new Date(entry.expiresAt).getTime() <= now.getTime()) {
+      delete store[key];
+      this.flush();
+      return null;
+    }
+    return entry.requestId;
+  }
+
+  async saveIdempotencyKey(key: string, requestId: string, expiresAt: Date): Promise<void> {
+    const store = (this.state.idempotencyKeys ??= {});
+    store[key] = {
+      requestId,
+      expiresAt: expiresAt.toISOString()
+    };
+    this.flush();
   }
 
   async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {

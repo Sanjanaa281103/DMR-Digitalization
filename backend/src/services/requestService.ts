@@ -1065,6 +1065,16 @@ export class RequestService {
       if (cached) {
         return cached;
       }
+      if (this.repo.getIdempotencyRequestId) {
+        const persistedRequestId = await this.repo.getIdempotencyRequestId(cacheKey);
+        if (persistedRequestId) {
+          const persistedRequest = await this.repo.getRequestById(persistedRequestId);
+          if (persistedRequest) {
+            this.setCachedIdempotencyResult(cacheKey, persistedRequest);
+            return persistedRequest;
+          }
+        }
+      }
     }
     if (cacheKey && this.inFlightIdempotencySubmissions.has(cacheKey)) {
       return this.inFlightIdempotencySubmissions.get(cacheKey)!;
@@ -1518,6 +1528,13 @@ export class RequestService {
 
       if (cacheKey) {
         this.setCachedIdempotencyResult(cacheKey, submitted);
+        if (this.repo.saveIdempotencyKey) {
+          await this.repo.saveIdempotencyKey(
+            cacheKey,
+            submitted.id,
+            new Date(Date.now() + this.idempotencyCacheTtlMs)
+          );
+        }
       }
 
       const referenceNo = submitted.changeNo ?? `Pending-${submitted.id}`;

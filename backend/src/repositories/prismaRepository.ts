@@ -1032,7 +1032,7 @@ export class PrismaRepository implements IDataRepository {
   }
 
   async pruneExpiredAuthRecords(now: Date = new Date()): Promise<AuthRecordPruneResult> {
-    const [sessions, tokens, rateLimits] = await Promise.all([
+    const [sessions, tokens, rateLimits, idempotencyKeys] = await Promise.all([
       this.prisma.authSession.deleteMany({
         where: { expiresAt: { lte: now } }
       }),
@@ -1041,13 +1041,39 @@ export class PrismaRepository implements IDataRepository {
       }),
       this.prisma.authRateLimit.deleteMany({
         where: { expiresAt: { lte: now } }
+      }),
+      this.prisma.idempotencyKey.deleteMany({
+        where: { expiresAt: { lte: now } }
       })
     ]);
     return {
       sessionsDeleted: sessions.count,
       tokensDeleted: tokens.count,
-      rateLimitsDeleted: rateLimits.count
+      rateLimitsDeleted: rateLimits.count,
+      idempotencyKeysDeleted: idempotencyKeys.count
     };
+  }
+
+  async getIdempotencyRequestId(key: string, now: Date = new Date()): Promise<string | null> {
+    const row = await this.prisma.idempotencyKey.findUnique({
+      where: { key }
+    });
+    if (!row) return null;
+    if (row.expiresAt.getTime() <= now.getTime()) {
+      await this.prisma.idempotencyKey.deleteMany({
+        where: { key, expiresAt: { lte: now } }
+      });
+      return null;
+    }
+    return row.requestId;
+  }
+
+  async saveIdempotencyKey(key: string, requestId: string, expiresAt: Date): Promise<void> {
+    await this.prisma.idempotencyKey.upsert({
+      where: { key },
+      update: { requestId, expiresAt },
+      create: { key, requestId, expiresAt }
+    });
   }
 
   private buildRequestListWhere(filter?: RequestListFilter): Record<string, any> {

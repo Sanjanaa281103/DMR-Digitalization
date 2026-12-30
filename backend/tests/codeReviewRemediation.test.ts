@@ -254,41 +254,66 @@ describe('Code Review Remediation Regression Tests', () => {
       windowMs: 60_000
     });
 
+    await repo.saveIdempotencyKey('idem-expired', 'req-old', new Date(Date.now() - 60_000));
+    await repo.saveIdempotencyKey('idem-active', 'req-new', new Date(Date.now() + 60_000));
+
     const pruned = await repo.pruneExpiredAuthRecords();
     expect(pruned).toEqual({
       sessionsDeleted: 1,
       tokensDeleted: 1,
-      rateLimitsDeleted: 1
+      rateLimitsDeleted: 1,
+      idempotencyKeysDeleted: 1
     });
+    expect(await repo.getIdempotencyRequestId('idem-expired')).toBeNull();
+    expect(await repo.getIdempotencyRequestId('idem-active')).toBe('req-new');
     expect(await repo.getAuthSessionByTokenHash('hash-expired')).toBeNull();
     expect(await repo.getAuthSessionByTokenHash('hash-active')).not.toBeNull();
   });
 
-  it('CR-09: bounds idempotencyCache by maxSize and TTL and guards duplicate draft submissions atomically', async () => {
-    const { repo, requestService } = createContext({
+  it('CR-09: bounds in-memory idempotencyCache, persists keys across instances, and guards duplicate draft submissions atomically', async () => {
+    const { repo, integrations, requestService } = createContext({
       idempotencyCacheMaxSize: 2,
       idempotencyCacheTtlMs: 25
     });
     const requester = (await repo.getUserById('user-req-assy'))!;
     const payload = buildValidSubmitPayload(requester.departmentId, requester.email);
 
-    const r1 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
-    const r1Hit = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    // 1. Persisted IdempotencyKey survives a fresh RequestService instance (restart / second server)
+    const persistedServiceA = new RequestService(repo, integrations, {
+      idempotencyCacheMaxSize: 2,
+      idempotencyCacheTtlMs: 60_000
+    });
+    const persistedServiceB = new RequestService(repo, integrations, {
+      idempotencyCacheMaxSize: 2,
+      idempotencyCacheTtlMs: 60_000
+    });
+    const r1 = await persistedServiceA.submitNewOrDraft(payload, requester, undefined, 'key-1');
+    const r1Hit = await persistedServiceB.submitNewOrDraft(payload, requester, undefined, 'key-1');
     expect(r1Hit.id).toBe(r1.id);
 
-    const r2 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-2');
-    const r3 = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-3');
-    expect(r2.id).not.toBe(r1.id);
-    expect(r3.id).not.toBe(r2.id);
+    // 2. Also verify pure in-memory cache eviction (when DB key persistence is absent)
+    const memRepo = new LocalDevRepository({ persistPath: null });
+    memRepo.getIdempotencyRequestId = undefined;
+    memRepo.saveIdempotencyKey = undefined;
+    const memIntegrations = createIntegrationRegistry(memRepo);
+    memIntegrations.notifications = new MockNotificationService(memRepo);
+    const memService = new RequestService(memRepo, memIntegrations, {
+      idempotencyCacheMaxSize: 2,
+      idempotencyCacheTtlMs: 25
+    });
+    const m1 = await memService.submitNewOrDraft(payload, requester, undefined, 'm-1');
+    const m2 = await memService.submitNewOrDraft(payload, requester, undefined, 'm-2');
+    const m3 = await memService.submitNewOrDraft(payload, requester, undefined, 'm-3');
+    expect(m2.id).not.toBe(m1.id);
+    expect(m3.id).not.toBe(m2.id);
+    const m1AfterEvict = await memService.submitNewOrDraft(payload, requester, undefined, 'm-1');
+    expect(m1AfterEvict.id).not.toBe(m1.id);
 
-    // key-1 was evicted after maxSize=2 was exceeded
-    const r1AfterEvict = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
-    expect(r1AfterEvict.id).not.toBe(r1.id);
-
-    // key-1 expires after TTL
+    // 3. TTL expiry on persisted keys allows a new submit after expiry
+    const short1 = await requestService.submitNewOrDraft(payload, requester, undefined, 'short-key');
     await new Promise((resolve) => setTimeout(resolve, 40));
-    const r1AfterTtl = await requestService.submitNewOrDraft(payload, requester, undefined, 'key-1');
-    expect(r1AfterTtl.id).not.toBe(r1AfterEvict.id);
+    const short2 = await requestService.submitNewOrDraft(payload, requester, undefined, 'short-key');
+    expect(short2.id).not.toBe(short1.id);
 
     // LocalDevRepository atomic expectedStatuses guard
     await expect(

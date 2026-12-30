@@ -88,6 +88,7 @@ export interface AuthRecordPruneResult {
   sessionsDeleted: number;
   tokensDeleted: number;
   rateLimitsDeleted: number;
+  idempotencyKeysDeleted?: number;
 }
 
 export interface DashboardSummaryDataInput {
@@ -266,6 +267,8 @@ export interface IDataRepository {
   // Change Requests
   listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]>;
   getDashboardSummaryData?(input: DashboardSummaryDataInput): Promise<DashboardSummaryDataResult>;
+  getIdempotencyRequestId?(key: string, now?: Date): Promise<string | null>;
+  saveIdempotencyKey?(key: string, requestId: string, expiresAt: Date): Promise<void>;
   hasUserAssignedNonDraftStage?(userId: string): Promise<boolean>;
   getRequestById(id: string): Promise<ChangeRequestRecord | null>;
   getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;

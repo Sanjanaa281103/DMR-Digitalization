@@ -271,3 +271,12 @@ model DropdownOption {
   @@unique([fieldKey, normalizedValue])
   @@index([fieldKey, isActive])
 }
+
+model IdempotencyKey {
+  key       String   @id
+  requestId String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
