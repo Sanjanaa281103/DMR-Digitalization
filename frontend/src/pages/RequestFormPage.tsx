@@ -1070,7 +1070,7 @@ export const RequestFormPage: React.FC = () => {
                     </div>
                   )}
                 <div className="overflow-x-auto pb-0.5">
-                  <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 items-stretch min-w-0 lg:min-w-[920px]">
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 items-stretch min-w-0 lg:min-w-[840px]">
                     {APPROVAL_STAGE_CARDS.map((item) => {
                       const errMsg = fieldErrors[`stageApprovers.${item.key}`];
                       const optionsForStage = effectiveStageEmployees[item.key];
@@ -1083,6 +1083,9 @@ export const RequestFormPage: React.FC = () => {
                               normalizeEmployeeIdForMatch(selectedCode)
                           )
                         : undefined;
+                      const selectedDesignation = selectedOption
+                        ? selectedOption.designationDisplay ?? selectedOption.designation
+                        : '';
                       return (
                         <li
                           key={item.key}
@@ -1105,6 +1108,9 @@ export const RequestFormPage: React.FC = () => {
                               allowClear={!item.required}
                               hasError={Boolean(errMsg)}
                               placeholder={item.placeholder}
+                              pinEmployeeCode={
+                                canBypassEligibility ? currentUser?.employeeCode : undefined
+                              }
                               onSelect={(code) => {
                                 setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
                                 if (!code) {
@@ -1143,11 +1149,19 @@ export const RequestFormPage: React.FC = () => {
                                 });
                               }}
                             />
-                            <div
-                              className="min-h-[0.9rem] text-[10px] text-slate-500 truncate"
-                              title={selectedOption?.email ?? ''}
-                            >
-                              {selectedOption?.email ?? ''}
+                            <div className="min-h-[1.85rem] space-y-0.5 leading-tight">
+                              <div
+                                className="text-[10px] font-medium text-slate-600 truncate"
+                                title={selectedDesignation}
+                              >
+                                {selectedDesignation}
+                              </div>
+                              <div
+                                className="text-[10px] text-slate-500 truncate"
+                                title={selectedOption?.email ?? ''}
+                              >
+                                {selectedOption?.email ?? ''}
+                              </div>
                             </div>
                             {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                           </div>

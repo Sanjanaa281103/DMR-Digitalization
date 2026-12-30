@@ -198,11 +198,16 @@ export const RequestDetailPage: React.FC = () => {
   useEffect(() => {
     if (!requiresNextApproverSelection || !nextApprovalStage) return;
     let active = true;
+    const allowIncludeAll = Boolean(currentUser?.canBypassEligibility);
     setLoadingEmployees(true);
     if (nextApprovalStage.stageNumber === 3) {
       Promise.all([
-        getCachedEmployees({ stage: 3, role: 'TL' }),
-        getCachedEmployees({ stage: 3, role: 'GL' })
+        allowIncludeAll
+          ? getCachedEmployees({ includeAll: true })
+          : getCachedEmployees({ stage: 3, role: 'TL' }),
+        allowIncludeAll
+          ? getCachedEmployees({ includeAll: true })
+          : getCachedEmployees({ stage: 3, role: 'GL' })
       ])
         .then(([tlRes, glRes]) => {
           if (active) {
@@ -221,10 +226,13 @@ export const RequestDetailPage: React.FC = () => {
           if (active) setLoadingEmployees(false);
         });
     } else {
-      getCachedEmployees({
-        stage: nextApprovalStage.stageNumber,
-        requesterDeptId: request?.requesterDeptId
-      })
+      (allowIncludeAll
+        ? getCachedEmployees({ includeAll: true })
+        : getCachedEmployees({
+            stage: nextApprovalStage.stageNumber,
+            requesterDeptId: request?.requesterDeptId
+          })
+      )
         .then((res) => {
           if (active) setEmployees(res.employees);
         })
@@ -238,7 +246,13 @@ export const RequestDetailPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [requiresNextApproverSelection, request?.id, request?.requesterDeptId, nextApprovalStage?.stageNumber]);
+  }, [
+    requiresNextApproverSelection,
+    request?.id,
+    request?.requesterDeptId,
+    nextApprovalStage?.stageNumber,
+    currentUser?.canBypassEligibility
+  ]);
 
   const preselectedNextCode =
     nextApprovalStage?.assignedApprovers && nextApprovalStage.assignedApprovers.length === 1
@@ -1220,12 +1234,21 @@ export const RequestDetailPage: React.FC = () => {
                       loadingEmployees={loadingEmployees}
                       disabled={actionLoading || isEditing}
                       hasError={Boolean(actionError && !nextGpsTlCode.trim())}
-                      placeholder="Search GPS TL by name or ID..."
+                      placeholder="Enter name"
+                      pinEmployeeCode={
+                        currentUser?.canBypassEligibility ? currentUser.employeeCode : undefined
+                      }
                       onSelect={(code) => {
                         setNextGpsTlCode(code);
                         if (actionError) setActionError(null);
                       }}
                     />
+                    {selectedGpsTl && (
+                      <div className="mt-1 text-[11px] text-slate-600 truncate">
+                        {selectedGpsTl.designationDisplay ?? selectedGpsTl.designation} &bull;{' '}
+                        {selectedGpsTl.email}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label
@@ -1242,12 +1265,21 @@ export const RequestDetailPage: React.FC = () => {
                       loadingEmployees={loadingEmployees}
                       disabled={actionLoading || isEditing}
                       hasError={Boolean(actionError && (!nextGpsGlCode.trim() || nextGpsGlCode === nextGpsTlCode))}
-                      placeholder="Search GPS GL by name or ID..."
+                      placeholder="Enter name"
+                      pinEmployeeCode={
+                        currentUser?.canBypassEligibility ? currentUser.employeeCode : undefined
+                      }
                       onSelect={(code) => {
                         setNextGpsGlCode(code);
                         if (actionError) setActionError(null);
                       }}
                     />
+                    {selectedGpsGl && (
+                      <div className="mt-1 text-[11px] text-slate-600 truncate">
+                        {selectedGpsGl.designationDisplay ?? selectedGpsGl.designation} &bull;{' '}
+                        {selectedGpsGl.email}
+                      </div>
+                    )}
                   </div>
                   <p className="md:col-span-2 text-[11px] text-slate-500 -mt-2">
                     Both the selected GPS TL and GPS GL will be notified and must approve Stage 3 before advancing to GPS DM.
@@ -1281,12 +1313,21 @@ export const RequestDetailPage: React.FC = () => {
                     disabled={actionLoading || isEditing}
                     allowClear={isFirstOfTwoStage3Approvers}
                     hasError={Boolean(actionError && !isFirstOfTwoStage3Approvers && !nextApproverCode.trim())}
-                    placeholder="Search employee by name or ID..."
+                    placeholder="Enter name"
+                    pinEmployeeCode={
+                      currentUser?.canBypassEligibility ? currentUser.employeeCode : undefined
+                    }
                     onSelect={(code) => {
                       setNextApproverCode(code);
                       if (actionError) setActionError(null);
                     }}
                   />
+                  {selectedNextApprover && (
+                    <div className="mt-1 text-[11px] text-slate-600 truncate">
+                      {selectedNextApprover.designationDisplay ?? selectedNextApprover.designation}{' '}
+                      &bull; {selectedNextApprover.email}
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-500 mt-1">
                     {isFirstOfTwoStage3Approvers
                       ? `Stage 4 (${nextApprovalStage.stageName}) will only be notified after both GPS TL and GPS GL approve.`

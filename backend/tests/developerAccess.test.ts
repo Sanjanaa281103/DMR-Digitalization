@@ -272,16 +272,39 @@ describe('Non-Production Developer Access, Audited Eligibility Override & Dev To
     // Real designation remains APPRENTICE in DB
     expect((await repo.getUserByEmployeeCode('23790'))?.roleTitle).toBe('APPRENTICE');
 
-    // Override is audited explicitly
+    // Override is audited explicitly and real directory email is notified for Stage 1
     const audits = await repo.listAuditEvents({ requestId: created.id });
     expect(audits.some((a) => a.action === 'ELIGIBILITY_OVERRIDE_FOR_TESTING')).toBe(true);
+    const submitNotifs = await repo.listNotifications({ requestId: created.id });
+    expect(
+      submitNotifs.some(
+        (n) =>
+          n.eventType === 'APPROVAL_REQUEST' &&
+          n.stageNumber === 1 &&
+          n.recipientEmail === 'dev.23790@company.invalid'
+      )
+    ).toBe(true);
+
+    // Developer assigned as Stage 1 can approve Stage 1 and forward to Stage 2 using real workflow
+    const approveStage1 = await request(app)
+      .post(`/api/requests/${created.id}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        expectedStage: 1,
+        nextApproverEmployeeCode: '23790',
+        comments: 'Stage 1 developer test approval'
+      });
+    expect(approveStage1.status).toBe(200);
+    expect(approveStage1.body.request.currentStage).toBe(2);
+    expect(approveStage1.body.request.status).toBe('IN_APPROVAL');
+    expect(approveStage1.body.request.changeNo).toBeNull();
 
     // Developer tools overview exposes workflow & audit info without secrets
     const overviewRes = await request(app)
       .get('/api/dev-tools/overview')
       .set('Authorization', `Bearer ${token}`);
     expect(overviewRes.status).toBe(200);
-    expect(overviewRes.body.requests[0].nextStage.stageNumber).toBe(1);
+    expect(overviewRes.body.requests[0].nextStage.stageNumber).toBe(2);
     expect(JSON.stringify(overviewRes.body)).not.toContain('test-key');
     expect(JSON.stringify(overviewRes.body)).not.toContain('passwordHash');
 

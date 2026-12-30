@@ -14,11 +14,12 @@ interface EmployeeApproverComboboxProps {
   disabled?: boolean;
   allowClear?: boolean;
   placeholder?: string;
+  pinEmployeeCode?: string;
   onSelect: (employeeCode: string) => void;
   onSelectEmployee?: (employee: DirectoryEmployeeOption | null) => void;
 }
 
-const MAX_RENDERED_OPTIONS = 100;
+const MAX_RENDERED_OPTIONS = 200;
 
 function stripLeadingZeros(val: string): string {
   return val.replace(/^0+/, '') || '0';
@@ -43,6 +44,7 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
   disabled = false,
   allowClear = true,
   placeholder = 'Enter name',
+  pinEmployeeCode,
   onSelect,
   onSelectEmployee
 }) => {
@@ -115,7 +117,23 @@ export const EmployeeApproverCombobox: React.FC<EmployeeApproverComboboxProps> =
     });
   }, [open, trimmed, employees, formatDisplay]);
 
-  const visibleEmployees = useMemo(() => filtered.slice(0, MAX_RENDERED_OPTIONS), [filtered]);
+  const visibleEmployees = useMemo(() => {
+    const pinnedNorm = normalizeCodeForMatch(pinEmployeeCode);
+    if (!pinnedNorm) {
+      return filtered.slice(0, MAX_RENDERED_OPTIONS);
+    }
+    const pinnedIdx = filtered.findIndex(
+      (emp) => normalizeCodeForMatch(emp.employeeCode) === pinnedNorm
+    );
+    if (pinnedIdx <= 0) {
+      return filtered.slice(0, MAX_RENDERED_OPTIONS);
+    }
+    const pinned = filtered[pinnedIdx];
+    return [pinned, ...filtered.slice(0, pinnedIdx), ...filtered.slice(pinnedIdx + 1)].slice(
+      0,
+      MAX_RENDERED_OPTIONS
+    );
+  }, [filtered, pinEmployeeCode]);
 
   const updatePosition = useCallback(() => {
     if (!containerRef.current) return;
