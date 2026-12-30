@@ -467,4 +467,128 @@ describe('Code Review Remediation Regression Tests', () => {
       else process.env.NODE_ENV = origNodeEnv;
     }
   });
+
+  it('CR-08: PrismaRepository.getDashboardSummaryData aggregates counts in DB and limits recentRequests to 8', async () => {
+    const now = new Date('2026-12-30T08:00:00.000Z');
+    const makeRow = (
+      id: string,
+      status: string,
+      currentStage: number,
+      stages: Array<{
+        stageNumber: number;
+        status: string;
+        assignedApproverId: string | null;
+        assignedApproverIds: string[];
+        approvalPolicy: string | null;
+        stageApprovals: unknown;
+      }>
+    ) => ({
+      id,
+      changeNo: null,
+      status,
+      currentStage,
+      requestType: 'Change',
+      locationDivision: 'GD',
+      line: 'Block',
+      operation: 'OP-1',
+      purpose: 'Test',
+      purposeOtherDetail: null,
+      changingPoint: 'Spec',
+      requesterId: 'user-req-1',
+      requesterDeptId: 'dept-1',
+      requesterDepartmentName: 'Assembly',
+      requesterPicEmail: 'req@company.example',
+      rejectionBehavior: 'stop',
+      submittedAt: now,
+      finalApprovedAt: null,
+      rejectedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      requester: { id: 'user-req-1', displayName: 'Requester', employeeCode: 'E1001', email: 'req@company.example' },
+      items: [],
+      approvalStages: stages.map((s, idx) => ({
+        id: `${id}-stg-${idx}`,
+        requestId: id,
+        stageName: `Stage ${s.stageNumber}`,
+        expectedRoleLabel: 'Approver',
+        actedById: null,
+        actedByEmployeeCode: null,
+        actedByRole: null,
+        decision: null,
+        comments: null,
+        actedAt: null,
+        assignedApprover: null,
+        actedBy: null,
+        ...s
+      }))
+    });
+
+    const recentRow = makeRow('req-recent', 'IN_APPROVAL', 3, []);
+    const pendingMatch = makeRow('req-pending-match', 'IN_APPROVAL', 3, [
+      {
+        stageNumber: 3,
+        status: 'PENDING',
+        assignedApproverId: 'actor-1',
+        assignedApproverIds: ['actor-1', 'actor-2'],
+        approvalPolicy: 'ALL_REQUIRED',
+        stageApprovals: []
+      }
+    ]);
+    const pendingAlreadyApproved = makeRow('req-pending-done', 'IN_APPROVAL', 3, [
+      {
+        stageNumber: 3,
+        status: 'PENDING',
+        assignedApproverId: 'actor-1',
+        assignedApproverIds: ['actor-1', 'actor-2'],
+        approvalPolicy: 'ALL_REQUIRED',
+        stageApprovals: [{ actorId: 'actor-1', decision: 'APPROVE', actedAt: now.toISOString() }]
+      }
+    ]);
+
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([recentRow])
+      .mockResolvedValueOnce([pendingMatch, pendingAlreadyApproved]);
+    const groupBy = vi.fn().mockResolvedValue([
+      { status: 'DRAFT', _count: { _all: 2 } },
+      { status: 'IN_APPROVAL', _count: { _all: 5 } },
+      { status: 'FINAL_APPROVED', _count: { _all: 4 } },
+      { status: 'REJECTED', _count: { _all: 1 } },
+      { status: 'RETURNED_FOR_CORRECTION', _count: { _all: 2 } }
+    ]);
+    const count = vi.fn().mockResolvedValue(3);
+
+    const mockPrisma = {
+      changeRequest: { groupBy, count, findMany },
+      user: { findMany: vi.fn().mockResolvedValue([]) }
+    };
+
+    const prismaRepo = new PrismaRepository(mockPrisma as never);
+    const result = await prismaRepo.getDashboardSummaryData({
+      actorId: 'actor-1',
+      isGpsUser: false,
+      canCreateRequest: true,
+      isApprover: true,
+      accessibleDeptIds: ['dept-1'],
+      recentLimit: 8
+    });
+
+    expect(groupBy).toHaveBeenCalledTimes(1);
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ take: 8, orderBy: { updatedAt: 'desc' } })
+    );
+    expect(result.counts).toEqual({
+      total: 14,
+      draft: 2,
+      inApproval: 5,
+      finalApproved: 4,
+      rejected: 3,
+      myRequestsCount: 3,
+      pendingMyApprovalCount: 1
+    });
+    expect(result.recentRequests).toHaveLength(1);
+    expect(result.pendingApprovals.map((r) => r.id)).toEqual(['req-pending-match']);
+  });
 });

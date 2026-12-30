@@ -39,6 +39,8 @@ import {
   AuthRecordPruneResult,
   CommitStageTransitionInput,
   CreateRequestInput,
+  DashboardSummaryDataInput,
+  DashboardSummaryDataResult,
   IDataRepository,
   RecordPartialStageApprovalInput,
   RequestListFilter,
@@ -1048,7 +1050,7 @@ export class PrismaRepository implements IDataRepository {
     };
   }
 
-  async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
+  private buildRequestListWhere(filter?: RequestListFilter): Record<string, any> {
     const andClauses: any[] = [];
     const where: any = {};
     if (filter?.requesterId) where.requesterId = filter.requesterId;
@@ -1132,6 +1134,129 @@ export class PrismaRepository implements IDataRepository {
     if (andClauses.length > 0) {
       where.AND = andClauses;
     }
+    return where;
+  }
+
+  async getDashboardSummaryData(
+    input: DashboardSummaryDataInput
+  ): Promise<DashboardSummaryDataResult> {
+    const scopeFilter: RequestListFilter = input.isGpsUser
+      ? {
+          excludeDrafts: true,
+          fromDate: input.fromDate,
+          toDate: input.toDate
+        }
+      : {
+          fromDate: input.fromDate,
+          toDate: input.toDate,
+          visibleTo: {
+            userId: input.actorId,
+            accessibleDeptIds: input.accessibleDeptIds
+          }
+        };
+
+    const baseWhere = this.buildRequestListWhere(scopeFilter);
+    const recentLimit = input.recentLimit ?? 8;
+
+    const pendingWhere = {
+      AND: [
+        baseWhere,
+        { status: 'IN_APPROVAL' },
+        {
+          approvalStages: {
+            some: {
+              status: 'PENDING',
+              OR: [
+                { assignedApproverId: input.actorId },
+                { assignedApproverIds: { has: input.actorId } }
+              ]
+            }
+          }
+        }
+      ]
+    };
+
+    const [groupedCounts, myRequestsCount, recentRows, pendingRows] = await Promise.all([
+      this.prisma.changeRequest.groupBy({
+        by: ['status'],
+        where: baseWhere,
+        _count: { _all: true }
+      }),
+      input.canCreateRequest
+        ? this.prisma.changeRequest.count({
+            where: {
+              AND: [baseWhere, { requesterId: input.actorId }]
+            }
+          })
+        : Promise.resolve(0),
+      this.prisma.changeRequest.findMany({
+        where: baseWhere,
+        include: REQUEST_INCLUDE,
+        orderBy: { updatedAt: 'desc' },
+        take: recentLimit
+      }),
+      input.isApprover
+        ? this.prisma.changeRequest.findMany({
+            where: pendingWhere,
+            include: REQUEST_INCLUDE,
+            orderBy: { updatedAt: 'desc' }
+          })
+        : Promise.resolve([])
+    ]);
+
+    const directory = await this.loadApproverDirectory([...recentRows, ...pendingRows]);
+    const recentRequests = recentRows.map((r) => mapRequest(r, directory));
+    const pendingApprovals = pendingRows
+      .map((r) => mapRequest(r, directory))
+      .filter(
+        (r) =>
+          r.status === 'IN_APPROVAL' &&
+          r.approvalStages.some((s) => {
+            if (s.stageNumber !== r.currentStage || s.status !== 'PENDING') return false;
+            if (!resolveStageApproverIds(s).includes(input.actorId)) return false;
+            if (
+              s.approvalPolicy === 'ALL_REQUIRED' &&
+              s.stageApprovals?.some((a) => a.actorId === input.actorId)
+            ) {
+              return false;
+            }
+            return true;
+          })
+      );
+
+    let total = 0;
+    let draft = 0;
+    let inApproval = 0;
+    let finalApproved = 0;
+    let rejected = 0;
+    for (const row of groupedCounts) {
+      const n = Number(row._count._all ?? 0);
+      total += n;
+      if (row.status === 'DRAFT' && !input.isGpsUser) draft += n;
+      else if (row.status === 'IN_APPROVAL') inApproval += n;
+      else if (row.status === 'FINAL_APPROVED') finalApproved += n;
+      else if (row.status === 'REJECTED' || row.status === 'RETURNED_FOR_CORRECTION') {
+        rejected += n;
+      }
+    }
+
+    return {
+      counts: {
+        total,
+        draft,
+        inApproval,
+        finalApproved,
+        rejected,
+        myRequestsCount,
+        pendingMyApprovalCount: pendingApprovals.length
+      },
+      pendingApprovals,
+      recentRequests
+    };
+  }
+
+  async listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]> {
+    const where = this.buildRequestListWhere(filter);
 
     const useDbPagination =
       !filter?.assignedApproverId &&

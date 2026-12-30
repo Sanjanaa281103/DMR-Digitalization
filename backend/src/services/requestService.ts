@@ -377,6 +377,96 @@ export class RequestService {
     return matching.filter((req) => canUserViewRequest(actor, req, accessibleDeptIds));
   }
 
+  async getDashboardSummary(
+    actor: UserWithDepartment,
+    dateRange?: { fromDate?: Date; toDate?: Date }
+  ): Promise<{
+    isGpsUser: boolean;
+    canCreateRequest: boolean;
+    isApprover: boolean;
+    counts: {
+      total: number;
+      draft: number;
+      inApproval: number;
+      finalApproved: number;
+      rejected: number;
+      myRequestsCount: number;
+      pendingMyApprovalCount: number;
+    };
+    pendingApprovals: ChangeRequestRecord[];
+    recentRequests: ChangeRequestRecord[];
+  }> {
+    if (this.repo.getDashboardSummaryData) {
+      const isGpsUser = isGpsPrivilegedUser(actor);
+      const canCreateRequest = canUserCreateRequests(actor);
+      const [allDepartments, mappings] = await Promise.all([
+        isGpsUser ? Promise.resolve([]) : this.integrations.directory.listDepartments(),
+        this.integrations.approvalMapping.listMappings()
+      ]);
+
+      const accessibleDeptIds = isGpsUser
+        ? new Set<string>()
+        : resolveAccessibleDepartmentIdsForApprover({
+            userId: actor.id,
+            userDepartment: actor.department,
+            allDepartments,
+            mappings
+          });
+      if (!isGpsUser && actor.departmentId) {
+        accessibleDeptIds.add(actor.departmentId);
+      }
+
+      const isApprover = await this.isAuthorizedApprover(actor, mappings);
+      const summary = await this.repo.getDashboardSummaryData({
+        actorId: actor.id,
+        isGpsUser,
+        canCreateRequest,
+        isApprover,
+        fromDate: dateRange?.fromDate,
+        toDate: dateRange?.toDate,
+        accessibleDeptIds: Array.from(accessibleDeptIds),
+        recentLimit: 8
+      });
+
+      return {
+        isGpsUser,
+        canCreateRequest,
+        isApprover,
+        counts: summary.counts,
+        pendingApprovals: summary.pendingApprovals,
+        recentRequests: summary.recentRequests
+      };
+    }
+
+    const {
+      isGpsUser,
+      canCreateRequest,
+      isApprover,
+      scopedRequests,
+      myRequests,
+      pendingMyApproval
+    } = await this.getDashboardData(actor, dateRange);
+
+    return {
+      isGpsUser,
+      canCreateRequest,
+      isApprover,
+      counts: {
+        total: scopedRequests.length,
+        draft: isGpsUser ? 0 : scopedRequests.filter((r) => r.status === 'DRAFT').length,
+        inApproval: scopedRequests.filter((r) => r.status === 'IN_APPROVAL').length,
+        finalApproved: scopedRequests.filter((r) => r.status === 'FINAL_APPROVED').length,
+        rejected: scopedRequests.filter(
+          (r) => r.status === 'REJECTED' || r.status === 'RETURNED_FOR_CORRECTION'
+        ).length,
+        myRequestsCount: myRequests.length,
+        pendingMyApprovalCount: pendingMyApproval.length
+      },
+      pendingApprovals: pendingMyApproval,
+      recentRequests: scopedRequests.slice(0, 8)
+    };
+  }
+
   async getDashboardData(
     actor: UserWithDepartment,
     dateRange?: { fromDate?: Date; toDate?: Date }

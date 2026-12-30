@@ -119,6 +119,12 @@ model ChangeRequest {
   approvalStages          ApprovalStageRecord[]
   notifications           NotificationLog[]
   auditEvents             AuditEvent[]
+
+  @@index([status])
+  @@index([requesterId])
+  @@index([requesterDeptId])
+  @@index([submittedAt])
+  @@index([updatedAt])
 }
 
 model ChangePointItem {
@@ -161,6 +167,8 @@ model ApprovalStageRecord {
   updatedAt          DateTime      @updatedAt
 
   @@unique([requestId, stageNumber])
+  @@index([status])
+  @@index([assignedApproverId])
 }
 
 model NotificationLog {
@@ -177,6 +185,9 @@ model NotificationLog {
   deliveryChannel String         @default("DEV_PREVIEW_LOG")
   status          String         @default("LOGGED")
   createdAt       DateTime       @default(now())
+
+  @@index([requestId])
+  @@index([eventType])
 }
 
 model AuditEvent {
@@ -192,6 +203,8 @@ model AuditEvent {
   summary      String
   metadataJson String?
   createdAt    DateTime       @default(now())
+
+  @@index([requestId])
 }
 
 model AuthCredential {

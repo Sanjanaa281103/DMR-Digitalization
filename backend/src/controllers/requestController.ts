@@ -145,22 +145,10 @@ export class RequestController {
         isGpsUser,
         canCreateRequest,
         isApprover,
-        scopedRequests,
-        myRequests,
-        pendingMyApproval
-      } = await this.requestService.getDashboardData(actor, { fromDate, toDate });
-
-      const counts = {
-        total: scopedRequests.length,
-        draft: isGpsUser ? 0 : scopedRequests.filter((r) => r.status === 'DRAFT').length,
-        inApproval: scopedRequests.filter((r) => r.status === 'IN_APPROVAL').length,
-        finalApproved: scopedRequests.filter((r) => r.status === 'FINAL_APPROVED').length,
-        rejected: scopedRequests.filter(
-          (r) => r.status === 'REJECTED' || r.status === 'RETURNED_FOR_CORRECTION'
-        ).length,
-        myRequestsCount: myRequests.length,
-        pendingMyApprovalCount: pendingMyApproval.length
-      };
+        counts,
+        pendingApprovals,
+        recentRequests
+      } = await this.requestService.getDashboardSummary(actor, { fromDate, toDate });
 
       res.json({
         visibilityScope: isGpsUser ? 'ALL_DEPARTMENTS' : 'DEPARTMENT_ONLY',
@@ -169,8 +157,8 @@ export class RequestController {
         canCreateRequest,
         isGpsUser,
         counts,
-        pendingApprovals: pendingMyApproval,
-        recentRequests: scopedRequests.slice(0, 8)
+        pendingApprovals,
+        recentRequests
       });
     } catch (err) {
       next(err);

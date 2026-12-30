@@ -90,6 +90,31 @@ export interface AuthRecordPruneResult {
   rateLimitsDeleted: number;
 }
 
+export interface DashboardSummaryDataInput {
+  actorId: string;
+  isGpsUser: boolean;
+  canCreateRequest: boolean;
+  isApprover: boolean;
+  fromDate?: Date;
+  toDate?: Date;
+  accessibleDeptIds: string[];
+  recentLimit?: number;
+}
+
+export interface DashboardSummaryDataResult {
+  counts: {
+    total: number;
+    draft: number;
+    inApproval: number;
+    finalApproved: number;
+    rejected: number;
+    myRequestsCount: number;
+    pendingMyApprovalCount: number;
+  };
+  pendingApprovals: ChangeRequestRecord[];
+  recentRequests: ChangeRequestRecord[];
+}
+
 export type ApprovalStagePatch = Partial<
   Pick<
     ApprovalStageRecordDto,
@@ -240,6 +265,7 @@ export interface IDataRepository {
 
   // Change Requests
   listRequests(filter?: RequestListFilter): Promise<ChangeRequestRecord[]>;
+  getDashboardSummaryData?(input: DashboardSummaryDataInput): Promise<DashboardSummaryDataResult>;
   hasUserAssignedNonDraftStage?(userId: string): Promise<boolean>;
   getRequestById(id: string): Promise<ChangeRequestRecord | null>;
   getRequestByChangeNo(changeNo: string): Promise<ChangeRequestRecord | null>;
