@@ -192,7 +192,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(requesterPdf.status).toBe(200);
     expect(requesterPdf.headers['content-type']).toContain('application/pdf');
     expect(requesterPdf.headers['content-disposition']).toBe(
-      `attachment; filename="DMR_${requestId}.pdf"`
+      'attachment; filename="DMR.pdf"'
     );
 
     const pdfBuf = requesterPdf.body as Buffer;
@@ -206,7 +206,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .parse(binaryParser);
     expect(gpsPdf.status).toBe(200);
     expect(gpsPdf.headers['content-disposition']).toBe(
-      `attachment; filename="DMR_${requestId}.pdf"`
+      'attachment; filename="DMR.pdf"'
     );
 
     const afterRequest = await repo.getRequestById(requestId);
@@ -260,7 +260,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .parse(binaryParser);
     expect(draftPdfRes.status).toBe(200);
     expect(draftPdfRes.headers['content-disposition']).toBe(
-      `attachment; filename="DMR_${draftId}.pdf"`
+      'attachment; filename="DMR.pdf"'
     );
     const draftText = extractPdfText(draftPdfRes.body as Buffer);
     expect(draftText).toContain('DRAFT (NOT SUBMITTED)');
@@ -315,9 +315,15 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
       .parse(binaryParser);
     expect(pendingPdfRes.status).toBe(200);
     expect(pendingPdfRes.headers['content-disposition']).toBe(
-      `attachment; filename="DMR_${req1Id}.pdf"`
+      'attachment; filename="DMR.pdf"'
     );
     const pendingText = extractPdfText(pendingPdfRes.body as Buffer);
+    expect(pendingText).toContain('YEAR OF ESTABLISHMENT');
+    expect(pendingText).toContain('DATE');
+    expect(pendingText).not.toContain('DATE OF REV');
+    expect(pendingText).not.toContain('RETENTION PERIOD');
+    expect(pendingText).not.toContain('5 years');
+    expect(pendingText).not.toContain('Originator / User');
     expect(pendingText).toContain('Pending GPS TL/GL Approval (Stage 3)');
     expect(pendingText).toContain('IN APPROVAL (STAGE 2/5)');
     expect(pendingText).toContain('Other — Line rebalance safety stock');
@@ -751,12 +757,12 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(text).toContain('Action Required');
   });
 
-  it('formats PDF filenames with DMR_<ChangeNumber>.pdf when assigned, DMR_<RequestId>.pdf before Stage 3, and DMR.pdf if both are absent', () => {
+  it('formats PDF filenames with DMR_<ChangeNumber>.pdf when assigned and DMR.pdf when not yet assigned', () => {
     expect(formatPdfDownloadFilename('GPS12260006')).toBe('DMR_GPS12260006.pdf');
     expect(formatPdfDownloadFilename('GPS0120260005')).toBe('DMR_GPS0120260005.pdf');
     expect(formatPdfDownloadFilename('GPS0120270001')).toBe('DMR_GPS0120270001.pdf');
-    expect(formatPdfDownloadFilename(null, 'req-abc123')).toBe('DMR_req-abc123.pdf');
-    expect(formatPdfDownloadFilename('', 'req-xyz999')).toBe('DMR_req-xyz999.pdf');
+    expect(formatPdfDownloadFilename(null, 'req-abc123')).toBe('DMR.pdf');
+    expect(formatPdfDownloadFilename('', 'req-xyz999')).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename(null)).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename(undefined)).toBe('DMR.pdf');
     expect(formatPdfDownloadFilename('')).toBe('DMR.pdf');

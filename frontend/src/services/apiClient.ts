@@ -59,7 +59,7 @@ export async function apiFetch<T>(
 
 export function formatPdfDownloadFilename(
   changeNo?: string | null,
-  fallbackRequestId?: string | null
+  _fallbackRequestId?: string | null
 ): string {
   const trimmed = changeNo?.trim();
   if (trimmed) {
@@ -68,20 +68,12 @@ export function formatPdfDownloadFilename(
       return `DMR_${safeChangeNo}.pdf`;
     }
   }
-  const trimmedId = fallbackRequestId?.trim();
-  if (trimmedId) {
-    const safeId = trimmedId.replace(/[^A-Za-z0-9_-]/g, '');
-    if (safeId) {
-      return `DMR_${safeId}.pdf`;
-    }
-  }
   return 'DMR.pdf';
 }
 
 function parseDownloadFilename(
   headerValue: string | null,
-  changeNo?: string | null,
-  fallbackRequestId?: string | null
+  changeNo?: string | null
 ): string {
   if (headerValue) {
     const match = /filename="?([^";]+)"?/i.exec(headerValue);
@@ -89,7 +81,7 @@ function parseDownloadFilename(
       return match[1].trim();
     }
   }
-  return formatPdfDownloadFilename(changeNo, fallbackRequestId);
+  return formatPdfDownloadFilename(changeNo);
 }
 
 export async function downloadRequestPdf(
@@ -118,8 +110,7 @@ export async function downloadRequestPdf(
   const blob = await response.blob();
   const filename = parseDownloadFilename(
     response.headers.get('Content-Disposition'),
-    changeNo,
-    requestId
+    changeNo
   );
 
   const objectUrl = URL.createObjectURL(blob);

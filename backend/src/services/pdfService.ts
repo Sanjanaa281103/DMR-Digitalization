@@ -267,7 +267,7 @@ export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
 
 export function formatPdfDownloadFilename(
   changeNo: string | null | undefined,
-  fallbackRequestId?: string | null
+  _fallbackRequestId?: string | null
 ): string {
   const trimmed = changeNo?.trim();
   if (trimmed) {
@@ -276,18 +276,11 @@ export function formatPdfDownloadFilename(
       return `DMR_${safeChangeNo}.pdf`;
     }
   }
-  const trimmedId = fallbackRequestId?.trim();
-  if (trimmedId) {
-    const safeId = trimmedId.replace(/[^A-Za-z0-9_-]/g, '');
-    if (safeId) {
-      return `DMR_${safeId}.pdf`;
-    }
-  }
   return 'DMR.pdf';
 }
 
 export function buildPdfFilename(request: ChangeRequestRecord): string {
-  return formatPdfDownloadFilename(request.changeNo, request.id);
+  return formatPdfDownloadFilename(request.changeNo);
 }
 
 export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promise<Buffer> {
@@ -470,31 +463,28 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           { width: leftWidth - 22, lineGap: 1.4 }
         );
 
-      // Right 2x2 Sheet Metadata Grid
+      // Right 2-row Sheet Metadata Grid (Year of Establishment & Date only)
       const rx = MARGIN_X + leftWidth;
-      const colW = rightWidth / 2;
       const rowH = headerHeight / 2;
 
       const metaCells = [
-        { x: rx, cy: y, label: 'Year of Est.', value: '2016' },
-        { x: rx + colW, cy: y, label: 'Date of Rev / No. of Rev', value: '—  |  Rev. 0' },
-        { x: rx, cy: y + rowH, label: 'Retention Period', value: '5 years' },
+        { x: rx, cy: y, label: 'Year of Establishment', value: '2016' },
         {
-          x: rx + colW,
+          x: rx,
           cy: y + rowH,
-          label: 'Form Date',
+          label: 'Date',
           value: formatShortDate(request.submittedAt ?? request.createdAt)
         }
       ];
 
       for (const cell of metaCells) {
-        drawRect(cell.x, cell.cy, colW, rowH, COLORS.cardTint, COLORS.tableHeaderBorder, 0.75);
+        drawRect(cell.x, cell.cy, rightWidth, rowH, COLORS.cardTint, COLORS.tableHeaderBorder, 0.75);
         doc
           .font('Helvetica-Bold')
           .fontSize(6.5)
           .fillColor(COLORS.slate500)
           .text(cell.label.toUpperCase(), cell.x + 7, cell.cy + 4.5, {
-            width: colW - 14,
+            width: rightWidth - 14,
             lineBreak: false
           });
         doc
@@ -502,7 +492,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           .fontSize(8.4)
           .fillColor(COLORS.navyDark)
           .text(sanitizePdfText(cell.value), cell.x + 7, cell.cy + 14.5, {
-            width: colW - 14,
+            width: rightWidth - 14,
             lineBreak: false
           });
       }
@@ -586,7 +576,7 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       );
       const changingPointH = Math.max(
         18,
-        doc.font('Helvetica-Bold').fontSize(8.2).heightOfString(changingPointText, {
+        doc.font('Helvetica').fontSize(8.2).heightOfString(changingPointText, {
           width: leftW - 112
         }) + 6
       );
@@ -707,9 +697,9 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
         .fillColor(COLORS.navyDark)
         .text('3) Changing point:', leftX + 14, ly, { lineBreak: false });
       doc
-        .font('Helvetica-Bold')
+        .font('Helvetica')
         .fontSize(8.2)
-        .fillColor(COLORS.navyDark)
+        .fillColor(COLORS.slate900)
         .text(changingPointText, leftX + 102, ly, { width: leftW - 112 });
 
       // Right Panel: Requester & Department
@@ -999,15 +989,6 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
           .fontSize(7.2)
           .fillColor(COLORS.navyDark)
           .text('Requester', bx + 4, y + 4, {
-            width: boxW - 8,
-            align: 'center',
-            lineBreak: false
-          });
-        doc
-          .font('Helvetica')
-          .fontSize(6.4)
-          .fillColor(COLORS.slate600)
-          .text('Originator / User', bx + 4, y + 12.5, {
             width: boxW - 8,
             align: 'center',
             lineBreak: false

@@ -1033,7 +1033,7 @@ export const RequestFormPage: React.FC = () => {
             </div>
 
             {selectedDept ? (
-              <div className="p-3 sm:p-3.5 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-2.5">
+              <div className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-[#eff6ff] via-[#f4f9ff] to-[#ecfdf5]/70 border border-blue-200/80 text-xs text-navy-900 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold flex items-center gap-1.5 text-[#0f2b5c]">
                     <GitBranch className="w-4 h-4 text-[#0d9488]" />
@@ -1078,15 +1078,15 @@ export const RequestFormPage: React.FC = () => {
                       return (
                         <li
                           key={item.key}
-                          className={`h-full min-w-0 bg-white rounded-xl border border-blue-200/90 border-t-2 p-2.5 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col justify-between gap-1.5 ${
+                          className={`h-full min-w-0 bg-white rounded-xl border border-blue-200/90 border-t-2 p-2 shadow-[0_1px_4px_rgba(15,39,68,0.06)] hover:border-blue-300 transition-colors flex flex-col gap-2 ${
                             errMsg ? 'border-red-300 border-t-red-500' : 'border-t-[#185fa8]'
                           }`}
                         >
-                          <div className="min-h-[2.3rem] text-[11px] font-bold leading-tight text-[#0b1f44]">
+                          <div className="min-h-[2.4rem] text-[11px] font-bold leading-snug text-[#0b1f44] space-y-1">
                             <span className="text-[#185fa8] block">{item.stageLabel}</span>
-                            <span>{item.roleTitle}</span>
+                            <span className="block">{item.roleTitle}</span>
                           </div>
-                          <div className="mt-auto space-y-1">
+                          <div className="space-y-1">
                             <EmployeeApproverCombobox
                               id={item.id}
                               ariaLabel={item.ariaLabel}
@@ -1138,20 +1138,22 @@ export const RequestFormPage: React.FC = () => {
                                 });
                               }}
                             />
-                            <div className="min-h-[1.85rem] space-y-0.5 leading-tight">
-                              <div
-                                className="text-[10px] font-medium text-slate-600 truncate"
-                                title={selectedDesignation}
-                              >
-                                {selectedDesignation}
+                            {selectedOption && (
+                              <div className="pt-0.5 space-y-0.5 leading-tight">
+                                <div
+                                  className="text-[10px] font-medium text-slate-600 truncate"
+                                  title={selectedDesignation}
+                                >
+                                  {selectedDesignation}
+                                </div>
+                                <div
+                                  className="text-[10px] text-slate-500 truncate"
+                                  title={selectedOption.email}
+                                >
+                                  {selectedOption.email}
+                                </div>
                               </div>
-                              <div
-                                className="text-[10px] text-slate-500 truncate"
-                                title={selectedOption?.email ?? ''}
-                              >
-                                {selectedOption?.email ?? ''}
-                              </div>
-                            </div>
+                            )}
                             {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                           </div>
                         </li>
