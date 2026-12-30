@@ -639,11 +639,11 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     expect(formSrc).toContain("getCachedEmployees({ stage: 3, role: 'GL' })");
     expect(formSrc).toContain('getCachedEmployees({ stage: 4 })');
     expect(formSrc).toContain('getCachedEmployees({ stage: 5 })');
-    expect(formSrc).toContain('employees={stageEmployees[item.key]}');
+    expect(formSrc).toContain('employees={optionsForStage}');
     expect(detailSrc).toContain('stage: nextApprovalStage.stageNumber');
   });
 
-  it('wires 6 consistent approval routing cards and testing employee E23790 across all stages without altering backend rules', async () => {
+  it('wires 6 consistent approval routing cards and real-API test employee 23790 across all stages without dummy data', async () => {
     const formSrc = fs.readFileSync(
       path.resolve(__dirname, '../../frontend/src/pages/RequestFormPage.tsx'),
       'utf8'
@@ -653,17 +653,17 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
     // All 6 stage cards appear in exact order with Stage 3A & Stage 3B separated
     const expectedHeadings = [
       "stageLabel: 'Stage 1'",
-      'roleTitle: "Requester\'s Department Manager"',
+      "roleTitle: 'User Manager Approval'",
       "stageLabel: 'Stage 2'",
-      "roleTitle: \"Requester's Department HOD\"",
+      "roleTitle: 'User HOD Approval'",
       "stageLabel: 'Stage 3A'",
-      "roleTitle: 'GPS TL'",
+      "roleTitle: 'GPS TL Approval'",
       "stageLabel: 'Stage 3B'",
-      "roleTitle: 'GPS GL'",
+      "roleTitle: 'GPS GL Approval'",
       "stageLabel: 'Stage 4'",
-      "roleTitle: 'GPS Deputy Manager (DM)'",
+      "roleTitle: 'GPS Deputy Manager (DM) Approval'",
       "stageLabel: 'Stage 5'",
-      "roleTitle: 'GPS Manager/HOD'"
+      "roleTitle: 'GPS Manager/HOD Approval'"
     ];
     let lastPos = -1;
     for (const marker of expectedHeadings) {
@@ -672,15 +672,15 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
       lastPos = pos;
     }
 
-    // All 6 dropdown lists pass through withTestStageApprover
-    expect(formSrc).toContain("'1': withTestStageApprover(s1.employees)");
-    expect(formSrc).toContain("'2': withTestStageApprover(s2.employees)");
-    expect(formSrc).toContain("'3_TL': withTestStageApprover(s3Tl.employees)");
-    expect(formSrc).toContain("'3_GL': withTestStageApprover(s3Gl.employees)");
-    expect(formSrc).toContain("'4': withTestStageApprover(s4.employees)");
-    expect(formSrc).toContain("'5': withTestStageApprover(s5.employees)");
+    // All 6 dropdown lists pass through withResolvedTestStageApprover
+    expect(formSrc).toContain("'1': withResolvedTestStageApprover(stageEmployees['1'], resolvedTestApprover)");
+    expect(formSrc).toContain("'2': withResolvedTestStageApprover(stageEmployees['2'], resolvedTestApprover)");
+    expect(formSrc).toContain("'3_TL': withResolvedTestStageApprover(stageEmployees['3_TL'], resolvedTestApprover)");
+    expect(formSrc).toContain("'3_GL': withResolvedTestStageApprover(stageEmployees['3_GL'], resolvedTestApprover)");
+    expect(formSrc).toContain("'4': withResolvedTestStageApprover(stageEmployees['4'], resolvedTestApprover)");
+    expect(formSrc).toContain("'5': withResolvedTestStageApprover(stageEmployees['5'], resolvedTestApprover)");
 
-    // Helper preserves existing employees, makes E23790 available across all stages, and avoids duplicates
+    // Helper uses only real API records (never dummy details) and deduplicates 23790 / E23790 / leading zeros
     const existing = [
       {
         employeeCode: '00101',
@@ -691,21 +691,39 @@ describe('Dynamic GPS Approver Filtering (Department, Designation & Hierarchy â€
         email: 'bob@company.example'
       }
     ];
-    const enriched = helper.withTestStageApprover(existing);
+    const real23790 = {
+      employeeCode: '23790',
+      displayName: 'REAL API USER',
+      designation: 'ENGINEER',
+      departmentCode: '099',
+      departmentName: 'INFORMATION SYSTEMS',
+      email: 'real.23790@company.example'
+    };
+    expect(helper.findRealTestStageApprover(existing)).toBeNull();
+    expect(helper.findRealTestStageApprover([...existing, { ...real23790, employeeCode: '023790' }])).toMatchObject({
+      employeeCode: '023790',
+      displayName: 'REAL API USER'
+    });
+    expect(helper.withResolvedTestStageApprover(existing, null)).toHaveLength(1);
+
+    const enriched = helper.withResolvedTestStageApprover(existing, real23790);
     expect(enriched).toHaveLength(2);
     expect(enriched[0].employeeCode).toBe('00101');
-    expect(enriched[1].employeeCode).toBe('E23790');
+    expect(enriched[1].employeeCode).toBe('23790');
 
-    // No duplicate if directory already returned E23790 or 23790
-    expect(helper.withTestStageApprover(enriched)).toHaveLength(2);
+    // No duplicate if directory already returned E23790 or 23790 or 023790
+    expect(helper.withResolvedTestStageApprover(enriched, real23790)).toHaveLength(2);
     expect(
-      helper.withTestStageApprover([
-        {
-          ...existing[0],
-          employeeCode: '23790',
-          displayName: 'DEV TESTER'
-        }
-      ])
+      helper.withResolvedTestStageApprover(
+        [{ ...existing[0], employeeCode: 'E23790', displayName: 'API VARIANT' }],
+        real23790
+      )
+    ).toHaveLength(1);
+    expect(
+      helper.withResolvedTestStageApprover(
+        [{ ...existing[0], employeeCode: '023790', displayName: 'API LEADING ZERO' }],
+        real23790
+      )
     ).toHaveLength(1);
   });
 

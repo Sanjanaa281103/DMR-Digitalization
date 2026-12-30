@@ -10,6 +10,7 @@ import {
   isUserAuthorizedApprover
 } from '../services/requestService';
 import { AppError } from '../utils/errors';
+import { clearSessionCookie, setSessionCookie } from '../utils/sessionCookie';
 import { zodErrorsToFieldMap } from '../validators/requestSchemas';
 
 const loginSchema = z.object({
@@ -94,6 +95,7 @@ export class AuthController {
         this.integrations,
         this.repo
       );
+      setSessionCookie(req, res, result.token);
       res.json({
         ...result,
         user: {
@@ -127,6 +129,7 @@ export class AuthController {
         this.integrations,
         this.repo
       );
+      setSessionCookie(req, res, result.token);
       res.json({
         ...result,
         user: {
@@ -185,6 +188,7 @@ export class AuthController {
       if (req.sessionToken) {
         await this.integrations.auth.logout(req.sessionToken);
       }
+      clearSessionCookie(req, res);
       res.json({ message: 'Signed out successfully.' });
     } catch (err) {
       next(err);

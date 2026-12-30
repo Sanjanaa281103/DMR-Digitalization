@@ -1277,10 +1277,9 @@ export class RequestService {
         ? resolveMappingStageApproverIds(gpsMapping, 5)
         : [];
       const stage3Policy = 'ALL_REQUIRED' as const;
-      const stage5Policy =
-        selectedS5 || hasExplicitStageApprovers
-          ? 'ANY_ONE'
-          : gpsMapping?.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
+      const stage5Policy = selectedS5
+        ? 'ANY_ONE'
+        : gpsMapping?.stage5ApprovalPolicy ?? env.STAGE5_APPROVAL_POLICY;
 
       const stage1User =
         selectedS1 ??

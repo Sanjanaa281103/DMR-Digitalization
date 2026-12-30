@@ -293,14 +293,29 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
 
   private async fetchAllEmployees(): Promise<DirectoryApiEmployeeRecord[]> {
     const now = Date.now();
-    if (this.cacheTtlMs > 0 && this.cachedEmployees && this.cachedEmployees.expiresAt > now) {
+    if (this.cacheTtlMs > 0 && this.cachedEmployees) {
+      if (this.cachedEmployees.expiresAt > now) {
+        return this.cachedEmployees.items;
+      }
+      // Stale-while-revalidate: serve cached employees immediately and refresh in the background
+      if (!this.inFlightFetch) {
+        void this.startEmployeesFetch().catch((err) => {
+          console.error('[Employee Directory API Background Refresh Failed]', {
+            error: err instanceof Error ? err.message : String(err)
+          });
+        });
+      }
       return this.cachedEmployees.items;
     }
     if (this.inFlightFetch) {
       return this.inFlightFetch;
     }
+    return this.startEmployeesFetch();
+  }
 
-    this.inFlightFetch = (async () => {
+  private startEmployeesFetch(): Promise<DirectoryApiEmployeeRecord[]> {
+    let promise: Promise<DirectoryApiEmployeeRecord[]>;
+    promise = (async () => {
       const items: DirectoryApiEmployeeRecord[] = [];
       const visitedUrls = new Set<string>();
 
@@ -367,13 +382,14 @@ export class ApiEmployeeDirectoryService implements IEmployeeDirectoryService {
         };
       }
       return items;
-    })();
+    })().finally(() => {
+      if (this.inFlightFetch === promise) {
+        this.inFlightFetch = null;
+      }
+    });
 
-    try {
-      return await this.inFlightFetch;
-    } finally {
-      this.inFlightFetch = null;
-    }
+    this.inFlightFetch = promise;
+    return promise;
   }
 
   private findMatchingEmployee(

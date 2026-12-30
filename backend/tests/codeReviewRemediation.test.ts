@@ -4,6 +4,7 @@ import { createApp } from '../src/app';
 import { ApiEmployeeDirectoryService } from '../src/integrations/api/apiEmployeeDirectory';
 import { ApiGpsPartMasterService } from '../src/integrations/api/apiPartMaster';
 import { MockNotificationService } from '../src/integrations/mock/mockNotificationService';
+import { CompanyEmailNotificationService } from '../src/integrations/smtp/companyEmailNotificationService';
 import { createIntegrationRegistry } from '../src/integrations/registry';
 import { LocalDevRepository } from '../src/repositories/localDevRepository';
 import { PrismaRepository } from '../src/repositories/prismaRepository';
@@ -450,6 +451,91 @@ describe('Code Review Remediation Regression Tests', () => {
     );
   });
 
+  it('CR-10: serves stale cache immediately and refreshes Employee Directory and Part Master in the background', async () => {
+    const { repo } = createContext();
+
+    let dirCall = 0;
+    const dirFetch = vi.fn().mockImplementation(async () => {
+      dirCall += 1;
+      const version = dirCall;
+      if (version > 1) {
+        await new Promise((resolve) => setTimeout(resolve, 35));
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [
+            {
+              EMPNO: 'E5001',
+              EMPNAME: `Employee v${version}`,
+              EMPGRADE: 'M1',
+              DESIGNATION: 'MANAGER',
+              DEPARTMENTCODE: 'GPS',
+              DEPARTMENTNAME: 'PC - GPS',
+              MAILID: `emp.v${version}@company.example`
+            }
+          ]
+        })
+      } as Response;
+    });
+
+    const dirService = new ApiEmployeeDirectoryService(repo, {
+      apiUrl: 'https://directory.company.example/employees',
+      apiKey: 'test-key',
+      cacheTtlMs: 120,
+      fetchFn: dirFetch as unknown as typeof fetch
+    });
+
+    const firstDir = await dirService.searchEmployees();
+    expect(firstDir[0].displayName).toBe('Employee v1');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    // Stale read returns v1 immediately while triggering background refresh to v2
+    const staleDir = await dirService.searchEmployees();
+    expect(staleDir[0].displayName).toBe('Employee v1');
+    await new Promise((resolve) => setTimeout(resolve, 75));
+
+    const refreshedDir = await dirService.searchEmployees();
+    expect(refreshedDir[0].displayName).toBe('Employee v2');
+    expect(dirFetch).toHaveBeenCalledTimes(2);
+
+    let partCall = 0;
+    const partFetch = vi.fn().mockImplementation(async () => {
+      partCall += 1;
+      const version = partCall;
+      if (version > 1) {
+        await new Promise((resolve) => setTimeout(resolve, 35));
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [{ PART_NO: 'PART-SWR', DESCRIPTION: `Part v${version}` }]
+        })
+      } as Response;
+    });
+
+    const partService = new ApiGpsPartMasterService({
+      apiUrl: 'https://parts.company.example/items',
+      apiKey: 'test-key',
+      cacheTtlMs: 120,
+      fetchFn: partFetch as unknown as typeof fetch
+    });
+
+    const firstPart = await partService.searchParts();
+    expect(firstPart[0].descriptionSpec).toBe('Part v1');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const stalePart = await partService.searchParts();
+    expect(stalePart[0].descriptionSpec).toBe('Part v1');
+    await new Promise((resolve) => setTimeout(resolve, 75));
+
+    const refreshedPart = await partService.searchParts();
+    expect(refreshedPart[0].descriptionSpec).toBe('Part v2');
+    expect(partFetch).toHaveBeenCalledTimes(2);
+  });
+
   it('CR-13: clears stale rejectedAt on resubmission and flushes in-flight notification batches', async () => {
     const { repo, requestService } = createContext();
     const requester = (await repo.getUserById('user-req-assy'))!;
@@ -615,5 +701,124 @@ describe('Code Review Remediation Regression Tests', () => {
     });
     expect(result.recentRequests).toHaveLength(1);
     expect(result.pendingApprovals.map((r) => r.id)).toEqual(['req-pending-match']);
+  });
+
+  it('CR-13: retries transient SMTP errors once before logging FAILED and avoids retrying permanent auth errors', async () => {
+    const { repo } = createContext();
+    const transientErr = Object.assign(new Error('Temporary reset'), { code: 'ECONNRESET' });
+    const sendMailTransient = vi
+      .fn()
+      .mockRejectedValueOnce(transientErr)
+      .mockResolvedValueOnce({ messageId: 'msg-retry-ok' });
+
+    const smtpTransient = new CompanyEmailNotificationService(repo, {
+      config: {
+        host: 'smtp.company.example',
+        port: 587,
+        secure: false,
+        requireTLS: true,
+        fromAddress: 'noreply@company.example',
+        fromName: 'DMR',
+        authMethod: 'relay',
+        testMode: false
+      },
+      transporter: { sendMail: sendMailTransient }
+    });
+
+    const delivered = await smtpTransient.send({
+      requestId: 'req-smtp-1',
+      changeNo: 'Pending',
+      stageNumber: 1,
+      eventType: 'APPROVAL_REQUEST',
+      recipientEmail: 'approver@company.example',
+      recipientName: 'Approver',
+      subject: 'DMR Approval Required',
+      messageBody: 'Please review.'
+    });
+    expect(sendMailTransient).toHaveBeenCalledTimes(2);
+    expect(delivered.status).toBe('SENT');
+    expect(await repo.listNotifications({ requestId: 'req-smtp-1' })).toHaveLength(1);
+
+    const permErr = Object.assign(new Error('535 Auth failed'), { responseCode: 535 });
+    const sendMailPermanent = vi.fn().mockRejectedValue(permErr);
+    const smtpPerm = new CompanyEmailNotificationService(repo, {
+      config: {
+        host: 'smtp.company.example',
+        port: 587,
+        secure: false,
+        requireTLS: true,
+        fromAddress: 'noreply@company.example',
+        fromName: 'DMR',
+        authMethod: 'relay',
+        testMode: false
+      },
+      transporter: { sendMail: sendMailPermanent }
+    });
+
+    const failed = await smtpPerm.send({
+      requestId: 'req-smtp-2',
+      changeNo: 'Pending',
+      stageNumber: 1,
+      eventType: 'APPROVAL_REQUEST',
+      recipientEmail: 'approver@company.example',
+      recipientName: 'Approver',
+      subject: 'DMR Approval Required',
+      messageBody: 'Please review.'
+    });
+    expect(sendMailPermanent).toHaveBeenCalledTimes(1);
+    expect(failed.status).toBe('FAILED');
+  });
+
+  it('CR-14: sets HttpOnly SameSite=Lax session cookie, enforces CSRF Origin on cookie mutations, and clears cookie on logout', async () => {
+    const { repo, integrations } = createContext();
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    await repo.upsertAuthCredential({
+      userId: requester.id,
+      employeeCode: requester.employeeCode,
+      passwordHash: await hashPassword('CookiePass!123'),
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      passwordUpdatedAt: new Date().toISOString()
+    });
+
+    const app = createApp(repo, integrations);
+    const loginRes = await request(app).post('/api/auth/login').send({
+      employeeId: requester.employeeCode,
+      password: 'CookiePass!123'
+    });
+    expect(loginRes.status).toBe(200);
+    const setCookies = loginRes.headers['set-cookie'] as unknown as string[] | undefined;
+    expect(setCookies).toBeDefined();
+    const sessionCookie = setCookies!.find((c) => c.startsWith('gps_session='))!;
+    expect(sessionCookie).toContain('HttpOnly');
+    expect(sessionCookie).toContain('SameSite=Lax');
+
+    const cookieHeader = sessionCookie.split(';')[0];
+
+    // Cookie authentication works on GET /api/auth/me without Authorization header
+    const meRes = await request(app).get('/api/auth/me').set('Cookie', cookieHeader);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user.id).toBe(requester.id);
+
+    // Cross-origin state-changing request using cookie auth is rejected with 403
+    const csrfBlocked = await request(app)
+      .post('/api/requests/drafts')
+      .set('Cookie', cookieHeader)
+      .set('Origin', 'https://evil.example')
+      .send({ items: [] });
+    expect(csrfBlocked.status).toBe(403);
+    expect(csrfBlocked.body.code).toBe('CSRF_ORIGIN_REJECTED');
+
+    // Logout clears session cookie
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', cookieHeader);
+    expect(logoutRes.status).toBe(200);
+    const logoutCookies = logoutRes.headers['set-cookie'] as unknown as string[] | undefined;
+    expect(logoutCookies?.some((c) => c.startsWith('gps_session=;') || c.includes('Max-Age=0') || c.includes('Expires=Thu, 01 Jan 1970'))).toBe(true);
+
+    // Old cookie is rejected after logout
+    const afterLogout = await request(app).get('/api/auth/me').set('Cookie', cookieHeader);
+    expect(afterLogout.status).toBe(401);
   });
 });

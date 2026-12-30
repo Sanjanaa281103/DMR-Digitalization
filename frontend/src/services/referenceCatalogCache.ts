@@ -4,9 +4,18 @@ import {
   ManagedDropdownFieldKey,
   PartCatalogItem
 } from '../types';
-import { apiFetch, getStoredSessionToken } from './apiClient';
+import { apiFetch } from './apiClient';
 
 const REFERENCE_CACHE_TTL_MS = 60_000;
+let currentSessionCacheKey = '';
+
+export function setSessionCacheKey(key: string | null): void {
+  const next = key?.trim() ?? '';
+  if (next !== currentSessionCacheKey) {
+    currentSessionCacheKey = next;
+    clearReferenceCatalogCache();
+  }
+}
 
 interface CacheEntry<T> {
   token: string;
@@ -55,7 +64,7 @@ function isEntryValid<T>(entry: CacheEntry<T> | null | undefined, currentToken: 
 export async function getCachedEmployees(
   options?: GetCachedEmployeesOptions
 ): Promise<{ adapter: string; employees: DirectoryEmployeeOption[] }> {
-  const token = getStoredSessionToken() ?? '';
+  const token = currentSessionCacheKey;
   const stageKey = options?.stage !== undefined ? String(options.stage) : 'all';
   const roleKey = options?.role ?? 'any';
   const deptKey = options?.requesterDeptId?.trim() ?? '';
@@ -90,7 +99,7 @@ export async function getCachedEmployees(
   const reqToken = token;
   const promise = apiFetch<{ adapter: string; employees: DirectoryEmployeeOption[] }>(path)
     .then((res) => {
-      if (reqToken && getStoredSessionToken() === reqToken) {
+      if (reqToken && currentSessionCacheKey === reqToken) {
         employeesCache.set(cacheKey, {
           token: reqToken,
           data: res,
@@ -116,7 +125,7 @@ export async function getCachedEmployees(
 export async function getCachedParts(options?: {
   forceRefresh?: boolean;
 }): Promise<{ adapter: string; parts: PartCatalogItem[] }> {
-  const token = getStoredSessionToken() ?? '';
+  const token = currentSessionCacheKey;
   if (!options?.forceRefresh && isEntryValid(partsCache, token)) {
     return partsCache.data;
   }
@@ -127,7 +136,7 @@ export async function getCachedParts(options?: {
   const reqToken = token;
   const promise = apiFetch<{ adapter: string; parts: PartCatalogItem[] }>('/parts')
     .then((res) => {
-      if (reqToken && getStoredSessionToken() === reqToken) {
+      if (reqToken && currentSessionCacheKey === reqToken) {
         partsCache = {
           token: reqToken,
           data: res,
@@ -149,7 +158,7 @@ export async function getCachedParts(options?: {
 export async function getCachedDropdownOptions(options?: {
   forceRefresh?: boolean;
 }): Promise<{ options: DropdownOptionsMap }> {
-  const token = getStoredSessionToken() ?? '';
+  const token = currentSessionCacheKey;
   if (!options?.forceRefresh && isEntryValid(dropdownCache, token)) {
     return dropdownCache.data;
   }
@@ -160,7 +169,7 @@ export async function getCachedDropdownOptions(options?: {
   const reqToken = token;
   const promise = apiFetch<{ options: DropdownOptionsMap }>('/dropdown-options')
     .then((res) => {
-      if (reqToken && getStoredSessionToken() === reqToken) {
+      if (reqToken && currentSessionCacheKey === reqToken) {
         dropdownCache = {
           token: reqToken,
           data: res,

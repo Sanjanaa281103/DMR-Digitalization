@@ -15,7 +15,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { ApiError, apiFetch, getStoredSessionToken } from '../services/apiClient';
+import { ApiError, apiFetch } from '../services/apiClient';
 
 type LoginView =
   | 'signin'
@@ -73,7 +73,9 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const signedOut = Boolean((location.state as { signedOut?: boolean } | null)?.signedOut);
-  const rawRedirect = new URLSearchParams(location.search).get('redirect');
+  const searchParams = new URLSearchParams(location.search);
+  const rawRedirect = searchParams.get('redirect');
+  const forceReauth = searchParams.get('reauth') === '1';
   const safeRedirectTarget =
     rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
       ? rawRedirect
@@ -117,10 +119,10 @@ export const LoginPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (hasExplicitRedirect) {
+    if (hasExplicitRedirect && forceReauth) {
       if (clearedForLocationRef.current !== location.key) {
         clearedForLocationRef.current = location.key;
-        if (currentUser || getStoredSessionToken()) {
+        if (currentUser) {
           void logout();
         }
         resetFormFields();
@@ -128,11 +130,10 @@ export const LoginPage: React.FC = () => {
         setError(null);
         setFieldErrors({});
       }
+    } else if (currentUser) {
+      navigate(hasExplicitRedirect ? safeRedirectTarget : '/dashboard', { replace: true });
+      return;
     } else {
-      if (currentUser) {
-        navigate('/dashboard', { replace: true });
-        return;
-      }
       resetFormFields();
       setView('signin');
       setError(null);
@@ -148,12 +149,14 @@ export const LoginPage: React.FC = () => {
     apiFetch<AuthStatusResponse>('/auth/status').catch(() => undefined);
   }, [
     currentUser,
+    forceReauth,
     hasExplicitRedirect,
     location.key,
     location.pathname,
     location.search,
     logout,
     navigate,
+    safeRedirectTarget,
     signedOut
   ]);
 

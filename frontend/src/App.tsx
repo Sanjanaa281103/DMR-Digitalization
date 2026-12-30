@@ -3,7 +3,6 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react
 import { ShieldAlert } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { getStoredSessionToken } from './services/apiClient';
 import { AdminSetupPage } from './pages/AdminSetupPage';
 import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -13,13 +12,12 @@ import { RequestDetailPage } from './pages/RequestDetailPage';
 import { RequestFormPage } from './pages/RequestFormPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, loading, logout } = useAuth();
+  const { currentUser, loading } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
     const verifySessionOnHistoryNavigation = () => {
-      if (!getStoredSessionToken()) {
-        logout();
+      if (!currentUser) {
         navigate('/login', { replace: true });
       }
     };
@@ -29,7 +27,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
       window.removeEventListener('popstate', verifySessionOnHistoryNavigation);
       window.removeEventListener('pageshow', verifySessionOnHistoryNavigation);
     };
-  }, [logout, navigate]);
+  }, [currentUser, navigate]);
 
   if (loading) {
     return (
@@ -39,7 +37,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
       </div>
     );
   }
-  if (!currentUser || !getStoredSessionToken()) {
+  if (!currentUser) {
     return <Navigate to="/login" replace />;
   }
   return <Layout>{children}</Layout>;

@@ -265,7 +265,10 @@ export function getChangeNoPdfDisplay(request: ChangeRequestRecord): string {
   }
 }
 
-export function formatPdfDownloadFilename(changeNo: string | null | undefined): string {
+export function formatPdfDownloadFilename(
+  changeNo: string | null | undefined,
+  fallbackRequestId?: string | null
+): string {
   const trimmed = changeNo?.trim();
   if (trimmed) {
     const safeChangeNo = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
@@ -273,11 +276,18 @@ export function formatPdfDownloadFilename(changeNo: string | null | undefined): 
       return `DMR_${safeChangeNo}.pdf`;
     }
   }
+  const trimmedId = fallbackRequestId?.trim();
+  if (trimmedId) {
+    const safeId = trimmedId.replace(/[^A-Za-z0-9_-]/g, '');
+    if (safeId) {
+      return `DMR_${safeId}.pdf`;
+    }
+  }
   return 'DMR.pdf';
 }
 
 export function buildPdfFilename(request: ChangeRequestRecord): string {
-  return formatPdfDownloadFilename(request.changeNo);
+  return formatPdfDownloadFilename(request.changeNo, request.id);
 }
 
 export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promise<Buffer> {

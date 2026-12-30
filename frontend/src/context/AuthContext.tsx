@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   apiFetch,
-  getStoredSessionToken,
-  SESSION_STORAGE_KEY,
-  setStoredSessionToken,
+  SESSION_SIGNOUT_EVENT_KEY,
   setUnauthorizedHandler
 } from '../services/apiClient';
+import {
+  clearReferenceCatalogCache,
+  setSessionCacheKey
+} from '../services/referenceCatalogCache';
 import { SystemRole, User } from '../types';
 
 const APPROVER_ROLES = new Set<SystemRole>([
@@ -49,21 +51,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
 
   const hydrateSession = useCallback(async () => {
-    const token = getStoredSessionToken();
-    if (!token) {
-      setCurrentUser(null);
-      setLoading(false);
-      return;
-    }
     try {
       const res = await apiFetch<{ authMode: 'password'; user: User }>('/auth/me');
-      if (getStoredSessionToken() !== token) {
-        return;
-      }
+      setSessionCacheKey(res.user.id);
       setCurrentUser(res.user);
       setAuthMode(res.authMode);
     } catch {
-      setStoredSessionToken(null);
+      setSessionCacheKey(null);
       setCurrentUser(null);
     } finally {
       setLoading(false);
@@ -76,6 +70,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      setSessionCacheKey(null);
       setCurrentUser(null);
     });
     return () => setUnauthorizedHandler(null);
@@ -83,15 +78,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === SESSION_STORAGE_KEY && !e.newValue) {
+      if (e.key === SESSION_SIGNOUT_EVENT_KEY && e.newValue) {
+        setSessionCacheKey(null);
         setCurrentUser(null);
       }
     };
     const onPageShow = (e: PageTransitionEvent) => {
-      const token = getStoredSessionToken();
-      if (!token) {
-        setCurrentUser(null);
-      } else if (e.persisted) {
+      if (e.persisted) {
         hydrateSession();
       }
     };
@@ -109,7 +102,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       body: JSON.stringify({ employeeId, password })
     });
     if (res.status === 'AUTHENTICATED') {
-      setStoredSessionToken(res.token);
+      setSessionCacheKey(res.user.id);
       setCurrentUser(res.user);
       setAuthMode(res.authMode);
     }
@@ -134,7 +127,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         method: 'POST',
         body: JSON.stringify(input)
       });
-      setStoredSessionToken(res.token);
+      setSessionCacheKey(res.user.id);
       setCurrentUser(res.user);
       setAuthMode(res.authMode);
     },
@@ -142,18 +135,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
-    const token = getStoredSessionToken();
-    setStoredSessionToken(null);
+    setSessionCacheKey(null);
+    clearReferenceCatalogCache();
     setCurrentUser(null);
     try {
-      if (token) {
-        await apiFetch('/auth/logout', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-      }
+      localStorage.setItem(SESSION_SIGNOUT_EVENT_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      await apiFetch('/auth/logout', {
+        method: 'POST'
+      });
     } catch {
       // Session already cleared client-side
     }

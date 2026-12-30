@@ -277,9 +277,20 @@ export class CompanyEmailNotificationService implements INotificationService {
       });
     }
 
+    const isTransientSmtpError = (err: unknown): boolean => {
+      if (!err || typeof err !== 'object') return false;
+      const e = err as { code?: unknown; responseCode?: unknown };
+      const code = typeof e.code === 'string' ? e.code.toUpperCase() : '';
+      if (['ETIMEDOUT', 'ECONNRESET', 'ESOCKET', 'ECONNECTION', 'EAI_AGAIN'].includes(code)) {
+        return true;
+      }
+      const respCode = typeof e.responseCode === 'number' ? e.responseCode : Number(e.responseCode);
+      return [421, 450, 451, 452].includes(respCode);
+    };
+
     try {
       const perMessageAuth = await this.resolvePerMessageOAuth2Auth();
-      const info = await this.transporter.sendMail({
+      const mailOptions = {
         from: {
           name: this.config.fromName,
           address: this.config.fromAddress
@@ -289,7 +300,22 @@ export class CompanyEmailNotificationService implements INotificationService {
         text: rendered.text,
         html: rendered.html,
         ...(perMessageAuth ? { auth: perMessageAuth } : {})
-      });
+      };
+
+      let info: { messageId?: string } | undefined;
+      const maxAttempts = 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          info = await this.transporter.sendMail(mailOptions);
+          break;
+        } catch (sendErr) {
+          if (attempt < maxAttempts && isTransientSmtpError(sendErr)) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            continue;
+          }
+          throw sendErr;
+        }
+      }
 
       const diagnosticNote = info?.messageId
         ? `\n\n[SMTP DELIVERED] Message-ID: ${info.messageId}`

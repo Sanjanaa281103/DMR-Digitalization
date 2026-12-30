@@ -301,14 +301,29 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
 
   private async fetchAllParts(): Promise<PartMasterItem[]> {
     const now = Date.now();
-    if (this.cacheTtlMs > 0 && this.cachedParts && this.cachedParts.expiresAt > now) {
+    if (this.cacheTtlMs > 0 && this.cachedParts) {
+      if (this.cachedParts.expiresAt > now) {
+        return this.cachedParts.items;
+      }
+      // Stale-while-revalidate: serve cached parts immediately and refresh in the background
+      if (!this.inFlightFetch) {
+        void this.startPartsFetch().catch((err) => {
+          console.error('[GPS Part Master API Background Refresh Failed]', {
+            error: err instanceof Error ? err.message : String(err)
+          });
+        });
+      }
       return this.cachedParts.items;
     }
     if (this.inFlightFetch) {
       return this.inFlightFetch;
     }
+    return this.startPartsFetch();
+  }
 
-    this.inFlightFetch = (async () => {
+  private startPartsFetch(): Promise<PartMasterItem[]> {
+    let promise: Promise<PartMasterItem[]>;
+    promise = (async () => {
       const items: PartMasterItem[] = [];
       const seenPartNumbers = new Set<string>();
       const visitedUrls = new Set<string>();
@@ -380,13 +395,14 @@ export class ApiGpsPartMasterService implements IGpsPartMasterService {
         };
       }
       return items;
-    })();
+    })().finally(() => {
+      if (this.inFlightFetch === promise) {
+        this.inFlightFetch = null;
+      }
+    });
 
-    try {
-      return await this.inFlightFetch;
-    } finally {
-      this.inFlightFetch = null;
-    }
+    this.inFlightFetch = promise;
+    return promise;
   }
 
   async searchParts(query?: string): Promise<PartMasterItem[]> {

@@ -1,4 +1,4 @@
-export const SESSION_STORAGE_KEY = 'gps_part_change_session_token';
+export const SESSION_SIGNOUT_EVENT_KEY = 'gps_part_change_signed_out_at';
 
 type UnauthorizedListener = () => void;
 let unauthorizedListener: UnauthorizedListener | null = null;
@@ -19,33 +19,18 @@ export class ApiError extends Error {
   }
 }
 
-export function getStoredSessionToken(): string | null {
-  return localStorage.getItem(SESSION_STORAGE_KEY);
-}
-
-export function setStoredSessionToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(SESSION_STORAGE_KEY, token);
-  } else {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-  }
-}
-
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = getStoredSessionToken();
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
 
   const response = await fetch(`/api${path}`, {
     ...options,
+    credentials: 'include',
     cache: 'no-store',
     headers
   });
@@ -54,13 +39,12 @@ export async function apiFetch<T>(
   if (!response.ok) {
     if (
       response.status === 401 &&
-      token &&
       !path.startsWith('/auth/login') &&
       !path.startsWith('/auth/activate') &&
       !path.startsWith('/auth/forgot-password') &&
-      !path.startsWith('/auth/reset-password')
+      !path.startsWith('/auth/reset-password') &&
+      !path.startsWith('/auth/me')
     ) {
-      setStoredSessionToken(null);
       unauthorizedListener?.();
     }
     throw new ApiError(
@@ -73,7 +57,10 @@ export async function apiFetch<T>(
   return payload as T;
 }
 
-export function formatPdfDownloadFilename(changeNo?: string | null): string {
+export function formatPdfDownloadFilename(
+  changeNo?: string | null,
+  fallbackRequestId?: string | null
+): string {
   const trimmed = changeNo?.trim();
   if (trimmed) {
     const safeChangeNo = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
@@ -81,39 +68,43 @@ export function formatPdfDownloadFilename(changeNo?: string | null): string {
       return `DMR_${safeChangeNo}.pdf`;
     }
   }
+  const trimmedId = fallbackRequestId?.trim();
+  if (trimmedId) {
+    const safeId = trimmedId.replace(/[^A-Za-z0-9_-]/g, '');
+    if (safeId) {
+      return `DMR_${safeId}.pdf`;
+    }
+  }
   return 'DMR.pdf';
 }
 
-function parseDownloadFilename(headerValue: string | null, changeNo?: string | null): string {
+function parseDownloadFilename(
+  headerValue: string | null,
+  changeNo?: string | null,
+  fallbackRequestId?: string | null
+): string {
   if (headerValue) {
     const match = /filename="?([^";]+)"?/i.exec(headerValue);
     if (match?.[1]) {
       return match[1].trim();
     }
   }
-  return formatPdfDownloadFilename(changeNo);
+  return formatPdfDownloadFilename(changeNo, fallbackRequestId);
 }
 
 export async function downloadRequestPdf(
   requestId: string,
   changeNo?: string | null
 ): Promise<void> {
-  const token = getStoredSessionToken();
-  const headers = new Headers();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-
   const response = await fetch(`/api/requests/${encodeURIComponent(requestId)}/pdf`, {
     method: 'GET',
-    cache: 'no-store',
-    headers
+    credentials: 'include',
+    cache: 'no-store'
   });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    if (response.status === 401 && token) {
-      setStoredSessionToken(null);
+    if (response.status === 401) {
       unauthorizedListener?.();
     }
     throw new ApiError(
@@ -127,7 +118,8 @@ export async function downloadRequestPdf(
   const blob = await response.blob();
   const filename = parseDownloadFilename(
     response.headers.get('Content-Disposition'),
-    changeNo
+    changeNo,
+    requestId
   );
 
   const objectUrl = URL.createObjectURL(blob);
@@ -148,12 +140,6 @@ export async function downloadRequestsExcel(params: {
   search?: string;
   scope?: 'mine' | 'all';
 }): Promise<{ rowCount: number; filename: string }> {
-  const token = getStoredSessionToken();
-  const headers = new Headers();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-
   const qs = new URLSearchParams();
   if (params.fromDate) qs.set('fromDate', params.fromDate);
   if (params.toDate) qs.set('toDate', params.toDate);
@@ -167,14 +153,13 @@ export async function downloadRequestsExcel(params: {
   const queryStr = qs.toString();
   const response = await fetch(`/api/requests/export${queryStr ? `?${queryStr}` : ''}`, {
     method: 'GET',
-    cache: 'no-store',
-    headers
+    credentials: 'include',
+    cache: 'no-store'
   });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    if (response.status === 401 && token) {
-      setStoredSessionToken(null);
+    if (response.status === 401) {
       unauthorizedListener?.();
     }
     throw new ApiError(
