@@ -80,18 +80,18 @@ function renderChangePointInformationHtml(items: ChangePointItemRecord[]): strin
           .join('\n')
       : `<tr><td colspan="6" align="center" style="${cellStyle}text-align:center;color:#64748b;">-</td></tr>`;
 
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640" style="width:100%;max-width:640px;border-collapse:collapse;margin:10px 0;border:1px solid #cbd5e1;background-color:#ffffff;">
-      <tr><td style="padding:6px 10px;background-color:#e8eff8;border-bottom:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:12.5px;font-weight:700;line-height:1.25;color:#0f2b5c;">${escapeHtml(CHANGE_POINT_SECTION_HEADING)}</td></tr>
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:8px 0;border:1px solid #cbd5e1;background-color:#ffffff;">
+      <tr style="height:24px;"><td bgcolor="#e8eff8" style="margin:0;padding:4px 10px;mso-padding-alt:4px 10px;background-color:#e8eff8;border-bottom:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:12.5px;font-weight:700;line-height:16px;mso-line-height-rule:exactly;color:#0f2b5c;">${escapeHtml(CHANGE_POINT_SECTION_HEADING)}</td></tr>
       <tr>
-        <td style="padding:6px;">
-          <table cellpadding="4" cellspacing="0" border="1" width="100%" style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:11.5px;line-height:1.3;color:#1e293b;">
+        <td style="padding:6px;mso-padding-alt:6px;">
+          <table cellpadding="4" cellspacing="0" border="1" width="100%" style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;line-height:1.35;color:#1e293b;">
             <thead>
               <tr>
                 <th align="center" width="7%" style="${headerCellStyle}width:7%;text-align:center;">Sl. No.</th>
-                <th align="left" width="18%" style="${headerCellStyle}width:18%;text-align:left;">GPS Part Number</th>
-                <th align="left" width="31%" style="${headerCellStyle}width:31%;text-align:left;">Item Description &amp; Specification</th>
-                <th align="left" width="14%" style="${headerCellStyle}width:14%;text-align:left;">Present</th>
-                <th align="left" width="14%" style="${headerCellStyle}width:14%;text-align:left;">Proposed</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">GPS Part Number</th>
+                <th align="left" width="26%" style="${headerCellStyle}width:26%;text-align:left;">Item Description &amp; Specification</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">Present</th>
+                <th align="left" width="17%" style="${headerCellStyle}width:17%;text-align:left;">Proposed</th>
                 <th align="left" width="16%" style="${headerCellStyle}width:16%;text-align:left;">Remarks</th>
               </tr>
             </thead>
@@ -200,7 +200,7 @@ export function renderSmtpEmail(params: {
     emittedChangePointTable = true;
   }
 
-  const containerMaxWidth = emittedChangePointTable ? '640px' : '600px';
+  const containerMaxWidth = emittedChangePointTable ? '760px' : '600px';
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /></head>

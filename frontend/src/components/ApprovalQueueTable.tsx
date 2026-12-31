@@ -36,13 +36,13 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
             </th>
             <th
               scope="col"
-              className="px-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="px-2.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Request Type
             </th>
             <th
               scope="col"
-              className="px-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="px-2.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Department
             </th>
@@ -54,13 +54,13 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
             </th>
             <th
               scope="col"
-              className="px-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="px-2.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Status
             </th>
             <th
               scope="col"
-              className="px-2.5 py-3.5 align-middle text-left font-bold whitespace-nowrap"
+              className="px-2.5 py-3.5 align-middle text-center font-bold whitespace-nowrap"
             >
               Submitted Date
             </th>
@@ -93,7 +93,7 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                     )}
                   </Link>
                 </td>
-                <td className="px-2.5 py-3 align-middle text-left whitespace-nowrap">
+                <td className="px-2.5 py-3 align-middle text-center whitespace-nowrap">
                   <span
                     title={formatRequestTypeLabel(req.requestType)}
                     className={`inline-flex items-center justify-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-semibold leading-none border ${typeCfg.pillClasses}`}
@@ -106,7 +106,7 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                   </span>
                 </td>
                 <td
-                  className="px-2.5 py-3 align-middle text-[13px] text-slate-800 font-medium whitespace-nowrap truncate"
+                  className="px-2.5 py-3 align-middle text-center text-[13px] text-slate-800 font-medium whitespace-nowrap truncate"
                   title={req.requesterDepartmentName}
                 >
                   {req.requesterDepartmentName}
@@ -116,8 +116,8 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                     {req.items.length}
                   </span>
                 </td>
-                <td className="px-2.5 py-3 align-middle whitespace-nowrap">
-                  <div className="flex items-center">
+                <td className="px-2.5 py-3 align-middle text-center whitespace-nowrap">
+                  <div className="flex items-center justify-center">
                     <RequestStatusBadge
                       status={req.status}
                       currentStage={req.currentStage}
@@ -126,7 +126,7 @@ export const ApprovalQueueTable: React.FC<ApprovalQueueTableProps> = ({ requests
                     />
                   </div>
                 </td>
-                <td className="px-2.5 py-3 align-middle text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
+                <td className="px-2.5 py-3 align-middle text-center text-xs font-medium text-slate-600 whitespace-nowrap tabular-nums">
                   {req.submittedAt ? new Date(req.submittedAt).toLocaleString() : '—'}
                 </td>
                 <td className="pl-1.5 pr-4 py-3 align-middle text-center whitespace-nowrap">
