@@ -172,8 +172,9 @@ export function renderSmtpEmail(params: {
     if (requestUrl && line.includes(requestUrl)) {
       flushParagraph();
       flushDetails();
+      const safeUrl = escapeHtml(requestUrl);
       htmlBlocks.push(
-        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0;border-collapse:collapse;"><tr><td bgcolor="#185fa8" style="background-color:#185fa8;border-radius:4px;padding:7px 14px;"><a href="${escapeHtml(requestUrl)}" style="color:#ffffff;text-decoration:none;font-family:'Segoe UI',Arial,sans-serif;font-weight:600;font-size:13px;display:inline-block;">DMR Sheet</a></td></tr></table>`
+        `<div style="margin:10px 0;"><!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${safeUrl}" style="height:26px;v-text-anchor:middle;width:104px;" arcsize="15%" stroke="f" fillcolor="#185fa8"><w:anchorlock/><center style="color:#ffffff;font-family:'Segoe UI',Arial,sans-serif;font-size:12.5px;font-weight:bold;text-decoration:none;">DMR Sheet</center></v:roundrect><![endif]--><!--[if !mso]><!--><a href="${safeUrl}" class="dmr-btn" style="display:inline-block;padding:5px 14px;border-radius:4px;background-color:#185fa8;color:#ffffff;text-decoration:none;font-family:'Segoe UI',Arial,sans-serif;font-weight:600;font-size:12.5px;line-height:16px;">DMR Sheet</a><!--<![endif]--></div>`
       );
       continue;
     }
@@ -202,8 +203,11 @@ export function renderSmtpEmail(params: {
 
   const containerMaxWidth = emittedChangePointTable ? '760px' : '600px';
   const html = `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /></head>
+<html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+  <meta charset="utf-8" />
+  <style>a.dmr-btn,a.dmr-btn:link,a.dmr-btn:visited{color:#ffffff !important;text-decoration:none !important;}</style>
+</head>
 <body style="margin:0;padding:12px 16px;background-color:#ffffff;font-family:'Segoe UI',Arial,sans-serif;font-size:13.5px;line-height:1.45;color:#1e293b;">
   <div style="max-width:${containerMaxWidth};width:100%;">
     ${htmlBlocks.join('\n    ')}

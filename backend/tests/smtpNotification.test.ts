@@ -1333,6 +1333,8 @@ describe('SMTP Configuration Validation, Adapter Selection & Safe Delivery', () 
     expect(stage1Mail.html).not.toContain('2. Change Point Information');
     expect(stage1Mail.html).toContain('width="100%"');
     expect(stage1Mail.html).toContain('line-height:16px;mso-line-height-rule:exactly');
+    expect(stage1Mail.html).toContain('height:26px;v-text-anchor:middle;width:104px;');
+    expect(stage1Mail.html).toContain('DMR Sheet</a>');
     expect(stage1Mail.html).toContain('>Sl. No.<');
     expect(stage1Mail.html).toContain('>GPS Part Number<');
     expect(stage1Mail.html).toContain('>Item Description &amp; Specification<');
