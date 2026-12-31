@@ -139,18 +139,16 @@ export function resolveSixStepDots(
         const actorInfo =
           multiApprovals.length > 1
             ? `Approved by ${multiApprovals
-                .map(
-                  (a) =>
-                    `${a.stageRoleTag ? `GPS ${a.stageRoleTag}: ` : ''}${a.actorName}${
-                      a.actorEmployeeCode ? ` (${a.actorEmployeeCode})` : ''
-                    }`
-                )
-                .join(' & ')}`
+              .map(
+                (a) =>
+                  `${a.stageRoleTag ? `GPS ${a.stageRoleTag}: ` : ''}${a.actorName}${a.actorEmployeeCode ? ` (${a.actorEmployeeCode})` : ''
+                  }`
+              )
+              .join(' & ')}`
             : stage.actedByName
-            ? `Approved by ${stage.actedByName}${
-                stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
+              ? `Approved by ${stage.actedByName}${stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
               }`
-            : 'Approved';
+              : 'Approved';
         return {
           stageNumber,
           stageName,
@@ -160,9 +158,8 @@ export function resolveSixStepDots(
       }
       if (stage.status === 'REJECTED') {
         const actor = stage.actedByName
-          ? `Rejected by ${stage.actedByName}${
-              stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
-            }`
+          ? `Rejected by ${stage.actedByName}${stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : ''
+          }`
           : 'Rejected';
         const reason = stage.comments?.trim() ? ` — ${stage.comments.trim()}` : '';
         return {
@@ -251,7 +248,7 @@ export const ApprovalProgressTracker: React.FC<{
   const groupSummary = dots
     .map((d) =>
       d.stageNumber === 0
-        ? `Request Submitted: ${d.statusLabel}`
+        ? `Request: ${d.statusLabel}`
         : `Stage ${d.stageNumber} (${d.stageName}): ${d.statusLabel}`
     )
     .join('; ');
@@ -269,23 +266,23 @@ export const ApprovalProgressTracker: React.FC<{
             dot.visual === 'approved'
               ? 'bg-[#0d9488] border-[#0f766e] ring-2 ring-teal-100/90'
               : dot.visual === 'current'
-              ? 'bg-[#185fa8] border-[#0f4c81] ring-2 ring-blue-200'
-              : dot.visual === 'rejected'
-              ? 'bg-red-600 border-red-700 ring-2 ring-red-200'
-              : 'bg-slate-200 border-slate-300';
+                ? 'bg-[#185fa8] border-[#0f4c81] ring-2 ring-blue-200'
+                : dot.visual === 'rejected'
+                  ? 'bg-red-600 border-red-700 ring-2 ring-red-200'
+                  : 'bg-slate-200 border-slate-300';
 
           const lineClasses =
             nextDot && dot.visual === 'approved' && nextDot.visual === 'approved'
               ? 'bg-[#0d9488]'
               : nextDot && dot.visual === 'approved' && nextDot.visual === 'current'
-              ? 'bg-gradient-to-r from-[#0d9488] to-[#185fa8]'
-              : nextDot && dot.visual === 'approved' && nextDot.visual === 'rejected'
-              ? 'bg-red-400'
-              : 'bg-slate-200';
+                ? 'bg-gradient-to-r from-[#0d9488] to-[#185fa8]'
+                : nextDot && dot.visual === 'approved' && nextDot.visual === 'rejected'
+                  ? 'bg-red-400'
+                  : 'bg-slate-200';
 
           const tooltip =
             dot.stageNumber === 0
-              ? `Request Submitted — ${dot.statusLabel}`
+              ? `Request — ${dot.statusLabel}`
               : `Stage ${dot.stageNumber}: ${dot.stageName} — ${dot.statusLabel}`;
 
           return (
@@ -332,11 +329,10 @@ export const ApprovalProgressTracker: React.FC<{
       {showLabel && status === 'IN_APPROVAL' && (
         <span
           title={currentDot ? `Stage ${currentDot.stageNumber}: ${currentDot.statusLabel}` : groupSummary}
-          className={`inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none border whitespace-nowrap shrink-0 ${
-            approvedCount === 0 && !hasPartialApproval
-              ? 'bg-sky-50 text-[#0f4c81] border-sky-200/90'
-              : 'bg-blue-50 text-[#0f4c81] border-blue-200/90'
-          }`}
+          className={`inline-flex items-center justify-center min-w-[86px] h-6 px-2.5 rounded-md text-[11px] font-semibold leading-none border whitespace-nowrap shrink-0 ${approvedCount === 0 && !hasPartialApproval
+            ? 'bg-sky-50 text-[#0f4c81] border-sky-200/90'
+            : 'bg-blue-50 text-[#0f4c81] border-blue-200/90'
+            }`}
         >
           {approvedCount === 0 && !hasPartialApproval ? 'Pending' : 'In Progress'}
         </span>

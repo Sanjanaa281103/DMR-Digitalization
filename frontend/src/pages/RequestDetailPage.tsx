@@ -176,13 +176,13 @@ export const RequestDetailPage: React.FC = () => {
     ? activeStage.assignedApproverIds && activeStage.assignedApproverIds.length > 0
       ? activeStage.assignedApproverIds
       : activeStage.assignedApproverId
-      ? [activeStage.assignedApproverId]
-      : []
+        ? [activeStage.assignedApproverId]
+        : []
     : [];
   const hasCurrentUserApprovedStage = Boolean(
     currentUser?.id &&
-      activeStage?.approvalPolicy === 'ALL_REQUIRED' &&
-      activeStage.stageApprovals?.some((a) => a.actorId === currentUser.id)
+    activeStage?.approvalPolicy === 'ALL_REQUIRED' &&
+    activeStage.stageApprovals?.some((a) => a.actorId === currentUser.id)
   );
   const canCurrentUserAct =
     request?.status === 'IN_APPROVAL' &&
@@ -197,8 +197,8 @@ export const RequestDetailPage: React.FC = () => {
   const isDualStage3Next = nextApprovalStage?.stageNumber === 3;
   const isFirstOfTwoStage3Approvers = Boolean(
     activeStage?.stageNumber === 3 &&
-      activeStage.approvalPolicy === 'ALL_REQUIRED' &&
-      (activeStage.stageApprovals?.length ?? 0) + 1 < activeStageEligibleIds.length
+    activeStage.approvalPolicy === 'ALL_REQUIRED' &&
+    (activeStage.stageApprovals?.length ?? 0) + 1 < activeStageEligibleIds.length
   );
 
   useEffect(() => {
@@ -206,14 +206,14 @@ export const RequestDetailPage: React.FC = () => {
     let active = true;
     const includeDevSelf = Boolean(
       ENABLE_TEST_STAGE_APPROVER_23790 &&
-        currentUser?.canBypassEligibility &&
-        currentUser.employeeCode?.trim()
+      currentUser?.canBypassEligibility &&
+      currentUser.employeeCode?.trim()
     );
     const devCode = includeDevSelf ? currentUser!.employeeCode.trim() : '';
     const devLookup = includeDevSelf
       ? getCachedEmployees({ query: devCode })
-          .then((res) => findRealTestStageApprover(res.employees, devCode))
-          .catch(() => null)
+        .then((res) => findRealTestStageApprover(res.employees, devCode))
+        .catch(() => null)
       : Promise.resolve(null);
 
     setLoadingEmployees(true);
@@ -275,9 +275,9 @@ export const RequestDetailPage: React.FC = () => {
       : '';
   const preselectedGpsTlCode =
     nextApprovalStage?.stageNumber === 3 &&
-    nextApprovalStage.assignedApprovers &&
-    (nextApprovalStage.assignedApprovers.length >= 2 ||
-      (currentUser?.canBypassEligibility && nextApprovalStage.assignedApprovers.length === 1))
+      nextApprovalStage.assignedApprovers &&
+      (nextApprovalStage.assignedApprovers.length >= 2 ||
+        (currentUser?.canBypassEligibility && nextApprovalStage.assignedApprovers.length === 1))
       ? nextApprovalStage.assignedApprovers[0].employeeCode
       : '';
   const preselectedGpsGlCode =
@@ -285,8 +285,8 @@ export const RequestDetailPage: React.FC = () => {
       ? nextApprovalStage.assignedApprovers.length >= 2
         ? nextApprovalStage.assignedApprovers[1].employeeCode
         : currentUser?.canBypassEligibility && nextApprovalStage.assignedApprovers.length === 1
-        ? nextApprovalStage.assignedApprovers[0].employeeCode
-        : ''
+          ? nextApprovalStage.assignedApprovers[0].employeeCode
+          : ''
       : '';
 
   useEffect(() => {
@@ -309,9 +309,8 @@ export const RequestDetailPage: React.FC = () => {
   const selectedGpsGl = stage3GlEmployees.find((e) => e.employeeCode === nextGpsGlCode);
   const selectedStage3PairLabel =
     nextGpsTlCode && nextGpsGlCode
-      ? `${selectedGpsTl ? `${selectedGpsTl.displayName} (${selectedGpsTl.employeeCode})` : nextGpsTlCode} (GPS TL) & ${
-          selectedGpsGl ? `${selectedGpsGl.displayName} (${selectedGpsGl.employeeCode})` : nextGpsGlCode
-        } (GPS GL)`
+      ? `${selectedGpsTl ? `${selectedGpsTl.displayName} (${selectedGpsTl.employeeCode})` : nextGpsTlCode} (GPS TL) & ${selectedGpsGl ? `${selectedGpsGl.displayName} (${selectedGpsGl.employeeCode})` : nextGpsGlCode
+      } (GPS GL)`
       : '';
 
   const isFrozen = request ? isRequestDetailsFrozen(request) : false;
@@ -411,7 +410,7 @@ export const RequestDetailPage: React.FC = () => {
         if (
           !currentUser?.canBypassEligibility &&
           normalizeEmployeeIdForMatch(nextGpsTlCode) ===
-            normalizeEmployeeIdForMatch(nextGpsGlCode)
+          normalizeEmployeeIdForMatch(nextGpsGlCode)
         ) {
           setActionError('GPS TL and GPS GL must be two different employees.');
           return;
@@ -570,16 +569,14 @@ export const RequestDetailPage: React.FC = () => {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveTab(tab.key)}
-                    className={`h-[30px] inline-flex items-center justify-center gap-1.5 px-3 rounded-md text-xs sm:text-[13px] font-semibold border whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#eef5fe] text-[#0f4c81] border-blue-200/90 shadow-sm'
-                        : 'bg-transparent text-slate-600 border-transparent hover:text-[#0f4c81] hover:bg-blue-50/50'
-                    }`}
+                    className={`h-[30px] inline-flex items-center justify-center gap-1.5 px-3 rounded-md text-xs sm:text-[13px] font-semibold border whitespace-nowrap transition-colors ${active
+                      ? 'bg-[#eef5fe] text-[#0f4c81] border-blue-200/90 shadow-sm'
+                      : 'bg-transparent text-slate-600 border-transparent hover:text-[#0f4c81] hover:bg-blue-50/50'
+                      }`}
                   >
                     <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        active ? 'text-[#185fa8]' : 'text-slate-400'
-                      }`}
+                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#185fa8]' : 'text-slate-400'
+                        }`}
                     />
                     <span>{tab.label}</span>
                   </button>
@@ -802,115 +799,115 @@ export const RequestDetailPage: React.FC = () => {
               />
             ) : (
               <div className="p-4 sm:p-5 space-y-4 bg-white">
-              {/* Type & Change Number */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-                <div className="md:col-span-4 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
-                    1. Type
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 flex items-center">
-                    {request.requestType ? (
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeBadge.pillClasses}`}
-                      >
+                {/* Type & Change Number */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                  <div className="md:col-span-4 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                    <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                      1. Type
+                    </span>
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 flex items-center">
+                      {request.requestType ? (
                         <span
-                          className={`w-1.5 h-1.5 rounded-full ${typeBadge.dotClasses}`}
-                          aria-hidden="true"
-                        />
-                        {formatRequestTypeLabel(request.requestType)}
-                      </span>
-                    ) : (
-                      <span className="text-sm font-medium text-slate-800">—</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="md:col-span-8 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
-                    Change Number
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50/90 px-3 flex items-center">
-                    {request.changeNo ? (
-                      <span className="font-mono text-sm font-bold text-navy-900">
-                        {request.changeNo}
-                      </span>
-                    ) : (
-                      <span className="text-xs sm:text-sm font-medium text-slate-500">
-                        Auto-generated after GPS TL/GL approval
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. Content (Division, Line, Operation) */}
-              <div
-                role="group"
-                aria-labelledby="detail-content-heading"
-                className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.03)]"
-              >
-                <div className="px-4 py-2.5 bg-[#edf4fb] border-b border-blue-200/70">
-                  <span
-                    id="detail-content-heading"
-                    className="block text-xs font-bold uppercase tracking-[0.06em] text-[#0f2b5c]"
-                  >
-                    2. Content
-                  </span>
-                </div>
-
-                <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                      Division
-                    </span>
-                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                      {request.locationDivision || '—'}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeBadge.pillClasses}`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${typeBadge.dotClasses}`}
+                            aria-hidden="true"
+                          />
+                          {formatRequestTypeLabel(request.requestType)}
+                        </span>
+                      ) : (
+                        <span className="text-sm font-medium text-slate-800">—</span>
+                      )}
                     </div>
                   </div>
 
-                  <div>
-                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                      Line
+                  <div className="md:col-span-8 rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                    <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                      Change Number
+                    </span>
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50/90 px-3 flex items-center">
+                      {request.changeNo ? (
+                        <span className="font-mono text-sm font-bold text-navy-900">
+                          {request.changeNo}
+                        </span>
+                      ) : (
+                        <span className="text-xs sm:text-sm font-medium text-slate-500">
+                          Auto-generated after GPS TL/GL approval
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Content (Division, Line, Operation) */}
+                <div
+                  role="group"
+                  aria-labelledby="detail-content-heading"
+                  className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.03)]"
+                >
+                  <div className="px-4 py-2.5 bg-[#edf4fb] border-b border-blue-200/70">
+                    <span
+                      id="detail-content-heading"
+                      className="block text-xs font-bold uppercase tracking-[0.06em] text-[#0f2b5c]"
+                    >
+                      2. Content
+                    </span>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                        Division
+                      </span>
+                      <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                        {request.locationDivision || '—'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                        Line
+                      </span>
+                      <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                        {request.line || '—'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
+                        Operation
+                      </span>
+                      <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
+                        {request.operation || '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Purpose and 4. Changing Point (stacked full-width, compact height) */}
+                <div className="space-y-3.5">
+                  <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                    <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                      3. Purpose
                     </span>
                     <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                      {request.line || '—'}
+                      {request.purpose || '—'}
+                      {request.purpose === 'Other' && request.purposeOtherDetail
+                        ? ` — ${request.purposeOtherDetail}`
+                        : ''}
                     </div>
                   </div>
 
-                  <div>
-                    <span className="block text-[11.5px] font-semibold uppercase tracking-wide text-[#334155] mb-1.5">
-                      Operation
+                  <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                    <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
+                      4. Changing Point
                     </span>
-                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                      {request.operation || '—'}
+                    <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-900 flex items-center break-words">
+                      {request.changingPoint || '—'}
                     </div>
                   </div>
                 </div>
-              </div>
-
-              {/* 3. Purpose and 4. Changing Point (stacked full-width, compact height) */}
-              <div className="space-y-3.5">
-                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
-                    3. Purpose
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 flex items-center break-words">
-                    {request.purpose || '—'}
-                    {request.purpose === 'Other' && request.purposeOtherDetail
-                      ? ` — ${request.purposeOtherDetail}`
-                      : ''}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-blue-200/80 bg-[#f8fbfe] p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <span className="block text-xs font-bold uppercase tracking-wide text-[#0f2b5c] mb-1.5">
-                    4. Changing Point
-                  </span>
-                  <div className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-900 flex items-center break-words">
-                    {request.changingPoint || '—'}
-                  </div>
-                </div>
-              </div>
               </div>
             )}
           </section>
@@ -1079,37 +1076,35 @@ export const RequestDetailPage: React.FC = () => {
                   stage.status === 'APPROVED' || stage.status === 'COMPLETED'
                     ? CheckCircle2
                     : stage.status === 'REJECTED'
-                    ? XCircle
-                    : stage.status === 'SKIPPED'
-                    ? MinusCircle
-                    : Clock;
+                      ? XCircle
+                      : stage.status === 'SKIPPED'
+                        ? MinusCircle
+                        : Clock;
 
                 return (
                   <div
                     key={stage.id}
-                    className={`rounded-xl border p-3.5 transition-colors ${
-                      isCurrent
-                        ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-200'
-                        : stage.status === 'REJECTED'
+                    className={`rounded-xl border p-3.5 transition-colors ${isCurrent
+                      ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-200'
+                      : stage.status === 'REJECTED'
                         ? 'border-red-300 bg-red-50/35'
                         : stage.status === 'APPROVED'
-                        ? 'border-teal-200 bg-teal-50/25'
-                        : 'border-slate-200 bg-white'
-                    }`}
+                          ? 'border-teal-200 bg-teal-50/25'
+                          : 'border-slate-200 bg-white'
+                      }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <span
-                            className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold shrink-0 ${
-                              stage.status === 'APPROVED'
-                                ? 'bg-[#0d9488] text-white'
-                                : stage.status === 'REJECTED'
+                            className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold shrink-0 ${stage.status === 'APPROVED'
+                              ? 'bg-[#0d9488] text-white'
+                              : stage.status === 'REJECTED'
                                 ? 'bg-red-600 text-white'
                                 : isCurrent
-                                ? 'bg-[#185fa8] text-white'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
+                                  ? 'bg-[#185fa8] text-white'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
                           >
                             {stage.stageNumber}
                           </span>
@@ -1148,11 +1143,10 @@ export const RequestDetailPage: React.FC = () => {
 
                     {stage.stageApprovals && stage.stageApprovals.length > 0 && (
                       <div
-                        className={`mt-2.5 ml-8 p-2.5 rounded-lg border text-xs text-slate-700 space-y-1 ${
-                          stage.status === 'APPROVED'
-                            ? 'bg-emerald-50/70 border-emerald-200'
-                            : 'bg-blue-50/70 border-blue-200'
-                        }`}
+                        className={`mt-2.5 ml-8 p-2.5 rounded-lg border text-xs text-slate-700 space-y-1 ${stage.status === 'APPROVED'
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-blue-50/70 border-blue-200'
+                          }`}
                       >
                         <div className="font-semibold text-navy-900">
                           Individual Approvals ({stage.stageApprovals.length}/
@@ -1198,8 +1192,8 @@ export const RequestDetailPage: React.FC = () => {
               {activeStage.stageNumber === 1
                 ? 'Stage 1-User Manager Approval'
                 : activeStage.stageNumber === 2
-                ? 'Stage 2 — User Department HOD'
-                : `Stage ${activeStage.stageNumber} — ${activeStage.stageName}`}
+                  ? 'Stage 2 — User Department HOD'
+                  : `Stage ${activeStage.stageNumber} — ${activeStage.stageName}`}
             </h3>
           </div>
 
@@ -1265,12 +1259,6 @@ export const RequestDetailPage: React.FC = () => {
                         if (actionError) setActionError(null);
                       }}
                     />
-                    {selectedGpsTl && (
-                      <div className="mt-1 text-[11px] text-slate-600 truncate">
-                        {selectedGpsTl.designationDisplay ?? selectedGpsTl.designation} &bull;{' '}
-                        {selectedGpsTl.email}
-                      </div>
-                    )}
                   </div>
                   <div>
                     <label
@@ -1288,10 +1276,10 @@ export const RequestDetailPage: React.FC = () => {
                       disabled={actionLoading || isEditing}
                       hasError={Boolean(
                         actionError &&
-                          (!nextGpsGlCode.trim() ||
-                            (!currentUser?.canBypassEligibility &&
-                              normalizeEmployeeIdForMatch(nextGpsGlCode) ===
-                                normalizeEmployeeIdForMatch(nextGpsTlCode)))
+                        (!nextGpsGlCode.trim() ||
+                          (!currentUser?.canBypassEligibility &&
+                            normalizeEmployeeIdForMatch(nextGpsGlCode) ===
+                            normalizeEmployeeIdForMatch(nextGpsTlCode)))
                       )}
                       placeholder="Enter name"
                       pinEmployeeCode={
@@ -1302,12 +1290,6 @@ export const RequestDetailPage: React.FC = () => {
                         if (actionError) setActionError(null);
                       }}
                     />
-                    {selectedGpsGl && (
-                      <div className="mt-1 text-[11px] text-slate-600 truncate">
-                        {selectedGpsGl.designationDisplay ?? selectedGpsGl.designation} &bull;{' '}
-                        {selectedGpsGl.email}
-                      </div>
-                    )}
                   </div>
                   <p className="md:col-span-2 text-[11px] text-slate-500 -mt-2">
                     Both the selected GPS TL and GPS GL will be notified and must approve Stage 3 before advancing to GPS DM.
@@ -1350,12 +1332,6 @@ export const RequestDetailPage: React.FC = () => {
                       if (actionError) setActionError(null);
                     }}
                   />
-                  {selectedNextApprover && (
-                    <div className="mt-1 text-[11px] text-slate-600 truncate">
-                      {selectedNextApprover.designationDisplay ?? selectedNextApprover.designation}{' '}
-                      &bull; {selectedNextApprover.email}
-                    </div>
-                  )}
                   <p className="text-[11px] text-slate-500 mt-1">
                     {isFirstOfTwoStage3Approvers
                       ? `Stage 4 (${nextApprovalStage.stageName}) will only be notified after both GPS TL and GPS GL approve.`
@@ -1382,11 +1358,10 @@ export const RequestDetailPage: React.FC = () => {
                   if (actionError) setActionError(null);
                 }}
                 placeholder="Enter approval remarks or rejection reason..."
-                className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 ${
-                  actionError
-                    ? 'border-red-500 bg-red-50/40 focus:ring-red-500/20 focus:border-red-600'
-                    : 'border-slate-300 bg-white focus:ring-[#185fa8]/20 focus:border-[#185fa8]'
-                }`}
+                className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 ${actionError
+                  ? 'border-red-500 bg-red-50/40 focus:ring-red-500/20 focus:border-red-600'
+                  : 'border-slate-300 bg-white focus:ring-[#185fa8]/20 focus:border-[#185fa8]'
+                  }`}
               />
             </div>
 
@@ -1436,16 +1411,15 @@ export const RequestDetailPage: React.FC = () => {
             ? isFirstOfTwoStage3Approvers
               ? 'Your approval will be recorded for Stage 3. The request will remain at Stage 3 until the remaining GPS TL/GL approver also approves.'
               : nextApprovalStage
-              ? isDualStage3Next
-                ? `Upon confirmation, the request will be forwarded to ${selectedStage3PairLabel} for Stage 3 dual approval.`
-                : nextApprovalStage.stageNumber === 5
-                ? `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage 5 Final Approval.`
-                : `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage ${nextApprovalStage.stageNumber} (${
-                    nextApprovalStage.stageNumber === 2
+                ? isDualStage3Next
+                  ? `Upon confirmation, the request will be forwarded to ${selectedStage3PairLabel} for Stage 3 approval.`
+                  : nextApprovalStage.stageNumber === 5
+                    ? `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage 5 Final Approval.`
+                    : `Upon confirmation, the request will be forwarded to ${selectedNextApproverLabel} for Stage ${nextApprovalStage.stageNumber} (${nextApprovalStage.stageNumber === 2
                       ? 'Department HOD'
                       : nextApprovalStage.stageName
-                  }) approval.`
-              : 'Upon confirmation, final approval will be completed for this request.'
+                    }) approval.`
+                : 'Upon confirmation, final approval will be completed for this request.'
             : `Reject ${request.changeNo || `Request ${request.id}`} at Stage ${activeStage?.stageNumber}? This will stop the approval workflow and notify the requester.`
         }
         confirmLabel={pendingDecision === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}

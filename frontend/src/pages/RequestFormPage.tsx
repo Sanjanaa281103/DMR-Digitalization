@@ -39,7 +39,6 @@ import { validateRequestFields } from '../utils/requestValidation';
 import {
   ENABLE_TEST_STAGE_APPROVER_23790,
   findRealTestStageApprover,
-  normalizeEmployeeIdForMatch,
   TEST_STAGE_APPROVER_EMPLOYEE_ID,
   withResolvedTestStageApprover
 } from '../utils/testStageApprover';
@@ -178,9 +177,6 @@ export const RequestFormPage: React.FC = () => {
     '4': '',
     '5': ''
   });
-  const [stageApproverDetails, setStageApproverDetails] = useState<
-    Partial<Record<StageApproverSlotKey, DirectoryEmployeeOption>>
-  >({});
   const canBypassEligibility = Boolean(currentUser?.canBypassEligibility);
   const devEmployeeCode = currentUser?.employeeCode?.trim() ?? '';
   const [submitAttemptKey, setSubmitAttemptKey] = useState<string>(generateIdempotencyKey);
@@ -244,7 +240,6 @@ export const RequestFormPage: React.FC = () => {
       setRequesterDeptId(deptId);
       setRequesterPicEmail(email);
       setStageApprovers(emptyStageApprovers());
-      setStageApproverDetails({});
       setRows([createEmptyRow()]);
     setDirty(false);
     setBannerError(null);
@@ -1072,17 +1067,6 @@ export const RequestFormPage: React.FC = () => {
                       const errMsg = fieldErrors[`stageApprovers.${item.key}`];
                       const optionsForStage = effectiveStageEmployees[item.key];
                       const selectedCode = stageApprovers[item.key];
-                      const selectedOption = selectedCode.trim()
-                        ? stageApproverDetails[item.key] ??
-                          optionsForStage.find(
-                            (emp) =>
-                              normalizeEmployeeIdForMatch(emp.employeeCode) ===
-                              normalizeEmployeeIdForMatch(selectedCode)
-                          )
-                        : undefined;
-                      const selectedDesignation = selectedOption
-                        ? selectedOption.designationDisplay ?? selectedOption.designation
-                        : '';
                       return (
                         <li
                           key={item.key}
@@ -1110,13 +1094,6 @@ export const RequestFormPage: React.FC = () => {
                               }
                               onSelect={(code) => {
                                 setStageApprovers((prev) => ({ ...prev, [item.key]: code }));
-                                if (!code) {
-                                  setStageApproverDetails((prev) => {
-                                    const next = { ...prev };
-                                    delete next[item.key];
-                                    return next;
-                                  });
-                                }
                                 setDirty(true);
                                 if (
                                   fieldErrors[`stageApprovers.${item.key}`] ||
@@ -1135,33 +1112,7 @@ export const RequestFormPage: React.FC = () => {
                                   });
                                 }
                               }}
-                              onSelectEmployee={(emp) => {
-                                setStageApproverDetails((prev) => {
-                                  if (!emp) {
-                                    const next = { ...prev };
-                                    delete next[item.key];
-                                    return next;
-                                  }
-                                  return { ...prev, [item.key]: emp };
-                                });
-                              }}
                             />
-                            {selectedOption && (
-                              <div className="pt-0.5 space-y-0.5 leading-tight">
-                                <div
-                                  className="text-[10px] font-medium text-slate-600 truncate"
-                                  title={selectedDesignation}
-                                >
-                                  {selectedDesignation}
-                                </div>
-                                <div
-                                  className="text-[10px] text-slate-500 truncate"
-                                  title={selectedOption.email}
-                                >
-                                  {selectedOption.email}
-                                </div>
-                              </div>
-                            )}
                             {errMsg && <p className="text-[11px] text-red-700">{errMsg}</p>}
                           </div>
                         </li>
