@@ -37,11 +37,9 @@ import {
 } from '../types';
 import { validateRequestFields } from '../utils/requestValidation';
 import {
-  ENABLE_TEST_STAGE_APPROVER_23790,
-  findRealTestStageApprover,
-  TEST_STAGE_APPROVER_EMPLOYEE_ID,
-  withResolvedTestStageApprover
-} from '../utils/testStageApprover';
+  findEmployeeByCode,
+  withExtraEmployeeOption
+} from '../utils/employeeMatch';
 
 type StageApproverSlotKey = '1' | '2' | '3_TL' | '3_GL' | '4' | '5';
 
@@ -256,10 +254,10 @@ export const RequestFormPage: React.FC = () => {
     loadedRequestStatus !== 'RETURNED_FOR_CORRECTION'
   );
 
-  // Temporary testing lookup: fetches only the logged-in non-production developer's real record
-  // so each stage keeps its normal eligible approvers plus the developer's own entry.
+  // Non-production developer testing lookup: fetches only the logged-in developer's record
+  // when explicitly enabled by the backend DEVELOPER_EMPLOYEE_CODES allowlist.
   useEffect(() => {
-    if (!ENABLE_TEST_STAGE_APPROVER_23790 || !canBypassEligibility || !devEmployeeCode) {
+    if (!canBypassEligibility || !devEmployeeCode) {
       setResolvedTestApprover(null);
       setTestApproverStatus('idle');
       return;
@@ -270,7 +268,7 @@ export const RequestFormPage: React.FC = () => {
       .then((res) => {
         if (!active) return;
         setTestApproverAdapter(res.adapter || '');
-        const matched = findRealTestStageApprover(res.employees, devEmployeeCode);
+        const matched = findEmployeeByCode(res.employees, devEmployeeCode);
         setResolvedTestApprover(matched);
         setTestApproverStatus(matched ? 'found' : 'not_found');
       })
@@ -373,12 +371,12 @@ export const RequestFormPage: React.FC = () => {
     Record<StageApproverSlotKey, DirectoryEmployeeOption[]>
   >(
     () => ({
-      '1': withResolvedTestStageApprover(stageEmployees['1'], resolvedTestApprover),
-      '2': withResolvedTestStageApprover(stageEmployees['2'], resolvedTestApprover),
-      '3_TL': withResolvedTestStageApprover(stageEmployees['3_TL'], resolvedTestApprover),
-      '3_GL': withResolvedTestStageApprover(stageEmployees['3_GL'], resolvedTestApprover),
-      '4': withResolvedTestStageApprover(stageEmployees['4'], resolvedTestApprover),
-      '5': withResolvedTestStageApprover(stageEmployees['5'], resolvedTestApprover)
+      '1': withExtraEmployeeOption(stageEmployees['1'], resolvedTestApprover),
+      '2': withExtraEmployeeOption(stageEmployees['2'], resolvedTestApprover),
+      '3_TL': withExtraEmployeeOption(stageEmployees['3_TL'], resolvedTestApprover),
+      '3_GL': withExtraEmployeeOption(stageEmployees['3_GL'], resolvedTestApprover),
+      '4': withExtraEmployeeOption(stageEmployees['4'], resolvedTestApprover),
+      '5': withExtraEmployeeOption(stageEmployees['5'], resolvedTestApprover)
     }),
     [stageEmployees, resolvedTestApprover]
   );
@@ -1044,8 +1042,8 @@ export const RequestFormPage: React.FC = () => {
                   </div>
                 </div>
                 {import.meta.env.DEV &&
-                  ENABLE_TEST_STAGE_APPROVER_23790 &&
                   canBypassEligibility &&
+                  devEmployeeCode &&
                   (testApproverStatus === 'not_found' || testApproverStatus === 'error') && (
                     <div
                       role="status"
@@ -1054,8 +1052,8 @@ export const RequestFormPage: React.FC = () => {
                       <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
                       <span>
                         {testApproverStatus === 'error'
-                          ? `Unable to look up developer employee ${devEmployeeCode || TEST_STAGE_APPROVER_EMPLOYEE_ID} from the configured Employee Directory API. No dummy employee details are shown.`
-                          : `Employee ${devEmployeeCode || TEST_STAGE_APPROVER_EMPLOYEE_ID} was not returned by the configured Employee Directory source${
+                          ? `Unable to look up developer employee ${devEmployeeCode} from the configured Employee Directory API. No dummy employee details are shown.`
+                          : `Employee ${devEmployeeCode} was not returned by the configured Employee Directory source${
                               testApproverAdapter ? ` (${testApproverAdapter})` : ''
                             }. No dummy employee details are shown.`}
                       </span>

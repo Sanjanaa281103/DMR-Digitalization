@@ -42,11 +42,10 @@ import {
   normalizeDropdownKey
 } from '../types';
 import {
-  ENABLE_TEST_STAGE_APPROVER_23790,
-  findRealTestStageApprover,
-  normalizeEmployeeIdForMatch,
-  withResolvedTestStageApprover
-} from '../utils/testStageApprover';
+  findEmployeeByCode,
+  normalizeEmployeeCode,
+  withExtraEmployeeOption
+} from '../utils/employeeMatch';
 import {
   canApproverEditRequest,
   isRequestDetailsFrozen,
@@ -205,14 +204,13 @@ export const RequestDetailPage: React.FC = () => {
     if (!requiresNextApproverSelection || !nextApprovalStage) return;
     let active = true;
     const includeDevSelf = Boolean(
-      ENABLE_TEST_STAGE_APPROVER_23790 &&
       currentUser?.canBypassEligibility &&
       currentUser.employeeCode?.trim()
     );
     const devCode = includeDevSelf ? currentUser!.employeeCode.trim() : '';
     const devLookup = includeDevSelf
       ? getCachedEmployees({ query: devCode })
-        .then((res) => findRealTestStageApprover(res.employees, devCode))
+        .then((res) => findEmployeeByCode(res.employees, devCode))
         .catch(() => null)
       : Promise.resolve(null);
 
@@ -225,8 +223,8 @@ export const RequestDetailPage: React.FC = () => {
       ])
         .then(([tlRes, glRes, devEmp]) => {
           if (active) {
-            setStage3TlEmployees(withResolvedTestStageApprover(tlRes.employees, devEmp));
-            setStage3GlEmployees(withResolvedTestStageApprover(glRes.employees, devEmp));
+            setStage3TlEmployees(withExtraEmployeeOption(tlRes.employees, devEmp));
+            setStage3GlEmployees(withExtraEmployeeOption(glRes.employees, devEmp));
             setEmployees([]);
           }
         })
@@ -248,7 +246,7 @@ export const RequestDetailPage: React.FC = () => {
         devLookup
       ])
         .then(([res, devEmp]) => {
-          if (active) setEmployees(withResolvedTestStageApprover(res.employees, devEmp));
+          if (active) setEmployees(withExtraEmployeeOption(res.employees, devEmp));
         })
         .catch(() => {
           if (active) setEmployees([]);
@@ -409,8 +407,8 @@ export const RequestDetailPage: React.FC = () => {
         }
         if (
           !currentUser?.canBypassEligibility &&
-          normalizeEmployeeIdForMatch(nextGpsTlCode) ===
-          normalizeEmployeeIdForMatch(nextGpsGlCode)
+          normalizeEmployeeCode(nextGpsTlCode) ===
+          normalizeEmployeeCode(nextGpsGlCode)
         ) {
           setActionError('GPS TL and GPS GL must be two different employees.');
           return;
@@ -1278,8 +1276,8 @@ export const RequestDetailPage: React.FC = () => {
                         actionError &&
                         (!nextGpsGlCode.trim() ||
                           (!currentUser?.canBypassEligibility &&
-                            normalizeEmployeeIdForMatch(nextGpsGlCode) ===
-                            normalizeEmployeeIdForMatch(nextGpsTlCode)))
+                            normalizeEmployeeCode(nextGpsGlCode) ===
+                            normalizeEmployeeCode(nextGpsTlCode)))
                       )}
                       placeholder="Enter name"
                       pinEmployeeCode={

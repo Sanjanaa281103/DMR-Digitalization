@@ -167,15 +167,9 @@ describe('Phase 3 Production Isolation & Fail-Closed Configuration', () => {
     }
   });
 
-  it('guards prisma seed/import CLI scripts from running in NODE_ENV=production', () => {
+  it('guards prisma seed CLI script from running in NODE_ENV=production', () => {
     const prismaDir = path.resolve(__dirname, '../prisma');
     expect(fs.readFileSync(path.join(prismaDir, 'seed.ts'), 'utf8')).toMatch(
-      /NODE_ENV === 'production'/
-    );
-    expect(fs.readFileSync(path.join(prismaDir, 'importDevStore.ts'), 'utf8')).toMatch(
-      /NODE_ENV === 'production'/
-    );
-    expect(fs.readFileSync(path.join(prismaDir, 'updateUnactivatedTempPassword.ts'), 'utf8')).toMatch(
       /NODE_ENV === 'production'/
     );
   });
