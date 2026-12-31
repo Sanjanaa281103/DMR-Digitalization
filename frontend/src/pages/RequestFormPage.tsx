@@ -429,10 +429,17 @@ export const RequestFormPage: React.FC = () => {
           setRequesterPicEmail(authEmail);
           const initialStages = emptyStageApprovers();
           for (const stage of r.approvalStages ?? []) {
-            if (stage.stageNumber === 3 && stage.assignedApprovers && stage.assignedApprovers.length >= 2) {
-              initialStages['3_TL'] = stage.assignedApprovers[0].employeeCode;
-              initialStages['3_GL'] = stage.assignedApprovers[1].employeeCode;
-              continue;
+            if (stage.stageNumber === 3 && stage.assignedApprovers) {
+              if (stage.assignedApprovers.length >= 2) {
+                initialStages['3_TL'] = stage.assignedApprovers[0].employeeCode;
+                initialStages['3_GL'] = stage.assignedApprovers[1].employeeCode;
+                continue;
+              }
+              if (canBypassEligibility && stage.assignedApprovers.length === 1) {
+                initialStages['3_TL'] = stage.assignedApprovers[0].employeeCode;
+                initialStages['3_GL'] = stage.assignedApprovers[0].employeeCode;
+                continue;
+              }
             }
             const key = String(stage.stageNumber) as '1' | '2' | '4' | '5';
             if (
@@ -552,6 +559,7 @@ export const RequestFormPage: React.FC = () => {
     } else if (!hasTl && hasGl) {
       errs['stageApprovers.3_TL'] = 'Select an eligible GPS TL for Stage 3A.';
     } else if (
+      !canBypassEligibility &&
       hasTl &&
       hasGl &&
       normalizeApproverCompareCode(stageApprovers['3_TL']) ===

@@ -44,6 +44,7 @@ import {
 import {
   ENABLE_TEST_STAGE_APPROVER_23790,
   findRealTestStageApprover,
+  normalizeEmployeeIdForMatch,
   withResolvedTestStageApprover
 } from '../utils/testStageApprover';
 import {
@@ -275,14 +276,17 @@ export const RequestDetailPage: React.FC = () => {
   const preselectedGpsTlCode =
     nextApprovalStage?.stageNumber === 3 &&
     nextApprovalStage.assignedApprovers &&
-    nextApprovalStage.assignedApprovers.length >= 2
+    (nextApprovalStage.assignedApprovers.length >= 2 ||
+      (currentUser?.canBypassEligibility && nextApprovalStage.assignedApprovers.length === 1))
       ? nextApprovalStage.assignedApprovers[0].employeeCode
       : '';
   const preselectedGpsGlCode =
-    nextApprovalStage?.stageNumber === 3 &&
-    nextApprovalStage.assignedApprovers &&
-    nextApprovalStage.assignedApprovers.length >= 2
-      ? nextApprovalStage.assignedApprovers[1].employeeCode
+    nextApprovalStage?.stageNumber === 3 && nextApprovalStage.assignedApprovers
+      ? nextApprovalStage.assignedApprovers.length >= 2
+        ? nextApprovalStage.assignedApprovers[1].employeeCode
+        : currentUser?.canBypassEligibility && nextApprovalStage.assignedApprovers.length === 1
+        ? nextApprovalStage.assignedApprovers[0].employeeCode
+        : ''
       : '';
 
   useEffect(() => {
@@ -404,7 +408,11 @@ export const RequestDetailPage: React.FC = () => {
           setActionError('Please select both GPS TL and GPS GL approvers before approving.');
           return;
         }
-        if (nextGpsTlCode.trim() === nextGpsGlCode.trim()) {
+        if (
+          !currentUser?.canBypassEligibility &&
+          normalizeEmployeeIdForMatch(nextGpsTlCode) ===
+            normalizeEmployeeIdForMatch(nextGpsGlCode)
+        ) {
           setActionError('GPS TL and GPS GL must be two different employees.');
           return;
         }
@@ -1278,7 +1286,13 @@ export const RequestDetailPage: React.FC = () => {
                       employees={stage3GlEmployees}
                       loadingEmployees={loadingEmployees}
                       disabled={actionLoading || isEditing}
-                      hasError={Boolean(actionError && (!nextGpsGlCode.trim() || nextGpsGlCode === nextGpsTlCode))}
+                      hasError={Boolean(
+                        actionError &&
+                          (!nextGpsGlCode.trim() ||
+                            (!currentUser?.canBypassEligibility &&
+                              normalizeEmployeeIdForMatch(nextGpsGlCode) ===
+                                normalizeEmployeeIdForMatch(nextGpsTlCode)))
+                      )}
                       placeholder="Enter name"
                       pinEmployeeCode={
                         currentUser?.canBypassEligibility ? currentUser.employeeCode : undefined

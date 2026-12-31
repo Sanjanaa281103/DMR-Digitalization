@@ -337,12 +337,27 @@ export class WorkflowService {
             );
           }
           if (tlUser.id === glUser.id) {
-            throw new AppError(
-              400,
-              'GPS TL and GPS GL must be two different employees.',
-              'VALIDATION_ERROR',
-              { nextGpsGlEmployeeCode: 'Select a different employee for GPS GL.' }
-            );
+            if (!canBypassApproverEligibility(actor)) {
+              throw new AppError(
+                400,
+                'GPS TL and GPS GL must be two different employees.',
+                'VALIDATION_ERROR',
+                { nextGpsGlEmployeeCode: 'Select a different employee for GPS GL.' }
+              );
+            }
+            await this.auditService.record({
+              requestId: request.id,
+              changeNo: request.changeNo,
+              actor,
+              action: 'ELIGIBILITY_OVERRIDE_FOR_TESTING',
+              summary: `Authorized developer testing override on Stage 3 dual-role selection by ${actor.displayName} (${actor.employeeCode}): assigned ${tlUser.displayName} (${tlUser.employeeCode}) to both GPS TL and GPS GL.`,
+              metadata: {
+                reason:
+                  'Authorized non-production developer testing override (same employee selected for GPS TL & GPS GL)',
+                stageNumber: 3,
+                employeeCode: tlUser.employeeCode
+              }
+            });
           }
 
           const checkStage3 = async (
@@ -449,7 +464,9 @@ export class WorkflowService {
           ? selectedNextUsers.map((u) => u.id)
           : resolveStageApproverIds(nextStage);
 
-      if (nextStageNumber === 3 && nextEligibleIds.length < 2) {
+      const allowDevSingleTesterStage3 =
+        canBypassApproverEligibility(actor) && nextEligibleIds.length === 1;
+      if (nextStageNumber === 3 && nextEligibleIds.length < 2 && !allowDevSingleTesterStage3) {
         throw new AppError(
           400,
           'Please select both GPS TL and GPS GL approvers for Stage 3 before approving.',

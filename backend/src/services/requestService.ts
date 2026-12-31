@@ -1208,7 +1208,11 @@ export class RequestService {
         );
       }
 
-      if (selectedS3Tl && selectedS3Gl && selectedS3Tl.id === selectedS3Gl.id) {
+      const allowDevOverride = canBypassApproverEligibility(actor);
+      const stage3SameEmployeeForTesting = Boolean(
+        selectedS3Tl && selectedS3Gl && selectedS3Tl.id === selectedS3Gl.id
+      );
+      if (stage3SameEmployeeForTesting && !allowDevOverride) {
         throw new AppError(
           400,
           'GPS TL and GPS GL for Stage 3 must be two different employees.',
@@ -1239,8 +1243,19 @@ export class RequestService {
         designation: string;
         reason: string;
       }> = [];
+      if (stage3SameEmployeeForTesting && allowDevOverride && selectedS3Tl) {
+        eligibilityOverrides.push({
+          stageNumber: 3,
+          stage3Role: 'GL',
+          fieldKey: 'stageApprovers.3_GL',
+          employeeCode: selectedS3Tl.employeeCode,
+          employeeName: selectedS3Tl.displayName,
+          designation: selectedS3Tl.roleTitle,
+          reason:
+            'Authorized non-production developer testing override (same employee selected for GPS TL & GPS GL)'
+        });
+      }
       if (selectedStages.some((entry) => entry.user !== null)) {
-        const allowDevOverride = canBypassApproverEligibility(actor);
         const allEmployees = await this.integrations.directory.searchEmployees();
         for (const entry of selectedStages) {
           if (!entry.user) continue;

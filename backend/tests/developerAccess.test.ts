@@ -214,7 +214,7 @@ describe('Non-Production Developer Access, Audited Eligibility Override & Dev To
     (env as any).NODE_ENV = 'test';
     (env as any).DEVELOPER_EMPLOYEE_CODES = 'E23790';
     (env as any).NOTIFICATION_ADAPTER = 'mock';
-    const { repo, app, devUser, login } = await setupApiWithDirectory();
+    const { repo, app, devUser, ordinaryUser, login } = await setupApiWithDirectory();
     const { token, user } = await login(devUser.employeeCode);
 
     expect(user.isDeveloper).toBe(true);
@@ -299,12 +299,117 @@ describe('Non-Production Developer Access, Audited Eligibility Override & Dev To
     expect(approveStage1.body.request.status).toBe('IN_APPROVAL');
     expect(approveStage1.body.request.changeNo).toBeNull();
 
+    // Non-production developer can assign themselves to ALL 6 stages (including Stage 3 TL & GL) and complete S1 -> S5 end-to-end
+    const selfAllSubmit = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Block',
+        operation: 'OP-SELF',
+        purpose: 'Developer solo workflow end-to-end test',
+        changingPoint: 'Spec update',
+        requesterDeptId: devUser.departmentId,
+        requesterPicEmail: devUser.email,
+        stageApprovers: {
+          '1': '23790',
+          '2': '23790',
+          '3_TL': '23790',
+          '3_GL': '23790',
+          '4': '23790',
+          '5': '23790'
+        },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '1',
+            proposedValue: '2'
+          }
+        ]
+      });
+    expect(selfAllSubmit.status).toBe(201);
+    const soloReqId = selfAllSubmit.body.request.id as string;
+
+    const soloS1 = await request(app)
+      .post(`/api/requests/${soloReqId}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ expectedStage: 1, nextApproverEmployeeCode: '23790' });
+    expect(soloS1.status).toBe(200);
+
+    const soloS2 = await request(app)
+      .post(`/api/requests/${soloReqId}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        expectedStage: 2,
+        nextGpsTlEmployeeCode: '23790',
+        nextGpsGlEmployeeCode: '23790'
+      });
+    expect(soloS2.status).toBe(200);
+    expect(soloS2.body.request.currentStage).toBe(3);
+
+    const soloS3 = await request(app)
+      .post(`/api/requests/${soloReqId}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ expectedStage: 3, nextApproverEmployeeCode: '23790' });
+    expect(soloS3.status).toBe(200);
+    expect(soloS3.body.request.currentStage).toBe(4);
+    expect(soloS3.body.request.changeNo).toMatch(/^GPS\d{10}$/);
+
+    const soloS4 = await request(app)
+      .post(`/api/requests/${soloReqId}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ expectedStage: 4, nextApproverEmployeeCode: '23790' });
+    expect(soloS4.status).toBe(200);
+
+    const soloS5 = await request(app)
+      .post(`/api/requests/${soloReqId}/approve`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ expectedStage: 5 });
+    expect(soloS5.status).toBe(200);
+    expect(soloS5.body.request.status).toBe('FINAL_APPROVED');
+
+    // Ordinary user is STILL blocked from selecting the same employee for both Stage 3 TL and GL
+    const ordinaryLogin = await login(ordinaryUser.employeeCode);
+    const ordinarySameS3 = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${ordinaryLogin.token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Block',
+        operation: 'OP-ORD',
+        purpose: 'Enforce dual check for non-developer',
+        changingPoint: 'Spec',
+        requesterDeptId: ordinaryUser.departmentId,
+        requesterPicEmail: ordinaryUser.email,
+        stageApprovers: {
+          '1': '25568',
+          '3_TL': '30001',
+          '3_GL': '30001'
+        },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '1',
+            proposedValue: '2'
+          }
+        ]
+      });
+    expect(ordinarySameS3.status).toBe(400);
+    expect(ordinarySameS3.body.error).toContain('two different employees');
+
     // Developer tools overview exposes workflow & audit info without secrets
     const overviewRes = await request(app)
       .get('/api/dev-tools/overview')
       .set('Authorization', `Bearer ${token}`);
     expect(overviewRes.status).toBe(200);
-    expect(overviewRes.body.requests[0].nextStage.stageNumber).toBe(2);
+    const createdOverview = overviewRes.body.requests.find(
+      (r: { id: string }) => r.id === created.id
+    );
+    expect(createdOverview?.nextStage?.stageNumber).toBe(2);
     expect(JSON.stringify(overviewRes.body)).not.toContain('test-key');
     expect(JSON.stringify(overviewRes.body)).not.toContain('passwordHash');
 
@@ -395,5 +500,38 @@ describe('Non-Production Developer Access, Audited Eligibility Override & Dev To
       });
     expect(submitRes.status).toBe(400);
     expect(submitRes.body.code).toBe('INELIGIBLE_STAGE_APPROVER');
+
+    // Same-employee Stage 3 TL/GL override is ALSO blocked in production
+    const sameS3Prod = await request(app)
+      .post('/api/requests/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        requestType: 'Change',
+        locationDivision: 'GD',
+        line: 'Block',
+        operation: 'OP-1',
+        purpose: 'Prod same Stage 3 check',
+        changingPoint: 'Spec',
+        requesterDeptId: devUser.departmentId,
+        requesterPicEmail: devUser.email,
+        stageApprovers: {
+          '1': '25568',
+          '2': '25524',
+          '3_TL': '30001',
+          '3_GL': '30001',
+          '4': '30003',
+          '5': '30004'
+        },
+        items: [
+          {
+            gpsPartNumber: 'MOCK-GPS-001',
+            itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+            presentValue: '1',
+            proposedValue: '2'
+          }
+        ]
+      });
+    expect(sameS3Prod.status).toBe(400);
+    expect(sameS3Prod.body.error).toContain('two different employees');
   });
 });
