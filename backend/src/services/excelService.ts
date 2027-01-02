@@ -1,5 +1,37 @@
 import ExcelJS from 'exceljs';
 import { ChangeRequestRecord, formatRequestTypeLabel } from '../types/domain';
+import { AppError } from '../utils/errors';
+
+const MAX_CONCURRENT_EXCEL_EXPORTS = 4;
+const MAX_QUEUED_EXCEL_EXPORTS = 40;
+let activeExcelExports = 0;
+const excelExportWaiters: Array<() => void> = [];
+
+async function withExcelExportConcurrencyLimit<T>(task: () => Promise<T>): Promise<T> {
+  if (activeExcelExports >= MAX_CONCURRENT_EXCEL_EXPORTS) {
+    if (excelExportWaiters.length >= MAX_QUEUED_EXCEL_EXPORTS) {
+      throw new AppError(
+        503,
+        'Excel export service is temporarily busy. Please try again in a few seconds.',
+        'EXPORT_BUSY'
+      );
+    }
+    await new Promise<void>((resolve) => {
+      excelExportWaiters.push(resolve);
+    });
+  }
+
+  activeExcelExports += 1;
+  try {
+    return await task();
+  } finally {
+    activeExcelExports -= 1;
+    const next = excelExportWaiters.shift();
+    if (next) {
+      next();
+    }
+  }
+}
 
 function formatChangeNoCell(req: ChangeRequestRecord): string {
   if (req.changeNo) return req.changeNo;
@@ -98,85 +130,87 @@ export function buildExcelExportFilename(fromDate?: string, toDate?: string): st
 export async function generateRequestsExcelBuffer(
   requests: ChangeRequestRecord[]
 ): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'GPS Part Spec Change Management';
-  workbook.created = new Date();
+  return withExcelExportConcurrencyLimit(async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'GPS Part Spec Change Management';
+    workbook.created = new Date();
 
-  const sheet = workbook.addWorksheet('Change Requests', {
-    views: [{ state: 'frozen', ySplit: 1 }]
-  });
-
-  sheet.columns = [
-    { header: 'Requester', key: 'requester', width: 24 },
-    { header: 'Department', key: 'department', width: 24 },
-    { header: 'Request Type', key: 'requestType', width: 24 },
-    { header: 'Division', key: 'division', width: 16 },
-    { header: 'Line', key: 'line', width: 16 },
-    { header: 'Operation', key: 'operation', width: 24 },
-    { header: 'Purpose', key: 'purpose', width: 28 },
-    { header: 'Changing Point', key: 'changingPoint', width: 28 },
-    { header: 'Items', key: 'itemsCount', width: 10 },
-    { header: 'Part Number & Specs', key: 'partNumberSpecs', width: 42 },
-    { header: 'Present', key: 'presentValue', width: 20 },
-    { header: 'Proposed', key: 'proposedValue', width: 20 },
-    { header: 'Remarks', key: 'remarks', width: 28 },
-    { header: 'Submitted Date', key: 'submittedAt', width: 20 },
-    { header: 'Change Number', key: 'changeNo', width: 24 },
-    { header: 'Status', key: 'status', width: 18 }
-  ];
-
-  const headerRow = sheet.getRow(1);
-  headerRow.height = 24;
-  headerRow.eachCell((cell) => {
-    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
-    cell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF0F4C81' }
-    };
-    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-    cell.border = {
-      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-    };
-  });
-
-  for (const req of requests) {
-    const purposeText =
-      req.purpose === 'Other' && req.purposeOtherDetail
-        ? `${req.purpose} — ${req.purposeOtherDetail}`
-        : req.purpose ?? '';
-    const requesterLabel = req.requesterName ?? '';
-    const itemFields = formatMultiItemValues(req.items);
-
-    const row = sheet.addRow({
-      requester: requesterLabel,
-      department: req.requesterDepartmentName ?? '',
-      requestType: formatRequestTypeLabel(req.requestType),
-      division: req.locationDivision ?? '',
-      line: req.line ?? '',
-      operation: req.operation ?? '',
-      purpose: purposeText,
-      changingPoint: req.changingPoint ?? '',
-      itemsCount: req.items.length,
-      partNumberSpecs: itemFields.partNumberSpecs,
-      presentValue: itemFields.presentValue,
-      proposedValue: itemFields.proposedValue,
-      remarks: itemFields.remarks,
-      submittedAt: toExcelDate(req.submittedAt),
-      changeNo: formatChangeNoCell(req),
-      status: formatStatusCell(req.status)
+    const sheet = workbook.addWorksheet('Change Requests', {
+      views: [{ state: 'frozen', ySplit: 1 }]
     });
 
-    row.alignment = { vertical: 'top', wrapText: true };
-    const dateCell = row.getCell('submittedAt');
-    if (dateCell.value instanceof Date) {
-      dateCell.numFmt = 'dd/mm/yyyy hh:mm';
-    }
-  }
+    sheet.columns = [
+      { header: 'Requester', key: 'requester', width: 24 },
+      { header: 'Department', key: 'department', width: 24 },
+      { header: 'Request Type', key: 'requestType', width: 24 },
+      { header: 'Division', key: 'division', width: 16 },
+      { header: 'Line', key: 'line', width: 16 },
+      { header: 'Operation', key: 'operation', width: 24 },
+      { header: 'Purpose', key: 'purpose', width: 28 },
+      { header: 'Changing Point', key: 'changingPoint', width: 28 },
+      { header: 'Items', key: 'itemsCount', width: 10 },
+      { header: 'Part Number & Specs', key: 'partNumberSpecs', width: 42 },
+      { header: 'Present', key: 'presentValue', width: 20 },
+      { header: 'Proposed', key: 'proposedValue', width: 20 },
+      { header: 'Remarks', key: 'remarks', width: 28 },
+      { header: 'Submitted Date', key: 'submittedAt', width: 20 },
+      { header: 'Change Number', key: 'changeNo', width: 24 },
+      { header: 'Status', key: 'status', width: 18 }
+    ];
 
-  const output = await workbook.xlsx.writeBuffer();
-  return Buffer.isBuffer(output) ? output : Buffer.from(output);
+    const headerRow = sheet.getRow(1);
+    headerRow.height = 24;
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF0F4C81' }
+      };
+      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+      };
+    });
+
+    for (const req of requests) {
+      const purposeText =
+        req.purpose === 'Other' && req.purposeOtherDetail
+          ? `${req.purpose} — ${req.purposeOtherDetail}`
+          : req.purpose ?? '';
+      const requesterLabel = req.requesterName ?? '';
+      const itemFields = formatMultiItemValues(req.items);
+
+      const row = sheet.addRow({
+        requester: requesterLabel,
+        department: req.requesterDepartmentName ?? '',
+        requestType: formatRequestTypeLabel(req.requestType),
+        division: req.locationDivision ?? '',
+        line: req.line ?? '',
+        operation: req.operation ?? '',
+        purpose: purposeText,
+        changingPoint: req.changingPoint ?? '',
+        itemsCount: req.items.length,
+        partNumberSpecs: itemFields.partNumberSpecs,
+        presentValue: itemFields.presentValue,
+        proposedValue: itemFields.proposedValue,
+        remarks: itemFields.remarks,
+        submittedAt: toExcelDate(req.submittedAt),
+        changeNo: formatChangeNoCell(req),
+        status: formatStatusCell(req.status)
+      });
+
+      row.alignment = { vertical: 'top', wrapText: true };
+      const dateCell = row.getCell('submittedAt');
+      if (dateCell.value instanceof Date) {
+        dateCell.numFmt = 'dd/mm/yyyy hh:mm';
+      }
+    }
+
+    const output = await workbook.xlsx.writeBuffer();
+    return Buffer.isBuffer(output) ? output : Buffer.from(output);
+  });
 }

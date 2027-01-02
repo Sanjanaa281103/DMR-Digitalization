@@ -21,6 +21,32 @@ import {
 import { AppError } from '../utils/errors';
 import { createDropdownOptionSchema, zodErrorsToFieldMap } from '../validators/requestSchemas';
 
+const DEFAULT_GLOBAL_LOG_LIMIT = 200;
+const MAX_LOG_LIMIT = 500;
+
+function parseOptionalLogLimit(rawLimit: unknown, fallbackLimit?: number): number | undefined {
+  if (typeof rawLimit === 'string' && rawLimit.trim() !== '') {
+    const trimmed = rawLimit.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new AppError(
+        400,
+        `Query parameter "limit" must be an integer between 1 and ${MAX_LOG_LIMIT}.`,
+        'VALIDATION_ERROR'
+      );
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_LOG_LIMIT) {
+      throw new AppError(
+        400,
+        `Query parameter "limit" must be an integer between 1 and ${MAX_LOG_LIMIT}.`,
+        'VALIDATION_ERROR'
+      );
+    }
+    return parsed;
+  }
+  return fallbackLimit;
+}
+
 export class SupportController {
   constructor(
     private readonly integrations: IntegrationRegistry,
@@ -382,7 +408,11 @@ export class SupportController {
         }
       }
 
-      const notifications = await this.integrations.notifications.listLogs({ requestId });
+      const limit = parseOptionalLogLimit(
+        req.query.limit,
+        requestId ? undefined : DEFAULT_GLOBAL_LOG_LIMIT
+      );
+      const notifications = await this.integrations.notifications.listLogs({ requestId, limit });
       res.json({
         adapter: this.integrations.notifications.adapterName,
         notifications
@@ -417,7 +447,11 @@ export class SupportController {
           );
         }
       }
-      const events = await this.auditService.list({ requestId });
+      const limit = parseOptionalLogLimit(
+        req.query.limit,
+        requestId ? undefined : DEFAULT_GLOBAL_LOG_LIMIT
+      );
+      const events = await this.auditService.list({ requestId, limit });
       res.json({ events });
     } catch (err) {
       next(err);

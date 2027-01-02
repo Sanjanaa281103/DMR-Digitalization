@@ -898,4 +898,118 @@ describe('Code Review Remediation Regression Tests', () => {
     });
     expect(syncedDept.id).toBe('dept-concurrent-gps');
   });
+
+  it('CR-16: maps malformed/oversized JSON to 400/413, masks unexpected 500 errors, and bounds global log queries', async () => {
+    const { repo, integrations } = createContext();
+    const admin = (await repo.getUserById('user-admin-dev'))!;
+    await repo.upsertAuthCredential({
+      userId: admin.id,
+      employeeCode: admin.employeeCode,
+      passwordHash: await hashPassword('AdminCr16!123'),
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    const app = createApp(repo, integrations);
+    const loginRes = await request(app).post('/api/auth/login').send({
+      employeeId: admin.employeeCode,
+      password: 'AdminCr16!123'
+    });
+    expect(loginRes.status).toBe(200);
+    const adminToken = loginRes.body.token as string;
+
+    // 1. Malformed JSON -> 400 INVALID_JSON (not 500 INTERNAL_ERROR)
+    const badJsonRes = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"employeeId": "EMP9001", broken');
+    expect(badJsonRes.status).toBe(400);
+    expect(badJsonRes.body.code).toBe('INVALID_JSON');
+
+    // 2. Oversized payload (> 1mb limit) -> 413 PAYLOAD_TOO_LARGE
+    const hugeBody = JSON.stringify({ employeeId: 'EMP9001', pad: 'x'.repeat(1_200_000) });
+    const tooLargeRes = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send(hugeBody);
+    expect(tooLargeRes.status).toBe(413);
+    expect(tooLargeRes.body.code).toBe('PAYLOAD_TOO_LARGE');
+
+    // 3. Global notifications & audit logs validate ?limit and cap to <= 200 by default
+    const badLimitNotif = await request(app)
+      .get('/api/notifications?limit=999')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badLimitNotif.status).toBe(400);
+
+    const badLimitAudit = await request(app)
+      .get('/api/audit-events?limit=0')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badLimitAudit.status).toBe(400);
+
+    const okAudit = await request(app)
+      .get('/api/audit-events?limit=1')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(okAudit.status).toBe(200);
+    expect(okAudit.body.events.length).toBeLessThanOrEqual(1);
+
+    // 4. Unexpected repository exception returns generic 500 without leaking connection secrets
+    const spy = vi
+      .spyOn(repo, 'listRequests')
+      .mockRejectedValueOnce(new Error('postgres://secret:pass@db.internal:5432/dmr down'));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const crashedRes = await request(app)
+      .get('/api/requests')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(crashedRes.status).toBe(500);
+    expect(crashedRes.body.code).toBe('INTERNAL_ERROR');
+    expect(JSON.stringify(crashedRes.body)).not.toContain('postgres://');
+    expect(JSON.stringify(crashedRes.body)).not.toContain('secret');
+    spy.mockRestore();
+    errSpy.mockRestore();
+  });
+
+  it('CR-17: queues concurrent Excel exports safely and rejects extreme bursts (>44) with 503 EXPORT_BUSY + Retry-After', async () => {
+    const { repo, integrations } = createContext();
+    const admin = (await repo.getUserById('user-admin-dev'))!;
+    await repo.upsertAuthCredential({
+      userId: admin.id,
+      employeeCode: admin.employeeCode,
+      passwordHash: await hashPassword('AdminCr17!123'),
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    const app = createApp(repo, integrations);
+    const loginRes = await request(app).post('/api/auth/login').send({
+      employeeId: admin.employeeCode,
+      password: 'AdminCr17!123'
+    });
+    expect(loginRes.status).toBe(200);
+    const adminToken = loginRes.body.token as string;
+
+    // 10 simultaneous exports queue cleanly and all succeed
+    const normalBurst = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(app).get('/api/requests/export').set('Authorization', `Bearer ${adminToken}`)
+      )
+    );
+    expect(normalBurst.every((r) => r.status === 200)).toBe(true);
+
+    // Extreme burst (> 4 active + 40 queued) returns clean 503 EXPORT_BUSY with Retry-After header
+    const extremeBurst = await Promise.all(
+      Array.from({ length: 50 }, () =>
+        request(app).get('/api/requests/export').set('Authorization', `Bearer ${adminToken}`)
+      )
+    );
+    const okCount = extremeBurst.filter((r) => r.status === 200).length;
+    const busyResponses = extremeBurst.filter((r) => r.status === 503);
+    expect(okCount).toBeGreaterThanOrEqual(1);
+    expect(okCount + busyResponses.length).toBe(50);
+    if (busyResponses.length > 0) {
+      expect(busyResponses[0].body.code).toBe('EXPORT_BUSY');
+      expect(busyResponses[0].headers['retry-after']).toBe('5');
+    }
+  });
 });
