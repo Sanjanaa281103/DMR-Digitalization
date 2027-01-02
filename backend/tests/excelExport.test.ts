@@ -86,7 +86,19 @@ describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
             presentValue: '10 Nos',
             proposedValue: '25 Nos',
             remarks: `Export item ${i}`
-          }
+          },
+          ...(i === 1
+            ? [
+                {
+                  slNo: 2,
+                  gpsPartNumber: 'MOCK-GPS-002',
+                  itemDescriptionSpec: 'HEX BOLT M8 (SPEC-B) [MOCK]',
+                  presentValue: '20 Nos',
+                  proposedValue: '50 Nos',
+                  remarks: 'Second item remark'
+                }
+              ]
+            : [])
         ],
         approvalStages: []
       });
@@ -161,28 +173,71 @@ describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
 
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((exportAssyJan.body as Buffer) as any);
+    expect(wb.worksheets).toHaveLength(1);
     const summarySheet = wb.getWorksheet('Change Requests');
-    const itemsSheet = wb.getWorksheet('Change Point Items');
     expect(summarySheet).toBeDefined();
-    expect(itemsSheet).toBeDefined();
+    expect(wb.getWorksheet('Change Point Items')).toBeUndefined();
+
+    const expectedHeaders = [
+      'Requester',
+      'Department',
+      'Request Type',
+      'Division',
+      'Line',
+      'Operation',
+      'Purpose',
+      'Changing Point',
+      'Items',
+      'Part Number & Specs',
+      'Present',
+      'Proposed',
+      'Remarks',
+      'Submitted Date',
+      'Change Number',
+      'Status'
+    ];
+    const actualHeaders = expectedHeaders.map((_, idx) =>
+      String(summarySheet!.getRow(1).getCell(idx + 1).value ?? '')
+    );
+    expect(actualHeaders).toEqual(expectedHeaders);
 
     // Header + 10 data rows; MUST NOT include Machining request or Machining draft
     expect(summarySheet!.rowCount).toBe(11);
-    expect(itemsSheet!.rowCount).toBe(11);
     const exportedOperations: string[] = [];
     summarySheet!.eachRow((row, rowNumber) => {
       if (rowNumber > 1) {
-        exportedOperations.push(String(row.getCell(7).value ?? ''));
+        exportedOperations.push(String(row.getCell(6).value ?? ''));
       }
     });
     expect(exportedOperations).not.toContain('OP-MACH-ONLY');
     expect(exportedOperations).not.toContain('OP-MACH-DRAFT');
     expect(exportedOperations).toContain('OP-EXPORT-10');
 
-    // Type display labels & date cells are formatted properly
+    // Type display labels, multi-item joining, and date cells are formatted properly
     const row2 = summarySheet!.getRow(2);
-    expect(['Change (Modification)', 'Disuse (Obsolete)']).toContain(row2.getCell(4).value);
-    expect(row2.getCell(20).value).toBeInstanceOf(Date);
+    expect(row2.getCell(1).value).toBe('Alex Carter (EMP1001)');
+    expect(row2.getCell(2).value).toBe('Engine Assembly');
+    expect(['Change (Modification)', 'Disuse (Obsolete)']).toContain(row2.getCell(3).value);
+    expect(row2.getCell(14).value).toBeInstanceOf(Date);
+    expect(row2.getCell(15).value).toBeTruthy();
+    expect(row2.getCell(16).value).toBeTruthy();
+
+    let multiItemRow: ExcelJS.Row | undefined;
+    summarySheet!.eachRow((row, rowNumber) => {
+      if (rowNumber > 1 && String(row.getCell(6).value ?? '') === 'OP-EXPORT-1') {
+        multiItemRow = row;
+      }
+    });
+    expect(multiItemRow).toBeDefined();
+    expect(multiItemRow!.getCell(9).value).toBe(2);
+    expect(multiItemRow!.getCell(10).value).toBe(
+      'MOCK-GPS-001: SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]\nMOCK-GPS-002: HEX BOLT M8 (SPEC-B) [MOCK]'
+    );
+    expect(multiItemRow!.getCell(11).value).toBe('10 Nos\n20 Nos');
+    expect(multiItemRow!.getCell(12).value).toBe('25 Nos\n50 Nos');
+    expect(multiItemRow!.getCell(13).value).toBe('Export item 1\nSecond item remark');
+    expect(multiItemRow!.getCell(15).value).toBe('GPS0120260001');
+    expect(multiItemRow!.getCell(16).value).toBe('Final Approved');
 
     // GPS user sees cross-department non-drafts (10 ASSY + 1 MACH = 11), never MACH draft
     const exportGpsJan = await request(app)
@@ -197,7 +252,7 @@ describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
     await gpsWb.xlsx.load((exportGpsJan.body as Buffer) as any);
     const gpsOps: string[] = [];
     gpsWb.getWorksheet('Change Requests')!.eachRow((row, rowNumber) => {
-      if (rowNumber > 1) gpsOps.push(String(row.getCell(7).value ?? ''));
+      if (rowNumber > 1) gpsOps.push(String(row.getCell(6).value ?? ''));
     });
     expect(gpsOps).toContain('OP-MACH-ONLY');
     expect(gpsOps).not.toContain('OP-MACH-DRAFT');

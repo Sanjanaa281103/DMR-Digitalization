@@ -1,9 +1,5 @@
 import ExcelJS from 'exceljs';
-import {
-  ApprovalStageRecordDto,
-  ChangeRequestRecord,
-  formatRequestTypeLabel
-} from '../types/domain';
+import { ChangeRequestRecord, formatRequestTypeLabel } from '../types/domain';
 
 function formatChangeNoCell(req: ChangeRequestRecord): string {
   if (req.changeNo) return req.changeNo;
@@ -41,44 +37,47 @@ function formatStatusCell(status: ChangeRequestRecord['status']): string {
   }
 }
 
-function formatStageSummary(stage: ApprovalStageRecordDto | undefined): string {
-  if (!stage) return 'Not Initiated';
-  if (stage.stageApprovals && stage.stageApprovals.length > 0) {
-    const entries = stage.stageApprovals.map((a) => {
-      const tag = a.stageRoleTag ? `GPS ${a.stageRoleTag} ` : '';
-      const code = a.actorEmployeeCode ? ` (${a.actorEmployeeCode})` : '';
-      const dt = new Date(a.actedAt);
-      const timeStr = Number.isNaN(dt.getTime()) ? a.actedAt : dt.toISOString().slice(0, 16).replace('T', ' ');
-      return `${tag}${a.actorName}${code} [Approved ${timeStr}]`;
-    });
-    return `${stage.status}: ${entries.join('; ')}`;
-  }
-  if (stage.actedByName) {
-    const code = stage.actedByEmployeeCode ? ` (${stage.actedByEmployeeCode})` : '';
-    const dt = stage.actedAt ? new Date(stage.actedAt) : null;
-    const timeStr =
-      dt && !Number.isNaN(dt.getTime())
-        ? ` ${dt.toISOString().slice(0, 16).replace('T', ' ')}`
-        : '';
-    const comment = stage.comments ? ` — "${stage.comments}"` : '';
-    return `${stage.status}: ${stage.actedByName}${code} [${stage.decision ?? stage.status}${timeStr}]${comment}`;
-  }
-  if (stage.assignedApprovers && stage.assignedApprovers.length > 0) {
-    const names = stage.assignedApprovers
-      .map((a) => (a.employeeCode ? `${a.displayName} (${a.employeeCode})` : a.displayName))
-      .join(', ');
-    return `${stage.status}: Assigned to ${names}`;
-  }
-  if (stage.assignedApproverName) {
-    return `${stage.status}: Assigned to ${stage.assignedApproverName}`;
-  }
-  return stage.status;
-}
-
 function toExcelDate(iso: string | null | undefined): Date | '' {
   if (!iso) return '';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d;
+}
+
+function formatMultiItemValues(
+  items: ChangeRequestRecord['items']
+): {
+  partNumberSpecs: string;
+  presentValue: string;
+  proposedValue: string;
+  remarks: string;
+} {
+  const sorted = items.slice().sort((a, b) => a.slNo - b.slNo);
+  if (sorted.length === 0) {
+    return {
+      partNumberSpecs: '',
+      presentValue: '',
+      proposedValue: '',
+      remarks: ''
+    };
+  }
+
+  const partNumberSpecs = sorted
+    .map((i) =>
+      i.itemDescriptionSpec
+        ? `${i.gpsPartNumber}: ${i.itemDescriptionSpec}`
+        : i.gpsPartNumber
+    )
+    .join('\n');
+  const presentValue = sorted.map((i) => i.presentValue ?? '').join('\n');
+  const proposedValue = sorted.map((i) => i.proposedValue ?? '').join('\n');
+  const hasAnyRemarks = sorted.some((i) => Boolean(i.remarks?.trim()));
+  const remarks = hasAnyRemarks
+    ? sorted.length === 1
+      ? sorted[0].remarks?.trim() ?? ''
+      : sorted.map((i) => i.remarks?.trim() || '-').join('\n')
+    : '';
+
+  return { partNumberSpecs, presentValue, proposedValue, remarks };
 }
 
 export function buildExcelExportFilename(fromDate?: string, toDate?: string): string {
@@ -103,59 +102,48 @@ export async function generateRequestsExcelBuffer(
   workbook.creator = 'GPS Part Spec Change Management';
   workbook.created = new Date();
 
-  const summarySheet = workbook.addWorksheet('Change Requests', {
+  const sheet = workbook.addWorksheet('Change Requests', {
     views: [{ state: 'frozen', ySplit: 1 }]
   });
 
-  summarySheet.columns = [
-    { header: 'Change No.', key: 'changeNo', width: 24 },
-    { header: 'Status', key: 'status', width: 18 },
-    { header: 'Current Stage', key: 'currentStage', width: 16 },
+  sheet.columns = [
+    { header: 'Requester', key: 'requester', width: 24 },
+    { header: 'Department', key: 'department', width: 24 },
     { header: 'Request Type', key: 'requestType', width: 24 },
     { header: 'Division', key: 'division', width: 16 },
     { header: 'Line', key: 'line', width: 16 },
     { header: 'Operation', key: 'operation', width: 24 },
     { header: 'Purpose', key: 'purpose', width: 28 },
     { header: 'Changing Point', key: 'changingPoint', width: 28 },
-    { header: 'Requester', key: 'requester', width: 24 },
-    { header: 'Department', key: 'department', width: 24 },
-    { header: 'Requester PIC Email', key: 'picEmail', width: 28 },
-    { header: 'Items Count', key: 'itemsCount', width: 13 },
-    { header: 'Part Numbers & Specs', key: 'partsSummary', width: 42 },
-    { header: 'Stage 1 (Dept Manager)', key: 'stage1', width: 34 },
-    { header: 'Stage 2 (Dept HOD)', key: 'stage2', width: 34 },
-    { header: 'Stage 3 (GPS TL & GL)', key: 'stage3', width: 46 },
-    { header: 'Stage 4 (GPS DM)', key: 'stage4', width: 34 },
-    { header: 'Stage 5 (GPS Mgr/HOD)', key: 'stage5', width: 34 },
+    { header: 'Items', key: 'itemsCount', width: 10 },
+    { header: 'Part Number & Specs', key: 'partNumberSpecs', width: 42 },
+    { header: 'Present', key: 'presentValue', width: 20 },
+    { header: 'Proposed', key: 'proposedValue', width: 20 },
+    { header: 'Remarks', key: 'remarks', width: 28 },
     { header: 'Submitted Date', key: 'submittedAt', width: 20 },
-    { header: 'Final Approved Date', key: 'finalApprovedAt', width: 20 },
-    { header: 'Rejected Date', key: 'rejectedAt', width: 20 },
-    { header: 'Last Updated', key: 'updatedAt', width: 20 }
+    { header: 'Change Number', key: 'changeNo', width: 24 },
+    { header: 'Status', key: 'status', width: 18 }
   ];
 
-  const styleHeaderRow = (sheet: ExcelJS.Worksheet) => {
-    const headerRow = sheet.getRow(1);
-    headerRow.height = 24;
-    headerRow.eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FF0F4C81' }
-      };
-      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
-      };
-    });
-  };
-  styleHeaderRow(summarySheet);
+  const headerRow = sheet.getRow(1);
+  headerRow.height = 24;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF0F4C81' }
+    };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+    };
+  });
 
   for (const req of requests) {
-    const stagesByNum = new Map(req.approvalStages.map((s) => [s.stageNumber, s]));
     const purposeText =
       req.purpose === 'Other' && req.purposeOtherDetail
         ? `${req.purpose} — ${req.purposeOtherDetail}`
@@ -163,90 +151,31 @@ export async function generateRequestsExcelBuffer(
     const requesterLabel = req.requesterEmployeeCode
       ? `${req.requesterName ?? ''} (${req.requesterEmployeeCode})`.trim()
       : req.requesterName ?? '';
-    const partsSummary = req.items
-      .map((i) => `${i.gpsPartNumber}: ${i.itemDescriptionSpec} (${i.presentValue} -> ${i.proposedValue})`)
-      .join(' | ');
+    const itemFields = formatMultiItemValues(req.items);
 
-    const row = summarySheet.addRow({
-      changeNo: formatChangeNoCell(req),
-      status: formatStatusCell(req.status),
-      currentStage: req.status === 'DRAFT' ? 'Draft (0/5)' : `Stage ${req.currentStage}/5`,
+    const row = sheet.addRow({
+      requester: requesterLabel,
+      department: req.requesterDepartmentName ?? '',
       requestType: formatRequestTypeLabel(req.requestType),
       division: req.locationDivision ?? '',
       line: req.line ?? '',
       operation: req.operation ?? '',
       purpose: purposeText,
       changingPoint: req.changingPoint ?? '',
-      requester: requesterLabel,
-      department: req.requesterDepartmentName ?? '',
-      picEmail: req.requesterPicEmail ?? '',
       itemsCount: req.items.length,
-      partsSummary,
-      stage1: formatStageSummary(stagesByNum.get(1)),
-      stage2: formatStageSummary(stagesByNum.get(2)),
-      stage3: formatStageSummary(stagesByNum.get(3)),
-      stage4: formatStageSummary(stagesByNum.get(4)),
-      stage5: formatStageSummary(stagesByNum.get(5)),
+      partNumberSpecs: itemFields.partNumberSpecs,
+      presentValue: itemFields.presentValue,
+      proposedValue: itemFields.proposedValue,
+      remarks: itemFields.remarks,
       submittedAt: toExcelDate(req.submittedAt),
-      finalApprovedAt: toExcelDate(req.finalApprovedAt),
-      rejectedAt: toExcelDate(req.rejectedAt),
-      updatedAt: toExcelDate(req.updatedAt)
+      changeNo: formatChangeNoCell(req),
+      status: formatStatusCell(req.status)
     });
 
-    for (const colKey of ['submittedAt', 'finalApprovedAt', 'rejectedAt', 'updatedAt']) {
-      const cell = row.getCell(colKey);
-      if (cell.value instanceof Date) {
-        cell.numFmt = 'dd/mm/yyyy hh:mm';
-      }
-    }
-  }
-
-  const itemsSheet = workbook.addWorksheet('Change Point Items', {
-    views: [{ state: 'frozen', ySplit: 1 }]
-  });
-  itemsSheet.columns = [
-    { header: 'Change No.', key: 'changeNo', width: 24 },
-    { header: 'Status', key: 'status', width: 18 },
-    { header: 'Request Type', key: 'requestType', width: 24 },
-    { header: 'Division', key: 'division', width: 16 },
-    { header: 'Line', key: 'line', width: 16 },
-    { header: 'Department', key: 'department', width: 24 },
-    { header: 'Sl. No.', key: 'slNo', width: 10 },
-    { header: 'GPS Part Number', key: 'gpsPartNumber', width: 22 },
-    { header: 'Item Description & Specification', key: 'itemDescriptionSpec', width: 38 },
-    { header: 'Present', key: 'presentValue', width: 20 },
-    { header: 'Proposed', key: 'proposedValue', width: 20 },
-    { header: 'Remarks', key: 'remarks', width: 28 },
-    { header: 'Submitted Date', key: 'submittedAt', width: 20 }
-  ];
-  styleHeaderRow(itemsSheet);
-
-  for (const req of requests) {
-    const changeNoLabel = formatChangeNoCell(req);
-    const statusLabel = formatStatusCell(req.status);
-    const typeLabel = formatRequestTypeLabel(req.requestType);
-    const submittedDate = toExcelDate(req.submittedAt);
-
-    for (const item of req.items) {
-      const itemRow = itemsSheet.addRow({
-        changeNo: changeNoLabel,
-        status: statusLabel,
-        requestType: typeLabel,
-        division: req.locationDivision ?? '',
-        line: req.line ?? '',
-        department: req.requesterDepartmentName ?? '',
-        slNo: item.slNo,
-        gpsPartNumber: item.gpsPartNumber,
-        itemDescriptionSpec: item.itemDescriptionSpec,
-        presentValue: item.presentValue,
-        proposedValue: item.proposedValue,
-        remarks: item.remarks ?? '',
-        submittedAt: submittedDate
-      });
-      const dateCell = itemRow.getCell('submittedAt');
-      if (dateCell.value instanceof Date) {
-        dateCell.numFmt = 'dd/mm/yyyy hh:mm';
-      }
+    row.alignment = { vertical: 'top', wrapText: true };
+    const dateCell = row.getCell('submittedAt');
+    if (dateCell.value instanceof Date) {
+      dateCell.numFmt = 'dd/mm/yyyy hh:mm';
     }
   }
 
