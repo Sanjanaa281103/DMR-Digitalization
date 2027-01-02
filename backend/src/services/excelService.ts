@@ -69,10 +69,44 @@ function formatStatusCell(status: ChangeRequestRecord['status']): string {
   }
 }
 
+const istExcelDateFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false
+});
+
+function getIstDateTimeParts(date: Date) {
+  const parts = istExcelDateFormatter.formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    map[part.type] = part.value;
+  }
+  const hour24 = Number(map.hour === '24' ? '00' : map.hour ?? '0');
+  return {
+    year: Number(map.year ?? '1970'),
+    month: Number(map.month ?? '01'),
+    day: Number(map.day ?? '01'),
+    hour: hour24,
+    minute: Number(map.minute ?? '00'),
+    second: Number(map.second ?? '00')
+  };
+}
+
+/**
+ * Converts an ISO timestamp into a Date whose UTC fields hold Asia/Kolkata (IST)
+ * wall-clock date/time, because ExcelJS writes .xlsx date serials without a timezone.
+ */
 function toExcelDate(iso: string | null | undefined): Date | '' {
   if (!iso) return '';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d;
+  if (Number.isNaN(d.getTime())) return '';
+  const ist = getIstDateTimeParts(d);
+  return new Date(Date.UTC(ist.year, ist.month - 1, ist.day, ist.hour, ist.minute, ist.second));
 }
 
 function formatMultiItemValues(
@@ -124,7 +158,9 @@ export function buildExcelExportFilename(fromDate?: string, toDate?: string): st
   if (safeTo) {
     return `GPS_Change_Requests_until_${safeTo}.xlsx`;
   }
-  return `GPS_Change_Requests_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const istToday = getIstDateTimeParts(new Date());
+  const todayStr = `${istToday.year}-${String(istToday.month).padStart(2, '0')}-${String(istToday.day).padStart(2, '0')}`;
+  return `GPS_Change_Requests_${todayStr}.xlsx`;
 }
 
 export async function generateRequestsExcelBuffer(
@@ -153,7 +189,7 @@ export async function generateRequestsExcelBuffer(
       { header: 'Present', key: 'presentValue', width: 20 },
       { header: 'Proposed', key: 'proposedValue', width: 20 },
       { header: 'Remarks', key: 'remarks', width: 28 },
-      { header: 'Submitted Date', key: 'submittedAt', width: 20 },
+      { header: 'Submitted Date', key: 'submittedAt', width: 24 },
       { header: 'Change Number', key: 'changeNo', width: 24 },
       { header: 'Status', key: 'status', width: 18 }
     ];
@@ -206,7 +242,7 @@ export async function generateRequestsExcelBuffer(
       row.alignment = { vertical: 'top', wrapText: true };
       const dateCell = row.getCell('submittedAt');
       if (dateCell.value instanceof Date) {
-        dateCell.numFmt = 'dd/mm/yyyy hh:mm';
+        dateCell.numFmt = 'dd/mm/yyyy hh:mm AM/PM';
       }
     }
 

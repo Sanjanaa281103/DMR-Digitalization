@@ -213,12 +213,17 @@ describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
     expect(exportedOperations).not.toContain('OP-MACH-DRAFT');
     expect(exportedOperations).toContain('OP-EXPORT-10');
 
-    // Type display labels, multi-item joining, and date cells are formatted properly
+    // Type display labels, multi-item joining, and Indian Standard Time (IST) date cells are formatted properly
     const row2 = summarySheet!.getRow(2);
     expect(row2.getCell(1).value).toBe('Alex Carter');
     expect(row2.getCell(2).value).toBe('Engine Assembly');
     expect(['Change (Modification)', 'Disuse (Obsolete)']).toContain(row2.getCell(3).value);
-    expect(row2.getCell(14).value).toBeInstanceOf(Date);
+    const submittedCellDate = row2.getCell(14).value as Date;
+    expect(submittedCellDate).toBeInstanceOf(Date);
+    // Test fixtures are at 10:00:00.000Z which is 15:30:00 IST (Asia/Kolkata, UTC+05:30)
+    expect(submittedCellDate.getUTCHours()).toBe(15);
+    expect(submittedCellDate.getUTCMinutes()).toBe(30);
+    expect(row2.getCell(14).numFmt).toBe('dd/mm/yyyy hh:mm AM/PM');
     expect(row2.getCell(15).value).toBeTruthy();
     expect(row2.getCell(16).value).toBeTruthy();
 
