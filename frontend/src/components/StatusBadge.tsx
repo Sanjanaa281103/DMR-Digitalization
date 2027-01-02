@@ -259,7 +259,7 @@ export const ApprovalProgressTracker: React.FC<{
       role="group"
       aria-label={`Approval progress: ${groupSummary}`}
     >
-      <div className="inline-flex items-center shrink-0" title={groupSummary}>
+      <div className="inline-flex items-center shrink-0">
         {dots.map((dot, idx) => {
           const nextDot = dots[idx + 1];
           const dotClasses =
