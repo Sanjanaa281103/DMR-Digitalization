@@ -11,6 +11,16 @@ import { errorHandler } from './middleware/errorHandler';
 import { IDataRepository } from './repositories/types';
 import { createApiRouter } from './routes';
 
+function parseTrustProxy(raw?: string): boolean | number | string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+  return trimmed;
+}
+
 export function createApp(
   repo: IDataRepository,
   integrations?: IntegrationRegistry,
@@ -18,6 +28,11 @@ export function createApp(
 ): express.Express {
   const app = express();
   const registry = integrations ?? createProductionIntegrationRegistry(repo, env);
+
+  const trustProxy = parseTrustProxy(env.TRUST_PROXY);
+  if (trustProxy !== undefined) {
+    app.set('trust proxy', trustProxy);
+  }
 
   app.use(helmet());
   app.use(

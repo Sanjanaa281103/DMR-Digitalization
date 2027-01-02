@@ -16,7 +16,8 @@ export const REQUIRED_PRODUCTION_SCHEMA_COLUMNS: Readonly<Record<string, readonl
     'createdById',
     'createdAt',
     'updatedAt'
-  ]
+  ],
+  IdempotencyKey: ['key', 'requestId', 'expiresAt', 'createdAt']
 };
 
 export interface ProductionPrismaClientLike {

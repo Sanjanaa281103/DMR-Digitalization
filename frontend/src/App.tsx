@@ -1,16 +1,38 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { AdminSetupPage } from './pages/AdminSetupPage';
-import { ApprovalInboxPage } from './pages/ApprovalInboxPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DevToolsPage } from './pages/DevToolsPage';
 import { LoginPage } from './pages/LoginPage';
-import { MyRequestsPage } from './pages/MyRequestsPage';
-import { RequestDetailPage } from './pages/RequestDetailPage';
-import { RequestFormPage } from './pages/RequestFormPage';
+
+const AdminSetupPage = React.lazy(() =>
+  import('./pages/AdminSetupPage').then((m) => ({ default: m.AdminSetupPage }))
+);
+const ApprovalInboxPage = React.lazy(() =>
+  import('./pages/ApprovalInboxPage').then((m) => ({ default: m.ApprovalInboxPage }))
+);
+const DashboardPage = React.lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const DevToolsPage = React.lazy(() =>
+  import('./pages/DevToolsPage').then((m) => ({ default: m.DevToolsPage }))
+);
+const MyRequestsPage = React.lazy(() =>
+  import('./pages/MyRequestsPage').then((m) => ({ default: m.MyRequestsPage }))
+);
+const RequestDetailPage = React.lazy(() =>
+  import('./pages/RequestDetailPage').then((m) => ({ default: m.RequestDetailPage }))
+);
+const RequestFormPage = React.lazy(() =>
+  import('./pages/RequestFormPage').then((m) => ({ default: m.RequestFormPage }))
+);
+
+const RouteLoadingFallback: React.FC = () => (
+  <div className="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
+    <div className="w-7 h-7 rounded-full border-2 border-blue-200 border-t-[#185fa8] animate-spin mx-auto mb-3" />
+    <p className="text-sm font-medium text-slate-600">Loading page...</p>
+  </div>
+);
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser, loading } = useAuth();
@@ -41,7 +63,11 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   if (!currentUser) {
     return <Navigate to="/login" replace />;
   }
-  return <Layout>{children}</Layout>;
+  return (
+    <Layout>
+      <Suspense fallback={<RouteLoadingFallback />}>{children}</Suspense>
+    </Layout>
+  );
 };
 
 const RequesterRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {

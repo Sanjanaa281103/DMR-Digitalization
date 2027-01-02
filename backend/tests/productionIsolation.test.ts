@@ -195,6 +195,9 @@ describe('Phase 3 Production Isolation & Fail-Closed Configuration', () => {
         'updatedAt'
       ])
     );
+    expect(REQUIRED_PRODUCTION_SCHEMA_COLUMNS.IdempotencyKey).toEqual(
+      expect.arrayContaining(['key', 'requestId', 'expiresAt', 'createdAt'])
+    );
 
     const buildRows = (overrides?: Partial<Record<string, readonly string[]>>) => {
       const schemaMap: Record<string, readonly string[]> = {

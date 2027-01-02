@@ -125,5 +125,6 @@ export interface INotificationService {
     requestId?: string;
     recipientEmail?: string;
     eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]>;
 }

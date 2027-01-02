@@ -35,7 +35,7 @@ export class AuditService {
     });
   }
 
-  async list(filter?: { requestId?: string }): Promise<AuditEventRecord[]> {
+  async list(filter?: { requestId?: string; limit?: number }): Promise<AuditEventRecord[]> {
     return this.repo.listAuditEvents(filter);
   }
 }

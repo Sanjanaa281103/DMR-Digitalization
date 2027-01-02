@@ -229,6 +229,7 @@ model AuthSession {
   createdAt DateTime @default(now())
 
   @@index([userId, purpose])
+  @@index([expiresAt])
 }
 
 model PasswordResetToken {
@@ -245,6 +246,7 @@ model PasswordResetToken {
 
   @@index([userId, tokenHash])
   @@index([userId, purpose, usedAt])
+  @@index([expiresAt])
 }
 
 model AuthRateLimit {

@@ -61,7 +61,8 @@ export class RequestController {
       const status = typeof req.query.status === 'string' && req.query.status !== 'ALL'
         ? req.query.status
         : undefined;
-      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const search =
+        typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 200) : undefined;
       const { fromDate, toDate } = parseDateRangeQuery({
         fromDate: req.query.fromDate,
         toDate: req.query.toDate,
@@ -220,7 +221,8 @@ export class RequestController {
         typeof req.query.status === 'string' && req.query.status !== 'ALL'
           ? req.query.status
           : undefined;
-      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const search =
+        typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 200) : undefined;
       const rawFrom = typeof req.query.fromDate === 'string' ? req.query.fromDate : undefined;
       const rawTo = typeof req.query.toDate === 'string' ? req.query.toDate : undefined;
 

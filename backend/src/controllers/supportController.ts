@@ -31,7 +31,8 @@ export class SupportController {
 
   searchEmployees = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+      const q =
+        typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : undefined;
       const rawStage = typeof req.query.stage === 'string' ? req.query.stage.trim() : '';
       const rawDeptParam =
         typeof req.query.requesterDeptId === 'string' ? req.query.requesterDeptId.trim() : '';
@@ -71,9 +72,8 @@ export class SupportController {
       const effectiveDeptId =
         rawDeptParam || (stageNum === 1 || stageNum === 2 ? authDeptId : '');
 
-      const [allEmployees, queryMatched, allDepartments, requesterDepartment] = await Promise.all([
+      const [allEmployees, allDepartments, requesterDepartment] = await Promise.all([
         this.integrations.directory.searchEmployees(),
-        q?.trim() ? this.integrations.directory.searchEmployees(q) : Promise.resolve(null),
         this.integrations.directory.listDepartments(),
         effectiveDeptId
           ? this.integrations.directory.getDepartmentById(effectiveDeptId)
@@ -88,7 +88,9 @@ export class SupportController {
         gpsDepartments: allDepartments.filter((d) => d.isGpsDepartment)
       });
 
-      const baseList = queryMatched ?? allEmployees;
+      const baseList = q
+        ? await this.integrations.directory.searchEmployees(q)
+        : allEmployees;
       const employees = baseList.filter((emp) => predicate(emp));
       res.json({
         adapter: this.integrations.directory.adapterName,
@@ -101,7 +103,8 @@ export class SupportController {
 
   searchParts = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+      const q =
+        typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : undefined;
       const parts = await this.integrations.partMaster.searchParts(q);
       res.json({
         adapter: this.integrations.partMaster.adapterName,

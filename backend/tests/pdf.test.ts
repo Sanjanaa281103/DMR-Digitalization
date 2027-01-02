@@ -468,7 +468,7 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
     expect(rejectedText).toContain('Cannot disuse while active spare consumption remains.');
   }, 15000);
 
-  it('renders long multi-page tables with continuation headers and page numbers', async () => {
+  it('renders long multi-page tables with continuation headers and no bottom page footer', async () => {
     const repo = new LocalDevRepository({ persistPath: null });
     const app = createApp(repo, createIntegrationRegistry(repo));
 
@@ -512,8 +512,9 @@ describe('DMR1213 Request PDF Download & Authorization', () => {
 
     const text = extractPdfText(pdfBuf);
     expect(text).toContain('Change Point Information (Continued)');
-    expect(text).toContain(`Page 1 of ${pageCount}`);
-    expect(text).toContain(`Page ${pageCount} of ${pageCount}`);
+    expect(text).not.toContain('GPS Part Spec Change Management  |  Request:');
+    expect(text).not.toContain('Generated:');
+    expect(text).not.toContain(`Page 1 of ${pageCount}`);
     expect(text).toContain('Row 18 detailed engineering justification');
     expect(text).toContain('Total Items: 18');
   });

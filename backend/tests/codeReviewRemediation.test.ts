@@ -821,4 +821,81 @@ describe('Code Review Remediation Regression Tests', () => {
     const afterLogout = await request(app).get('/api/auth/me').set('Cookie', cookieHeader);
     expect(afterLogout.status).toBe(401);
   });
+
+  it('CR-15: omits JSON token on X-Auth-Transport: cookie, blocks Sec-Fetch-Site: cross-site, enforces max 200 items, and handles Prisma P2002 races', async () => {
+    const { repo, integrations } = createContext();
+    const requester = (await repo.getUserById('user-req-assy'))!;
+    await repo.upsertAuthCredential({
+      userId: requester.id,
+      employeeCode: requester.employeeCode,
+      passwordHash: await hashPassword('CookieOnly!123'),
+      isActivated: true,
+      activatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    const app = createApp(repo, integrations);
+    const cookieLogin = await request(app)
+      .post('/api/auth/login')
+      .set('X-Auth-Transport', 'cookie')
+      .send({
+        employeeId: requester.employeeCode,
+        password: 'CookieOnly!123'
+      });
+    expect(cookieLogin.status).toBe(200);
+    expect(cookieLogin.body.token).toBeUndefined();
+    expect(cookieLogin.body.user.id).toBe(requester.id);
+
+    const setCookies = cookieLogin.headers['set-cookie'] as unknown as string[];
+    const cookieHeader = setCookies.find((c) => c.startsWith('gps_session='))!.split(';')[0];
+
+    // Sec-Fetch-Site: cross-site rejected even without Origin/Referer
+    const crossSiteBlocked = await request(app)
+      .post('/api/requests/drafts')
+      .set('Cookie', cookieHeader)
+      .set('Sec-Fetch-Site', 'cross-site')
+      .send({ items: [] });
+    expect(crossSiteBlocked.status).toBe(403);
+    expect(crossSiteBlocked.body.code).toBe('CSRF_ORIGIN_REJECTED');
+
+    // Oversized items array (>200) is rejected by Zod validation
+    const tooManyItems = Array.from({ length: 201 }, () => ({
+      gpsPartNumber: 'MOCK-GPS-001',
+      itemDescriptionSpec: 'SAMPLE CROSS CONNECTOR (SPEC-A) [MOCK]',
+      presentValue: '1',
+      proposedValue: '2'
+    }));
+    const oversizedRes = await request(app)
+      .post('/api/requests/drafts')
+      .set('Cookie', cookieHeader)
+      .send({ items: tooManyItems });
+    expect(oversizedRes.status).toBe(400);
+    expect(oversizedRes.body.code).toBe('VALIDATION_ERROR');
+
+    // PrismaRepository.upsertDirectoryDepartment recovers cleanly from concurrent P2002
+    const concurrentDept = {
+      id: 'dept-concurrent-gps',
+      code: 'GPS',
+      name: 'PC - GPS',
+      isGpsDepartment: true,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    const mockPrisma: any = {
+      department: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(concurrentDept),
+        create: vi.fn().mockRejectedValueOnce({ code: 'P2002' })
+      }
+    };
+    const prismaRepo = new PrismaRepository(mockPrisma);
+    const syncedDept = await prismaRepo.upsertDirectoryDepartment({
+      code: 'GPS',
+      name: 'PC - GPS',
+      isGpsDepartment: true
+    });
+    expect(syncedDept.id).toBe('dept-concurrent-gps');
+  });
 });

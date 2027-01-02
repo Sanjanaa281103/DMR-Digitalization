@@ -20,7 +20,7 @@ const APPROVER_ROLES = new Set<SystemRole>([
 
 export interface LoginResponse {
   status: 'AUTHENTICATED';
-  token: string;
+  token?: string;
   authMode: 'password';
   user: User;
 }
@@ -99,6 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithCredentials = useCallback(async (employeeId: string, password: string) => {
     const res = await apiFetch<LoginResponse>('/auth/login', {
       method: 'POST',
+      headers: { 'X-Auth-Transport': 'cookie' },
       body: JSON.stringify({ employeeId, password })
     });
     if (res.status === 'AUTHENTICATED') {
@@ -125,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }) => {
       const res = await apiFetch<LoginResponse>('/auth/activate', {
         method: 'POST',
+        headers: { 'X-Auth-Transport': 'cookie' },
         body: JSON.stringify(input)
       });
       setSessionCacheKey(res.user.id);

@@ -376,6 +376,7 @@ export class CompanyEmailNotificationService implements INotificationService {
     requestId?: string;
     recipientEmail?: string;
     eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]> {
     return this.repo.listNotifications(filter);
   }

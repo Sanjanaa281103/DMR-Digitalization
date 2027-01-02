@@ -1770,6 +1770,7 @@ export class LocalDevRepository implements IDataRepository {
     requestId?: string;
     recipientEmail?: string;
     eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]> {
     let list = this.state.notifications.slice();
     if (filter?.requestId) {
@@ -1781,9 +1782,8 @@ export class LocalDevRepository implements IDataRepository {
     if (filter?.eventType) {
       list = list.filter((n) => n.eventType === filter.eventType);
     }
-    return structuredClone(
-      list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    );
+    const sorted = list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return structuredClone(filter?.limit !== undefined ? sorted.slice(0, filter.limit) : sorted);
   }
 
   async createNotification(
@@ -1799,14 +1799,13 @@ export class LocalDevRepository implements IDataRepository {
     return structuredClone(record);
   }
 
-  async listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]> {
+  async listAuditEvents(filter?: { requestId?: string; limit?: number }): Promise<AuditEventRecord[]> {
     let list = this.state.auditEvents.slice();
     if (filter?.requestId) {
       list = list.filter((a) => a.requestId === filter.requestId);
     }
-    return structuredClone(
-      list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    );
+    const sorted = list.slice().reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return structuredClone(filter?.limit !== undefined ? sorted.slice(0, filter.limit) : sorted);
   }
 
   async createAuditEvent(

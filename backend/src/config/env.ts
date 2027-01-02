@@ -10,6 +10,7 @@ const envSchema = z
     PORT: z.coerce.number().int().positive().default(4000),
     FRONTEND_URL: z.string().default('http://localhost:5173'),
     APP_BASE_URL: z.string().optional(),
+    TRUST_PROXY: z.string().optional(),
     DATA_STORE: z.enum(['prisma', 'local-json']).default('local-json'),
     DATABASE_URL: z.string().optional(),
     AUTH_MODE: z.enum(['password']).default('password'),

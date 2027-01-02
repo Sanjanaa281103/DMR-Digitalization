@@ -100,8 +100,10 @@ export class AuthController {
         this.repo
       );
       setSessionCookie(req, res, result.token);
+      const cookieOnly = req.header('x-auth-transport')?.trim().toLowerCase() === 'cookie';
+      const { token: _omittedToken, ...cookieSafeResult } = result;
       res.json({
-        ...result,
+        ...(cookieOnly ? cookieSafeResult : result),
         user: {
           ...result.user,
           roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),
@@ -136,8 +138,10 @@ export class AuthController {
         this.repo
       );
       setSessionCookie(req, res, result.token);
+      const cookieOnly = req.header('x-auth-transport')?.trim().toLowerCase() === 'cookie';
+      const { token: _omittedToken, ...cookieSafeResult } = result;
       res.json({
-        ...result,
+        ...(cookieOnly ? cookieSafeResult : result),
         user: {
           ...result.user,
           roleTitleDisplay: formatDesignationDisplay(result.user.roleTitle),

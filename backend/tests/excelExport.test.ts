@@ -215,7 +215,7 @@ describe('Change 6: Export to Excel (.xlsx) from Recent Requests', () => {
 
     // Type display labels, multi-item joining, and date cells are formatted properly
     const row2 = summarySheet!.getRow(2);
-    expect(row2.getCell(1).value).toBe('Alex Carter (EMP1001)');
+    expect(row2.getCell(1).value).toBe('Alex Carter');
     expect(row2.getCell(2).value).toBe('Engine Assembly');
     expect(['Change (Modification)', 'Disuse (Obsolete)']).toContain(row2.getCell(3).value);
     expect(row2.getCell(14).value).toBeInstanceOf(Date);

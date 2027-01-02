@@ -54,8 +54,8 @@ export class DevToolsController {
     try {
       const [requests, notifications, auditEvents] = await Promise.all([
         this.repo.listRequests({ limit: 50, offset: 0 }),
-        this.integrations.notifications.listLogs(),
-        this.auditService.list()
+        this.integrations.notifications.listLogs({ limit: 100 }),
+        this.auditService.list({ limit: 100 })
       ]);
 
       const requestSummaries = requests.map((r) => {

@@ -133,7 +133,7 @@ export const draftRequestSchema = z.object({
       "Requester's PIC email ID must be a valid email address"
     )
     .default(''),
-  items: z.array(draftChangePointItemSchema).default([]),
+  items: z.array(draftChangePointItemSchema).max(200, 'At most 200 Change Point rows are allowed per request.').default([]),
   stageApprovers: stageApproversSchema
 });
 
@@ -206,7 +206,8 @@ export const submitRequestSchema = z.object({
     .email("Requester's PIC Email ID must be a valid email address."),
   items: z
     .array(submitChangePointItemSchema)
-    .min(1, 'At least one Change Point Information row is required before submission.'),
+    .min(1, 'At least one Change Point Information row is required before submission.')
+    .max(200, 'At most 200 Change Point rows are allowed per request.'),
   stageApprovers: stageApproversSchema
 });
 

@@ -148,9 +148,7 @@ export async function generateRequestsExcelBuffer(
       req.purpose === 'Other' && req.purposeOtherDetail
         ? `${req.purpose} — ${req.purposeOtherDetail}`
         : req.purpose ?? '';
-    const requesterLabel = req.requesterEmployeeCode
-      ? `${req.requesterName ?? ''} (${req.requesterEmployeeCode})`.trim()
-      : req.requesterName ?? '';
+    const requesterLabel = req.requesterName ?? '';
     const itemFields = formatMultiItemValues(req.items);
 
     const row = sheet.addRow({

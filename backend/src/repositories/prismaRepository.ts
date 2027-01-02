@@ -649,13 +649,25 @@ export class PrismaRepository implements IDataRepository {
       }
       return existing;
     }
-    return this.prisma.department.create({
-      data: {
-        code: cleanCode,
-        name: cleanName,
-        isGpsDepartment: Boolean(input.isGpsDepartment)
+    try {
+      return await this.prisma.department.create({
+        data: {
+          code: cleanCode,
+          name: cleanName,
+          isGpsDepartment: Boolean(input.isGpsDepartment)
+        }
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        const concurrent = await this.prisma.department.findFirst({
+          where: { code: { equals: cleanCode, mode: 'insensitive' } }
+        });
+        if (concurrent) {
+          return concurrent;
+        }
       }
-    });
+      throw err;
+    }
   }
 
   async syncDirectoryUser(input: {
@@ -672,82 +684,96 @@ export class PrismaRepository implements IDataRepository {
     const cleanRoleTitle = input.roleTitle.trim() || 'Employee';
 
     const stripZeros = (v: string) => v.replace(/^0+/, '') || '0';
-    const user = await this.prisma.$transaction(async (tx) => {
-      let existingByCode = await tx.user.findFirst({
-        where: { employeeCode: { equals: cleanCode, mode: 'insensitive' } }
-      });
+    const runSyncTx = () =>
+      this.prisma.$transaction(async (tx) => {
+        let existingByCode = await tx.user.findFirst({
+          where: { employeeCode: { equals: cleanCode, mode: 'insensitive' } }
+        });
 
-      const existingByEmail = await tx.user.findFirst({
-        where: {
-          email: { equals: cleanEmail, mode: 'insensitive' }
-        }
-      });
-      if (existingByEmail && existingByEmail.id !== existingByCode?.id) {
-        if (
-          !existingByCode &&
-          /^\d+$/.test(cleanCode) &&
-          /^\d+$/.test(existingByEmail.employeeCode.trim()) &&
-          stripZeros(existingByEmail.employeeCode.trim()) === stripZeros(cleanCode)
-        ) {
-          existingByCode = existingByEmail;
-        } else {
-          throw new AppError(
-            409,
-            `Employee email "${cleanEmail}" conflicts with an existing user account (${existingByEmail.employeeCode}).`,
-            'DIRECTORY_EMAIL_CONFLICT'
-          );
-        }
-      }
-
-      const savedUser = existingByCode
-        ? await tx.user.update({
-            where: { id: existingByCode.id },
-            data: {
-              employeeCode: cleanCode,
-              displayName: cleanName,
-              email: cleanEmail,
-              roleTitle: cleanRoleTitle,
-              departmentId: input.departmentId,
-              isMockUser: false
-            },
-            include: { department: true }
-          })
-        : await tx.user.create({
-            data: {
-              employeeCode: cleanCode,
-              displayName: cleanName,
-              email: cleanEmail,
-              roleTitle: cleanRoleTitle,
-              systemRole: input.defaultSystemRole ?? 'REQUESTER',
-              departmentId: input.departmentId,
-              isActive: true,
-              isMockUser: false
-            },
-            include: { department: true }
-          });
-
-      const existingCred = await tx.authCredential.findUnique({
-        where: { userId: savedUser.id }
-      });
-      if (!existingCred) {
-        await tx.authCredential.create({
-          data: {
-            userId: savedUser.id,
-            employeeCode: savedUser.employeeCode,
-            passwordHash: UNACTIVATED_PASSWORD_HASH,
-            isActivated: false,
-            activatedAt: null
+        const existingByEmail = await tx.user.findFirst({
+          where: {
+            email: { equals: cleanEmail, mode: 'insensitive' }
           }
         });
-      } else if (existingCred.employeeCode !== savedUser.employeeCode) {
-        await tx.authCredential.update({
-          where: { userId: savedUser.id },
-          data: { employeeCode: savedUser.employeeCode }
-        });
-      }
+        if (existingByEmail && existingByEmail.id !== existingByCode?.id) {
+          if (
+            !existingByCode &&
+            /^\d+$/.test(cleanCode) &&
+            /^\d+$/.test(existingByEmail.employeeCode.trim()) &&
+            stripZeros(existingByEmail.employeeCode.trim()) === stripZeros(cleanCode)
+          ) {
+            existingByCode = existingByEmail;
+          } else {
+            throw new AppError(
+              409,
+              `Employee email "${cleanEmail}" conflicts with an existing user account (${existingByEmail.employeeCode}).`,
+              'DIRECTORY_EMAIL_CONFLICT'
+            );
+          }
+        }
 
-      return savedUser;
-    });
+        const savedUser = existingByCode
+          ? await tx.user.update({
+              where: { id: existingByCode.id },
+              data: {
+                employeeCode: cleanCode,
+                displayName: cleanName,
+                email: cleanEmail,
+                roleTitle: cleanRoleTitle,
+                departmentId: input.departmentId,
+                isMockUser: false
+              },
+              include: { department: true }
+            })
+          : await tx.user.create({
+              data: {
+                employeeCode: cleanCode,
+                displayName: cleanName,
+                email: cleanEmail,
+                roleTitle: cleanRoleTitle,
+                systemRole: input.defaultSystemRole ?? 'REQUESTER',
+                departmentId: input.departmentId,
+                isActive: true,
+                isMockUser: false
+              },
+              include: { department: true }
+            });
+
+        const existingCred = await tx.authCredential.findUnique({
+          where: { userId: savedUser.id }
+        });
+        if (!existingCred) {
+          await tx.authCredential.create({
+            data: {
+              userId: savedUser.id,
+              employeeCode: savedUser.employeeCode,
+              passwordHash: UNACTIVATED_PASSWORD_HASH,
+              isActivated: false,
+              activatedAt: null
+            }
+          });
+        } else if (existingCred.employeeCode !== savedUser.employeeCode) {
+          await tx.authCredential.update({
+            where: { userId: savedUser.id },
+            data: { employeeCode: savedUser.employeeCode }
+          });
+        }
+
+        return savedUser;
+      });
+
+    let user: any;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        user = await runSyncTx();
+        break;
+      } catch (err: any) {
+        if (err?.code === 'P2002' && attempt === 1) {
+          continue;
+        }
+        throw err;
+      }
+    }
 
     return { ...user, systemRole: user.systemRole as SystemRole };
   }
@@ -1346,52 +1372,107 @@ export class PrismaRepository implements IDataRepository {
   }
 
   async createRequest(input: CreateRequestInput): Promise<ChangeRequestRecord> {
-    const row = await this.prisma.changeRequest.create({
-      data: {
-        changeNo: input.changeNo,
-        status: input.status,
-        currentStage: input.currentStage,
-        requestType: input.requestType,
-        locationDivision: input.locationDivision,
-        line: input.line,
-        operation: input.operation,
-        purpose: input.purpose,
-        purposeOtherDetail: input.purposeOtherDetail,
-        changingPoint: input.changingPoint,
-        requesterId: input.requesterId,
-        requesterDeptId: input.requesterDeptId,
-        requesterDepartmentName: input.requesterDepartmentName,
-        requesterPicEmail: input.requesterPicEmail,
-        rejectionBehavior: input.rejectionBehavior,
-        submittedAt: input.submittedAt ? new Date(input.submittedAt) : null,
-        items: {
-          create: input.items
-        },
-        approvalStages: {
-          create: input.approvalStages.map((s) => ({
-            stageNumber: s.stageNumber,
-            stageName: s.stageName,
-            expectedRoleLabel: s.expectedRoleLabel,
-            assignedApproverId: s.assignedApproverId,
-            assignedApproverIds: resolveStageApproverIds(s),
-            approvalPolicy: s.approvalPolicy ?? null,
-            ...(s.stageApprovals !== undefined
-              ? { stageApprovals: s.stageApprovals as unknown as Prisma.InputJsonValue }
-              : {}),
-            status: s.status,
-            actedById: s.actedById,
-            actedByEmployeeCode: s.actedByEmployeeCode ?? null,
-            actedByRole: s.actedByRole ?? null,
-            decision: s.decision,
-            comments: s.comments,
-            actedAt: s.actedAt ? new Date(s.actedAt) : null
-          }))
-        }
+    const buildCreateData = () => ({
+      changeNo: input.changeNo,
+      status: input.status,
+      currentStage: input.currentStage,
+      requestType: input.requestType,
+      locationDivision: input.locationDivision,
+      line: input.line,
+      operation: input.operation,
+      purpose: input.purpose,
+      purposeOtherDetail: input.purposeOtherDetail,
+      changingPoint: input.changingPoint,
+      requesterId: input.requesterId,
+      requesterDeptId: input.requesterDeptId,
+      requesterDepartmentName: input.requesterDepartmentName,
+      requesterPicEmail: input.requesterPicEmail,
+      rejectionBehavior: input.rejectionBehavior,
+      submittedAt: input.submittedAt ? new Date(input.submittedAt) : null,
+      items: {
+        create: input.items
       },
-      include: REQUEST_INCLUDE
+      approvalStages: {
+        create: input.approvalStages.map((s) => ({
+          stageNumber: s.stageNumber,
+          stageName: s.stageName,
+          expectedRoleLabel: s.expectedRoleLabel,
+          assignedApproverId: s.assignedApproverId,
+          assignedApproverIds: resolveStageApproverIds(s),
+          approvalPolicy: s.approvalPolicy ?? null,
+          ...(s.stageApprovals !== undefined
+            ? { stageApprovals: s.stageApprovals as unknown as Prisma.InputJsonValue }
+            : {}),
+          status: s.status,
+          actedById: s.actedById,
+          actedByEmployeeCode: s.actedByEmployeeCode ?? null,
+          actedByRole: s.actedByRole ?? null,
+          decision: s.decision,
+          comments: s.comments,
+          actedAt: s.actedAt ? new Date(s.actedAt) : null
+        }))
+      }
     });
-    const directory = await this.loadApproverDirectory([row]);
-    return mapRequest(row, directory);
+
+    if (!input.idempotency) {
+      const row = await this.prisma.changeRequest.create({
+        data: buildCreateData(),
+        include: REQUEST_INCLUDE
+      });
+      const directory = await this.loadApproverDirectory([row]);
+      return mapRequest(row, directory);
+    }
+
+    const idem = input.idempotency;
+    try {
+      const row = await this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        await tx.idempotencyKey.deleteMany({
+          where: { key: idem.key, expiresAt: { lte: now } }
+        });
+        const existingKey = await tx.idempotencyKey.findUnique({
+          where: { key: idem.key }
+        });
+        if (existingKey) {
+          const existingReq = await tx.changeRequest.findUnique({
+            where: { id: existingKey.requestId },
+            include: REQUEST_INCLUDE
+          });
+          if (existingReq) {
+            return existingReq;
+          }
+          await tx.idempotencyKey.delete({ where: { key: idem.key } });
+        }
+
+        const created = await tx.changeRequest.create({
+          data: buildCreateData(),
+          include: REQUEST_INCLUDE
+        });
+        await tx.idempotencyKey.create({
+          data: {
+            key: idem.key,
+            requestId: created.id,
+            expiresAt: idem.expiresAt
+          }
+        });
+        return created;
+      });
+      const directory = await this.loadApproverDirectory([row]);
+      return mapRequest(row, directory);
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        const winner = await this.prisma.idempotencyKey.findUnique({
+          where: { key: idem.key }
+        });
+        if (winner) {
+          const existingReq = await this.getRequestById(winner.requestId);
+          if (existingReq) {
+            return existingReq;
+          }
+        }
+      }
+      throw err;
+    }
   }
 
   async updateRequest(
@@ -1492,6 +1573,20 @@ export class PrismaRepository implements IDataRepository {
               }))
             });
           }
+        }
+        if (options.idempotency) {
+          await tx.idempotencyKey.upsert({
+            where: { key: options.idempotency.key },
+            update: {
+              requestId: id,
+              expiresAt: options.idempotency.expiresAt
+            },
+            create: {
+              key: options.idempotency.key,
+              requestId: id,
+              expiresAt: options.idempotency.expiresAt
+            }
+          });
         }
         return tx.changeRequest.findUniqueOrThrow({
           where: { id },
@@ -1918,6 +2013,7 @@ export class PrismaRepository implements IDataRepository {
     requestId?: string;
     recipientEmail?: string;
     eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]> {
     const rows = await this.prisma.notificationLog.findMany({
       where: {
@@ -1925,7 +2021,8 @@ export class PrismaRepository implements IDataRepository {
         ...(filter?.recipientEmail ? { recipientEmail: filter.recipientEmail } : {}),
         ...(filter?.eventType ? { eventType: filter.eventType } : {})
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      ...(filter?.limit !== undefined ? { take: filter.limit } : {})
     });
     return rows.map((n) => ({
       ...n,
@@ -1945,10 +2042,11 @@ export class PrismaRepository implements IDataRepository {
     };
   }
 
-  async listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]> {
+  async listAuditEvents(filter?: { requestId?: string; limit?: number }): Promise<AuditEventRecord[]> {
     const rows = await this.prisma.auditEvent.findMany({
       where: filter?.requestId ? { requestId: filter.requestId } : undefined,
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      ...(filter?.limit !== undefined ? { take: filter.limit } : {})
     });
     return rows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() }));
   }

@@ -13,8 +13,6 @@ const MARGIN_X = 28;
 const MARGIN_TOP = 20;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 785.89pt
 const CONTENT_BOTTOM_Y = 556;
-const FOOTER_LINE_Y = 562;
-const FOOTER_TEXT_Y = 568;
 
 const COLORS = {
   navyDark: '#0F4C81',
@@ -102,14 +100,6 @@ function getIstParts(date: Date) {
     second: map.second ?? '00',
     ampm
   };
-}
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return sanitizePdfText(iso);
-  const p = getIstParts(date);
-  return `${p.day}/${p.month}/${p.year}, ${p.hour12}:${p.minute}:${p.second} ${p.ampm} IST`;
 }
 
 function formatShortDate(iso: string | null | undefined): string {
@@ -285,7 +275,6 @@ export function buildPdfFilename(request: ChangeRequestRecord): string {
 
 export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promise<Buffer> {
   const { request, requesterEmployeeCode } = ctx;
-  const generatedAtIso = (ctx.generatedAt ?? new Date()).toISOString();
 
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
@@ -1208,55 +1197,11 @@ export async function generateRequestPdfBuffer(ctx: PdfGenerationContext): Promi
       y += 6;
     };
 
-    const stampPageFooters = () => {
-      const range = doc.bufferedPageRange();
-      const totalPages = range.count;
-      const reqLabel = sanitizePdfText(
-        request.changeNo ||
-          (request.status === 'DRAFT' ? 'Draft (Not Submitted)' : 'Pending GPS TL/GL Approval')
-      );
-
-      for (let i = 0; i < totalPages; i += 1) {
-        doc.switchToPage(range.start + i);
-        doc.save();
-        doc
-          .lineWidth(0.6)
-          .strokeColor(COLORS.slate300)
-          .moveTo(MARGIN_X, FOOTER_LINE_Y)
-          .lineTo(MARGIN_X + CONTENT_WIDTH, FOOTER_LINE_Y)
-          .stroke();
-
-        doc
-          .font('Helvetica')
-          .fontSize(7.2)
-          .fillColor(COLORS.slate500)
-          .text(
-            `GPS Part Spec Change Management  |  Request: ${reqLabel}`,
-            MARGIN_X,
-            FOOTER_TEXT_Y,
-            { width: 420, lineBreak: false }
-          );
-
-        doc
-          .font('Helvetica')
-          .fontSize(7.2)
-          .fillColor(COLORS.slate500)
-          .text(
-            `Generated: ${formatDateTime(generatedAtIso)}   |   Page ${i + 1} of ${totalPages}`,
-            MARGIN_X + 420,
-            FOOTER_TEXT_Y,
-            { width: CONTENT_WIDTH - 420, align: 'right', lineBreak: false }
-          );
-        doc.restore();
-      }
-    };
-
     try {
       drawDmrHeader(false);
       drawSpecificationAndRequesterPanels();
       drawChangePointTable();
       drawApprovalSummaryStrip();
-      stampPageFooters();
       doc.end();
     } catch (err) {
       reject(err);

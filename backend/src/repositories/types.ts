@@ -39,6 +39,10 @@ export interface CreateRequestInput {
   submittedAt: string | null;
   items: Omit<ChangePointItemRecord, 'id' | 'requestId'>[];
   approvalStages: Omit<ApprovalStageRecordDto, 'id' | 'requestId' | 'assignedApproverName' | 'assignedApproverEmail' | 'actedByName'>[];
+  idempotency?: {
+    key: string;
+    expiresAt: Date;
+  };
 }
 
 export interface UpdateRequestInput {
@@ -82,6 +86,10 @@ export interface RequestListFilter {
 
 export interface UpdateRequestOptions {
   expectedStatuses?: ChangeRequestRecord['status'][];
+  idempotency?: {
+    key: string;
+    expiresAt: Date;
+  };
 }
 
 export interface AuthRecordPruneResult {
@@ -298,10 +306,11 @@ export interface IDataRepository {
     requestId?: string;
     recipientEmail?: string;
     eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]>;
   createNotification(input: Omit<NotificationLogRecord, 'id' | 'createdAt'>): Promise<NotificationLogRecord>;
 
   // Audit Events
-  listAuditEvents(filter?: { requestId?: string }): Promise<AuditEventRecord[]>;
+  listAuditEvents(filter?: { requestId?: string; limit?: number }): Promise<AuditEventRecord[]>;
   createAuditEvent(input: Omit<AuditEventRecord, 'id' | 'createdAt'>): Promise<AuditEventRecord>;
 }

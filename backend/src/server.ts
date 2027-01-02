@@ -130,8 +130,11 @@ export async function bootstrap(options: ServerBootstrapOptions = {}): Promise<{
         resolve();
       };
       server = options.host
-        ? app.listen(listenPort, options.host, onListening)
-        : app.listen(listenPort, onListening);
+        ? app.listen(listenPort, options.host, 1024, onListening)
+        : app.listen(listenPort, '0.0.0.0', 1024, onListening);
+      server.keepAliveTimeout = 65_000;
+      server.headersTimeout = 66_000;
+      server.requestTimeout = 60_000;
       server.on('error', reject);
     });
   }

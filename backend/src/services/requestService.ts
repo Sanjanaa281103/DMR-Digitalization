@@ -1513,6 +1513,13 @@ export class RequestService {
         }
       ];
 
+      const idempotencyEntry = cacheKey
+        ? {
+            key: cacheKey,
+            expiresAt: new Date(Date.now() + this.idempotencyCacheTtlMs)
+          }
+        : undefined;
+
       let submitted: ChangeRequestRecord;
       if (existingRequestId) {
         const existing = await this.getRequestById(existingRequestId);
@@ -1551,7 +1558,10 @@ export class RequestService {
             items: normalizedItems,
             approvalStages
           },
-          { expectedStatuses: ['DRAFT', 'RETURNED_FOR_CORRECTION'] }
+          {
+            expectedStatuses: ['DRAFT', 'RETURNED_FOR_CORRECTION'],
+            ...(idempotencyEntry ? { idempotency: idempotencyEntry } : {})
+          }
         );
       } else {
         // Final Change No. is generated only after Stage 3 (GPS Department TL/GL) approval.
@@ -1573,17 +1583,18 @@ export class RequestService {
           rejectionBehavior: env.REJECTION_BEHAVIOR,
           submittedAt: nowIso,
           items: normalizedItems,
-          approvalStages
+          approvalStages,
+          ...(idempotencyEntry ? { idempotency: idempotencyEntry } : {})
         });
       }
 
       if (cacheKey) {
         this.setCachedIdempotencyResult(cacheKey, submitted);
-        if (this.repo.saveIdempotencyKey) {
+        if (this.repo.kind !== 'prisma' && this.repo.saveIdempotencyKey) {
           await this.repo.saveIdempotencyKey(
             cacheKey,
             submitted.id,
-            new Date(Date.now() + this.idempotencyCacheTtlMs)
+            idempotencyEntry!.expiresAt
           );
         }
       }

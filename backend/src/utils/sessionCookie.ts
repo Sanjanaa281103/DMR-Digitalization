@@ -56,6 +56,11 @@ export function clearSessionCookie(req: Request, res: Response): void {
 }
 
 export function isAllowedCookieCsrfOrigin(req: Request): boolean {
+  const secFetchSite = req.header('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
   const originHeader = req.header('origin');
   const refererHeader = req.header('referer');
   const candidate = originHeader || refererHeader;

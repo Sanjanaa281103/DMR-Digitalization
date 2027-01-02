@@ -31,6 +31,8 @@ export class MockNotificationService implements INotificationService {
   async listLogs(filter?: {
     requestId?: string;
     recipientEmail?: string;
+    eventType?: string;
+    limit?: number;
   }): Promise<NotificationLogRecord[]> {
     return this.repo.listNotifications(filter);
   }
